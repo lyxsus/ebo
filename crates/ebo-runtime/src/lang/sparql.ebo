@@ -6,7 +6,8 @@
 # refused, as SPARQL requires.
 #
 # Algebra nodes are lists that start with their kind. IRIs, strings and numbers
-# stay as written: the host resolves and unescapes them.
+# stay as written: the host resolves and unescapes them. Strings are the value,
+# without quotes or escapes.
 #
 #   terms     ["V", name] ["I", text, base] ["P", prefix, text] ["B", label]
 #             ["A", key] ["S", text] ["L", text, tag] ["D", text, iri]
@@ -19,7 +20,7 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
-{ toJson } = std::json.
+{ parseJson, toJson } = std::json.
 { floor } = std::math.
 
 # ---- Tokens ----
@@ -29,7 +30,10 @@ FIRST = join([BASE, "_0-9"], "").
 CHARS = join([BASE, "_0-9\\x{00B7}\\x{0300}-\\x{036F}\\x{203F}-\\x{2040}\\-"], "").
 VARS = join([BASE, "_0-9\\x{00B7}\\x{0300}-\\x{036F}\\x{203F}-\\x{2040}"], "").
 PLX = "%[0-9A-Fa-f]{2}|\\\\[_~.\\-!$&'()*+,;=/?#@%]".
-UCHAR = "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}".
+# A code point that is not a surrogate, in four hex digits and in eight.
+HEX4 = "(?:[0-9A-CE-Fa-cef][0-9A-Fa-f]{3}|[Dd][0-7][0-9A-Fa-f]{2})".
+HEX8 = join(["(?:0000", HEX4, "|000[1-9A-Fa-f][0-9A-Fa-f]{4}|0010[0-9A-Fa-f]{4})"], "").
+UCHAR = join(["\\\\u", HEX4, "|\\\\U", HEX8], "").
 ESCAPE = join(["\\\\[tbnrf\"'\\\\]|", UCHAR], "").
 
 rule(parts) = join(["(", join(parts, ""), ")"], "").
@@ -263,9 +267,48 @@ blankNode(c, i) = if {
     else => bad(c, i, 0)
 }.
 
+# The value of a quoted string.
+hexValue(digits) = iterate(
+    0,
+    count(codepoints(digits)),
+    { step(sum, i) = { c = codepoints(digits)[i]. sum * 16 + if(c >= 97, c - 87, if(c >= 65, c - 55, c - 48)) }. step }
+).
+HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"].
+digit(n, place) = HEX[floor(n / place) - 16 * floor(n / (place * 16))].
+jsonUnit(n) = join(["\\u", digit(n, 4096), digit(n, 256), digit(n, 16), digit(n, 1)], "").
+# The character with this code point, read as JSON, which pairs surrogates.
+character(n) = parseJson(join([
+    "\"",
+    if(
+        n < 65536,
+        jsonUnit(n),
+        join([jsonUnit(55296 + floor((n - 65536) / 1024)), jsonUnit(56320 + n - 65536 - 1024 * floor((n - 65536) / 1024))], "")
+    ),
+    "\""
+], "")).
+unescaped(piece) = if {
+    !matchesRegex(piece, "^\\\\") => piece;
+    matchesRegex(piece, "^\\\\[uU]") => character(hexValue(replaceRegex(piece, "^..", "")));
+    piece == "\\t" => "\t";
+    piece == "\\n" => "\n";
+    piece == "\\r" => "\r";
+    piece == "\\b" => character(8);
+    piece == "\\f" => character(12);
+    else => replaceRegex(piece, "^.", "")
+}.
+stringValue(raw) = {
+    ends = if(matchesRegex(raw, "^(\"\"\"|''')"), "^(\"\"\"|''')|(\"\"\"|''')$", "^.|.$").
+    inner = replaceRegex(raw, ends, "").
+    if(
+        !matchesRegex(inner, "\\\\"),
+        inner,
+        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\[\\s\\S]|[^\\\\]+")], "")
+    )
+}.
+
 # A literal that starts with a string.
 rdfLiteral(c, i) = {
-    raw = c::t[i].
+    raw = stringValue(c::t[i]).
     k = kind(c, i + 1).
     if {
         k == "^^" => {
@@ -671,7 +714,7 @@ plainPart(c, i) = {
     if {
         k == "var" => ["V", varName(c::t[i])];
         k == "int" => ["N", c::t[i], "integer"];
-        k == "str" => ["S", c::t[i]];
+        k == "str" => ["S", stringValue(c::t[i])];
         else => iri(c, i)[0]
     }
 }.
@@ -1313,7 +1356,7 @@ aggregate(c, i, depth) = {
                 separated,
                 {
                     s = want(c, want(c, x[1] + 1, "SEPARATOR", 3), "=", 3).
-                    [if(at(c, s, "str"), [text(c, s)], []), if(at(c, s, "str"), s + 1, fail(c, s, 11))]
+                    [if(at(c, s, "str"), [stringValue(text(c, s))], []), if(at(c, s, "str"), s + 1, fail(c, s, 11))]
                 },
                 [[], x[1]]
             ).

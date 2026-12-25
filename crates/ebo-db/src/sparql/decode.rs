@@ -1,5 +1,5 @@
-//! The answer of `sparql.ebo` as types. What it leaves as written is resolved
-//! and unescaped here.
+//! The answer of `sparql.ebo` as types. The IRIs it leaves as written are
+//! unescaped and resolved here.
 use super::{
     GraphUpdateOperation, Query, Update,
     algebra::{
@@ -64,45 +64,28 @@ fn node(v: &Value) -> R<(&str, &[Value])> {
     Ok((word(at(items, 0)?)?, items))
 }
 
-/// Replace `\uXXXX` and `\UXXXXXXXX`, and in strings the other escapes.
-fn unescape(mut input: &str, string: bool) -> R<String> {
+/// Replace the `\uXXXX` and `\UXXXXXXXX` of an IRI.
+fn unescape(mut input: &str) -> R<String> {
     let mut out = String::with_capacity(input.len());
     while let Some((before, after)) = input.split_once('\\') {
         out.push_str(before);
         let mut chars = after.chars();
-        let escape = chars.next().ok_or("a string cannot end with '\\'")?;
-        let mut rest = chars.as_str();
-        out.push(match escape {
-            'u' | 'U' => {
-                let size = if escape == 'u' { 4 } else { 8 };
-                let c = rest
-                    .get(..size)
-                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                    .and_then(char::from_u32)
-                    .ok_or("\\u escape sequence should be followed by hexadecimal digits")?;
-                rest = &rest[size..];
-                c
-            }
-            't' if string => '\t',
-            'b' if string => '\u{8}',
-            'n' if string => '\n',
-            'r' if string => '\r',
-            'f' if string => '\u{c}',
-            '"' | '\'' | '\\' if string => escape,
+        let size = match chars.next() {
+            Some('u') => 4,
+            Some('U') => 8,
             _ => return Err("unknown escape sequence".into()),
-        });
-        input = rest;
+        };
+        let rest = chars.as_str();
+        out.push(
+            rest.get(..size)
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .and_then(char::from_u32)
+                .ok_or("\\u escape sequence should be followed by hexadecimal digits")?,
+        );
+        input = &rest[size..];
     }
     out.push_str(input);
     Ok(out)
-}
-
-/// The text of a quoted string.
-fn string(raw: &str) -> R<String> {
-    let long = raw.len() >= 6 && (raw.starts_with("\"\"\"") || raw.starts_with("'''"));
-    let quotes = if long { 3 } else { 1 };
-    let inner = raw.get(quotes..raw.len() - quotes).ok_or_else(bad)?;
-    unescape(inner, true)
 }
 
 pub struct Decoder<'a> {
@@ -155,7 +138,7 @@ impl<'a> Decoder<'a> {
     /// An IRI written between angle brackets.
     fn resolve(&self, raw: &str, base: i64) -> R<Iri<String>> {
         let inner = raw.get(1..raw.len() - 1).ok_or_else(bad)?;
-        let text = unescape(inner, false)?;
+        let text = unescape(inner)?;
         match self.base(base) {
             Some(base) => base.resolve(&text),
             None => Iri::parse(text),
@@ -203,9 +186,9 @@ impl<'a> Decoder<'a> {
         let (kind, items) = node(v)?;
         let raw = word(at(items, 1)?)?;
         Ok(match kind {
-            "S" => Literal::new_simple_literal(string(raw)?),
+            "S" => Literal::new_simple_literal(raw),
             "L" => {
-                let value = string(raw)?;
+                let value = raw;
                 let tag = word(at(items, 2)?)?.trim_start_matches('@');
                 let (language, direction) = match tag.split_once("--") {
                     Some((language, direction)) => (language, Some(direction)),
@@ -229,7 +212,7 @@ impl<'a> Decoder<'a> {
                 };
                 literal.map_err(|_| "language tag parsing failed")?
             }
-            "D" => Literal::new_typed_literal(string(raw)?, self.iri(at(items, 2)?)?),
+            "D" => Literal::new_typed_literal(raw, self.iri(at(items, 2)?)?),
             "N" => {
                 let datatype = match word(at(items, 2)?)? {
                     "integer" => xsd::INTEGER,
@@ -471,7 +454,7 @@ impl<'a> Decoder<'a> {
             "GROUP_CONCAT" => AggregateFunction::GroupConcat {
                 separator: list(at(items, 4)?)?
                     .first()
-                    .map(|s| string(word(s)?))
+                    .map(|s| word(s).map(str::to_owned))
                     .transpose()?,
             },
             _ => return Err(bad()),
