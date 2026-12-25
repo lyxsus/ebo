@@ -22,10 +22,11 @@ composable representations and explicit observation contracts.
 | State and effects | Immutable snapshots, change tracking, resumable sessions and explicit host permissions for observations and effects |
 | Execution | Reference evaluation, checked scalar compilation, planning, automatic local scheduling and bounded accelerator/distributed profiles |
 
-We call this **white-box computation**: making the inputs, representations,
-operations, dependencies and available evidence inspectable, with independently
-checked results where the runtime supports them. This does not imply that every
-learned model's internal behavior is fully explainable.
+We call this **white-box neurosemantic computation**: semantic graphs and
+trainable operators coexist in a compositional language, with inspectable inputs,
+representations, operations, dependencies and available evidence. Results can
+be independently checked where the runtime supports it; this does not imply
+that every learned model's internal behavior is fully explainable.
 
 The unifying idea is **evidence-aware computation**. A result can depend on
 which source facts exist, which theory is selected, what observations are

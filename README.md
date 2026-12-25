@@ -1,6 +1,6 @@
 # Ebo
 
-**White-box computation.**
+**White-box neurosemantic computation.**
 
 *A graph-native language for reasoning, learning and verification.*
 

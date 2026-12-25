@@ -365,9 +365,9 @@ out(
   'index.html',
   shell(
     'index',
-    'White-box computation.',
+    'White-box neurosemantic computation.',
     home,
-    'White-box computation. Ebo is a graph-native language for reasoning, learning and verification. Run examples and inspect their evidence in your browser.',
+    'White-box neurosemantic computation. Ebo is a graph-native language for reasoning, learning and verification. Run examples and inspect their evidence in your browser.',
   ),
 )
 out(
