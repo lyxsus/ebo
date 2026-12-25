@@ -627,6 +627,21 @@ def maskedSoftmax (t : Tensor) : Reply := match singles (.tensor t) with
       | some rows => .value (.tensor ⟨.float .float32, s, .real .float32 rows.flatten⟩)
       | none => nonfinite
 
+/-- `linear(x, w)` is `x @ transpose(w)` for a weight matrix `[out, in]`. Only Float32
+matrices are defined here. -/
+def linear (x w : Tensor) : Reply :=
+  bif decide (x.dtype = .float .float32 ∧ w.dtype = .float .float32) then
+    match x.shape, w.shape, x.cells, w.cells with
+    | [m, k], [n, k'], .real _ xs, .real _ ws =>
+      bif decide (k = k' ∧ 0 < m ∧ 0 < k ∧ 0 < n ∧ m * n ≤ 4096) then
+        match (Tensor.transpose 0 1 [n, k] ws).bind fun (_, flipped) =>
+            matmul (floating Float.binary32) [m, k] [k, n] xs flipped with
+        | some zs => .value (.tensor ⟨.float .float32, [m, n], .real .float32 zs⟩)
+        | none => nonfinite
+      else .ask
+    | _, _, _, _ => .ask
+  else .ask
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -650,7 +665,7 @@ def names : List String :=
     "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
     "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear", "urn:ebo:std:nn#softmax",
     "urn:ebo:std:nn#silu", "urn:ebo:std:nn#geluNew", "urn:ebo:std:math#sin",
-    "urn:ebo:std:math#cos", "urn:ebo:std:nn#causalMask",
+    "urn:ebo:std:math#cos", "urn:ebo:std:nn#causalMask", "urn:ebo:std:nn#linear",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -709,6 +724,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:math#cos", [.tensor t] => circular Math32.cos t
   | "urn:ebo:std:nn#causalMask", [.tensor t] => causalMask t
   | "urn:ebo:std:nn#softmax", [.masked t] => maskedSoftmax t
+  | "urn:ebo:std:nn#linear", [.tensor x, .tensor w] => linear x w
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
