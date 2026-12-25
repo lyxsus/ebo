@@ -680,3 +680,34 @@ wide(a, b) = [x => x + a[0], x => count(b) + x, x => [x, a, b]].";
     ];
     same(functions, often, &calls);
 }
+
+#[test]
+fn loops_that_return_lists_and_maps() {
+    let functions = "
+...std::collections.
+{ toJson } = std::json.
+fill(m, i, n) = if(i == n, m, fill(put(m, i * 7 - 100, i), i + 1, n)).
+named(m, i, n) = if(i == n, m, named(put(m, concat(\"k\", toJson(i)), i), i + 1, n)).
+thin(m, i) = if(i == 0, m, thin(drop(m, i * 14 - 100), i - 1)).
+pair(xs, i, n) = if(i == n, xs, pair([i, xs[0]], i + 1, n)).
+last(xs, i) = if(i > 5, xs, concat(xs, [i])).
+grow(xs, i, n) = if(i == n, last(xs, i), grow(last(xs, i), i + 1, n)).
+other(xs, i) = if(i == 0, xs, turn([i, xs[0]], i - 1)).
+turn(xs, i) = if(i == 0, [xs], other([i, xs[1]], i - 1)).";
+    let often = "count(entries(fill(emptyMap(), 0, 5))) + count(entries(named(emptyMap(), 0, 5)))
+        + count(entries(thin(fill(emptyMap(), 0, 9), 3))) + count(pair([1], 0, 5)) + count(grow([], 0, 9)) + count(other([1, 2], 4))";
+    let calls = [
+        "entries(fill(emptyMap(), 0, 60))",
+        "entries(named(emptyMap(), 0, 60))",
+        "entries(thin(fill(emptyMap(), 0, 60), 25))",
+        "count(entries(thin(fill(emptyMap(), 0, 5000), 1000)))",
+        "get(fill(emptyMap(), 0, 5000), 600)",
+        "fill(emptyMap(), 0, 20) == fill(fill(emptyMap(), 0, 10), 10, 20)",
+        "fill(1, 0, 3)",
+        "pair([1], 0, 5000)",
+        "pair(1, 0, 5000)",
+        "grow([\"a\"], 0, 40)",
+        "[other([1, 2], n) for n in [0, 1, 2, 3, 3000]]",
+    ];
+    same(functions, often, &calls);
+}

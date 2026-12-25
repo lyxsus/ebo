@@ -227,8 +227,9 @@ impl Arena {
     fn push(&self, v: Value) -> *const Value {
         let mut chunks = self.chunks.borrow_mut();
         let len = self.len.get();
-        if let Value::List(xs) = &v {
-            self.items.set(self.items.get() + xs.len());
+        match &v {
+            Value::List(xs) => self.items.set(self.items.get() + xs.len()),
+            _ => {}
         }
         if len / Self::CHUNK == chunks.len() {
             chunks.push(Vec::with_capacity(Self::CHUNK));
@@ -2510,7 +2511,8 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.forget(places.iter().copied());
                 self.tail(inner)?;
             }
-            Code::Inline(call) if !sort.held() => {
+            // The last step refuses a pattern, which would take a name here.
+            Code::Inline(call) => {
                 self.arguments(call)?;
                 self.tail(&call.code)?;
             }
