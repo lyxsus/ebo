@@ -1,0 +1,9 @@
+# Entries repeated along an axis.
+...std::nn.
+...std::tensor.
+# ---
+repeatAxis(tensor("Float32", [1, 2]), 2, 1).
+# ---
+repeatAxis(tensor("Float32", [1, 2]), 0, 0).
+# ---
+repeatAxis(tensor("Float32", [1, 2]), -1, 0).

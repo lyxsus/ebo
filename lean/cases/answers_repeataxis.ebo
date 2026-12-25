@@ -1,0 +1,6 @@
+# Entries repeated along an axis.
+...std::nn.
+...std::tensor.
+# ---
+a = tensor("Float32", [[1, 2], [3, 4]]).
+[repeatAxis(a, 2, 0), repeatAxis(a, 3, 1), repeatAxis(tensor("Int64", [5, 6]), 2, 0)].

@@ -371,6 +371,25 @@ def concatLast (a b : Value) : Reply := match singles a with
           .real .float32 (interleave n m (size front.reverse) xs ys)⟩)
       | _, _ => .fails "expected a feature axis"
 
+/-- Each of the first `blocks` blocks of `block` cells, `k` times in a row. -/
+def repeatEach {α : Type} (block k : Nat) : Nat → List α → List α
+  | 0, _ => []
+  | blocks + 1, xs =>
+    (List.replicate k (xs.take block)).flatten ++ repeatEach block k blocks (xs.drop block)
+
+/-- `repeatAxis`: every entry along an axis, `count` times in a row. Above 65,536 cells
+Lean does not compute it. -/
+def repeatAxis (t : Tensor) (count axis : Int) : Reply :=
+  bif decide (count < 0 ∨ axis < 0) then .fails "expected a nonnegative integer"
+  else bif size t.shape == 0 then .ask
+  else match t.shape[axis.toNat]? with
+    | none => .fails "repeat axis outside rank"
+    | some n => bif count == 0 then .fails "invalid or oversized axis repeat"
+      else bif decide (size t.shape * count.toNat > 65536) then .ask
+      else .value (.tensor ⟨t.dtype, t.shape.set axis.toNat (n * count.toNat),
+        Cells.map (repeatEach (size (t.shape.drop (axis.toNat + 1))) count.toNat
+          (size (t.shape.take (axis.toNat + 1)))) t.cells⟩)
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -388,7 +407,8 @@ def names : List String :=
     "urn:ebo:std:tensor#transpose", "urn:ebo:std:tensor#matmul", "urn:ebo:std:tensor#tensor",
     "urn:ebo:std:nn#toFloat32", "urn:ebo:std:nn#quantize", "urn:ebo:std:nn#dequantize",
     "urn:ebo:std:nn#arange",
-    "urn:ebo:std:nn#concatLast", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:nn#concatLast",
+    "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -428,6 +448,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
     | _, _ => .fails "expected a Float32 or Float64 matrix"
   | "urn:ebo:std:nn#dequantize", [.weights w] => dequantize w
   | "urn:ebo:std:nn#concatLast", [a, b] => concatLast a b
+  | "urn:ebo:std:nn#repeatAxis", [.tensor t, .int count, .int axis] => repeatAxis t count axis
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
