@@ -64,6 +64,9 @@ for (const { source, path } of examples) {
         report.diagnostics.map((d) => d.code),
         ['M001'],
       )
+    // A design sketch: it calls functions that Ebo does not have.
+    else if (path === 'compiler/processes.ebo')
+      assert(report.diagnostics.length && report.diagnostics.every((d) => d.code === 'M003'))
     else assert.deepEqual(report.diagnostics, [], path + ' has unexpected editor diagnostics')
     assert(Array.isArray(ask('formatting')), path)
   }

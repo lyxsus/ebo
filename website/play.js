@@ -506,7 +506,13 @@ function playground() {
     if (window.scrollY > 300) $('#main').scrollIntoView()
   }
   window.addEventListener('hashchange', fromHash)
-  button.onclick = run
+  button.onclick = () => {
+    run()
+    // On a narrow screen the result is below the source.
+    const output = result.closest('.output')
+    if (output.getBoundingClientRect().top > innerHeight - 160)
+      output.scrollIntoView({ block: 'start' })
+  }
   $('#restore').onclick = load
   mode.onchange = host.onchange = settings
   binding.oninput = () => {

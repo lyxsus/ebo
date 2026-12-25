@@ -4,9 +4,14 @@ on:
     branches: [main]
     paths:
       - 'website/**'
+      - 'docs/**'
+      - 'examples/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'crates/ebo-modules/library/**'
+      - 'crates/**'
+      - '!crates/*/tests/**'
+      - 'crates/ebo-cli/tests/fixtures/e183/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:

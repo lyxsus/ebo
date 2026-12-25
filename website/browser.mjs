@@ -451,6 +451,14 @@ try {
     console.log(count + ' browser snippets passed')
     assert(count >= 117)
   }
+  // On a phone the result is below the source, so Run brings it into view.
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.goto(base + 'playground.html#review.ebo')
+  await result('Evaluated')
+  await p.click('#run')
+  await result('Evaluated')
+  assert((await p.locator('#result').boundingBox()).y < 844)
+  await p.setViewportSize({ width: 1280, height: 900 })
   await p.goto(base + 'playground.html#training/session.ebo')
   await p.waitForSelector('#observation')
   for (const width of [320, 720, 721, 1024, 1440]) {
