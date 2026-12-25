@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'website/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'crates/ebo-modules/library/**'
   workflow_dispatch:
 

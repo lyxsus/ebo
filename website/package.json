@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "preflight": "node preflight.mjs",
+    "preflight": "node preflight.mjs && node release-test.mjs",
     "build": "node assets.mjs",
     "test": "node test.mjs && node lsp-test.mjs",
     "wasm": "node wasm.mjs",

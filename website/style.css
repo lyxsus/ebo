@@ -3304,3 +3304,63 @@ article .example-card h3 a:hover:after {
   margin-top: 20px;
   font-size: 15px;
 }
+
+/* Keep project identity and contact visible without crowding small screens. */
+.hero-version {
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.release-version {
+  margin-left: 0.35rem;
+  font: 500 12px/1.5 var(--mono);
+  color: var(--muted);
+}
+.contact {
+  width: min(91%, 960px);
+  min-height: min(68vh, 580px);
+  margin: auto;
+  padding: clamp(60px, 9vw, 132px) 0 92px;
+}
+.contact-intro h1 {
+  font: 500 clamp(58px, 8vw, 92px)/1 var(--serif);
+  letter-spacing: -0.05em;
+  margin: 18px 0 20px;
+}
+.contact-intro p {
+  font-size: clamp(18px, 2vw, 22px);
+  max-width: 490px;
+  margin: 0 0 44px;
+}
+.contact-details {
+  border-top: 1px solid var(--line);
+  max-width: 690px;
+  padding-top: 27px;
+}
+.contact-details h2 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0 0 10px;
+}
+.contact-email {
+  color: var(--accent);
+  font: 500 clamp(23px, 4vw, 37px)/1.2 var(--serif);
+  overflow-wrap: anywhere;
+}
+.contact-email span {
+  font: 500 16px/1 var(--mono);
+}
+.contact-details p {
+  margin-top: 28px;
+  color: var(--muted);
+}
+.contact-details p a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 980px) {
+  .nav-contact {
+    display: none;
+  }
+}

@@ -1,5 +1,7 @@
 import { readFileSync, cpSync, mkdirSync, writeFileSync, copyFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { releaseInfo } from './release.mjs'
+const { version } = releaseInfo()
 const prefix = 'ebo'
 mkdirSync('.wasm', { recursive: true })
 cpSync('../crates/ebo-cli/src/results', '.wasm/results', { recursive: true })
@@ -17,7 +19,7 @@ writeFileSync(
   `[workspace]
 [package]
 name="ebo-web"
-version="0.1.0"
+version="${version}"
 edition="2024"
 [lib]
 name="ebo_server"

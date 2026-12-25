@@ -477,4 +477,4 @@ If it can, a query plan, a neural network and a proof become three answers to th
 
 ## Try it
 
-[Write your first query](intro.html) in the browser with nothing to install, [change a complete program](programs.html), or [install Ebo](install.html). It is an alpha, so the syntax still changes, and the NVIDIA and TPU routes are waiting for their first run on real hardware. The [source](https://github.com/lyxsus/ebo) is on GitHub. Ebo was originally published under MIT; current versions use the [MIT + NO CLAUDE License](https://github.com/lyxsus/ebo/blob/main/LICENSE).
+[Write your first query](intro.html) in the browser with nothing to install, [change a complete program](programs.html), or [install Ebo](install.html). It is an alpha, so the syntax still changes, and the NVIDIA and TPU routes are waiting for their first run on real hardware. The [source](https://github.com/lyxsus/ebo) is on GitHub. Ebo was originally published under MIT; current versions use the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/lyxsus/ebo/blob/main/LICENSE).

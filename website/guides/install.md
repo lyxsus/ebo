@@ -10,6 +10,7 @@ You’ll need Git and a stable Rust toolchain with Cargo. These commands use a U
 git clone https://github.com/lyxsus/ebo.git
 cd ebo
 cargo build --locked
+target/debug/ebo --version
 target/debug/ebo run examples/review.ebo
 ```
 

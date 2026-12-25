@@ -115,6 +115,9 @@ fn run() -> Result<bool, String> {
             None => executable::serve(&carried.program, args),
         };
     }
+    if matches!(args.as_slice(), [arg] if arg == "--version" || arg == "-V") {
+        return write_stdout(concat!("ebo ", env!("CARGO_PKG_VERSION"), "\n"));
+    }
     match commands::parse(args)? {
         Request::Help(text) => write_stdout(&text),
         Request::Run(command, args) => {

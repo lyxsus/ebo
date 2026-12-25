@@ -8,6 +8,23 @@ credentials and private datasets. For a compiler change, add a regression
 case and explain which behavior it protects. Include a rejection case when
 changing proof validation.
 
+## Versions and releases
+
+The Ebo workspace's [workspace.package] version in `Cargo.toml` is the single
+source of the language and native distribution version. Every workspace crate
+inherits it. `ebo --version` and `ebo -V` report the compiled package version;
+the website and browser build derive it from the same Cargo workspace metadata.
+The separate Python grammar tooling and editor extensions keep their own versions.
+
+Use semantic versioning during 0.x development: bump patch for compatible fixes,
+minor for new capabilities or breaking draft-language changes, and document the
+compatibility impact. Prereleases may use `-alpha.N`, `-beta.N` or `-rc.N`.
+A version in the manifest is not itself a released distribution. After the release
+checks succeed, a deliberately created immutable Git tag `v<VERSION>` must match
+the workspace version and an official release may attach the tested artifacts.
+An untagged website build is labelled development; it records the source commit
+in `version.json`. Do not retag or present an unverified build as a release.
+
 ## Compiler and release checks
 
 From the repository root on Linux or macOS, use stable Rust, Python 3.11+
@@ -112,7 +129,9 @@ explores which connections and summaries the compiler can derive.
 ## License
 
 Original Ebo code and accompanying documentation are distributed under
-the [MIT + NO CLAUDE License](LICENSE), a custom source-available license.
-Do not use Claude to read, analyze, generate, review, or modify contributions
-to Ebo. Third-party dependencies and assets retain their respective licenses.
+the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a source-available license.
+See Section 2(c) for the terms applicable to independent users. As a separate
+contribution policy, do not use Claude to read, analyze, generate, review, or
+modify contributions to Ebo. Third-party dependencies and assets retain their
+respective licenses.
 Only submit material you have the right to contribute under these terms.

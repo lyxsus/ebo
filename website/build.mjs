@@ -25,6 +25,8 @@ import { scenes } from './visual-programs.mjs'
 import { esc, library } from './library.mjs'
 import { posts, figures, isFigure, listing } from './blog.mjs'
 import { grammar } from './grammar-build.mjs'
+import { releaseInfo } from './release.mjs'
+import { siteShell } from './site-shell.mjs'
 const read = (p) => readFileSync(p, 'utf8')
 const out = (p, s) => writeFileSync('dist/' + p, s)
 const github = 'https://github.com/lyxsus/ebo'
@@ -54,6 +56,9 @@ for (const f of ['style.css', 'visuals.css', 'mark.svg', 'favicon.ico']) copyFil
 out('.nojekyll', '')
 // DRAFTS=1 also builds posts marked as drafts.
 const blog = posts(process.env.DRAFTS === '1')
+const release = releaseInfo()
+const shell = siteShell({ github, analytics, hasBlog: blog.length > 0, release })
+out('version.json', JSON.stringify(release, null, 2) + '\n')
 if (blog.length) cpSync('blog', 'dist/blog', { recursive: true, filter: (f) => !f.endsWith('.md') })
 mkdirSync('dist/programs', { recursive: true })
 mkdirSync('dist/shop', { recursive: true })
@@ -117,47 +122,6 @@ function resolveLinks(html, path) {
     const link = rel[dest] || github + '/blob/main/' + dest
     return 'href="' + esc(link + (hash ? '#' + (link.endsWith('.html') ? hash.replace(/^m[0-9]+--/, '') : hash) : '')) + '"'
   })
-}
-function shell(key, title, body, description) {
-  const hasViz = body.includes('data-scene=')
-  const hasGrammar = body.includes('data-grammar=')
-  const hasEditors = body.includes('data-program=') || key === 'playground'
-  const nav = (url, label, show) =>
-    `<a class="nav-${url}" href="${url}.html"${show ? ' aria-current="page"' : ''}>${label}</a>`
-  const canonical = 'https://lyxsus.github.io/ebo/' + (key === 'index' ? '' : key + '.html')
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Ebo</title>
-<meta name="description" content="${esc(description)}"><link rel="canonical" href="${canonical}">
-<meta property="og:title" content="${esc(title)} · Ebo"><meta property="og:description" content="${esc(description)}">
-<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="mark.svg" type="image/svg+xml" sizes="any"><link rel="preload" as="font" type="font/woff2" href="dm-sans-normal.woff2" crossorigin>
-<script>let t;try{t=localStorage.getItem('theme')}catch{}document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="visuals.css">
-${hasViz ? '<script defer src="visual-data.js"></script>' : ''}
-<script defer src="app.js"></script>
-${hasGrammar ? '<script defer src="grammar.js"></script>' : ''}
-${analytics}
-${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground' ? '<script defer src="lessons.js"></script>' : '') + '<script defer src="play.js"></script>' : ''}
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-<header><nav aria-label="Main">
-<a class="brand" href="index.html"><img width="32" height="32" src="mark.svg" alt="">Ebo</a>
-${nav('overview', 'Docs', !/^(index|playground|examples|visuals|functions|programs|blog(-.*)?)$/.test(key))}
-${nav('examples', 'Examples', ['examples', 'visuals', 'programs'].includes(key))}
-${nav('functions', 'Functions', key === 'functions')}
-${nav('playground', 'Playground', key === 'playground')}
-${blog.length ? nav('blog', 'Blog', /^blog(-|$)/.test(key)) : ''}
-<button id="find" aria-label="Search documentation" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>Search</span><kbd>/</kbd></button>
-<a class="github" href="${github}">GitHub ↗</a>
-<button id="theme" aria-label="Toggle theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 4a8 8 0 0 0 0 16Z"/></svg></button>
-</nav></header>
-<dialog id="search" aria-label="Search documentation"><form method="dialog"><input type="search" placeholder="Search guides, examples and functions" aria-label="Search" autocomplete="off"><button>Close</button></form><div id="found" role="status">Loading index…</div><div id="hits"></div></dialog>
-${body}
-<footer class="colophon"><span>Ebo documentation</span><a href="install.html">Install</a><a href="${github}">GitHub ↗</a></footer>
-</body></html>`
 }
 function sidebar(page) {
   return `<aside class="sidebar"><button id="menu" aria-controls="book" aria-expanded="false">All guides <span>↓</span></button><nav id="book" aria-label="Chapters">${Object.entries(
@@ -348,11 +312,15 @@ index.push(['playground', 'Playground', settings, 'Tools'])
 const vision = read('vision.html')
 index.push(['vision', 'Vision & Research', [['controller', 'Controller transfer', plain(vision)]], 'Learn'])
 out('vision.html', shell('vision', 'Vision & Research', vision, 'How Ebo tests whether a replacement preserves evidence, gradients and behavior.'))
+const contact = read('contact.html')
+index.push(['contact', 'Contact', [['main', 'Contact', plain(contact)]], 'Project'])
+out('contact.html', shell('contact', 'Contact', contact, 'Contact Sergei Antoninko about the Ebo language.'))
 out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
 out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
 const introduction = blog.find((post) => post.key === 'blog-introducing-ebo')
 const home = read('home.html')
+  .replace('<!--ebo-version-->', `v${esc(release.version)} · ${release.channel}`)
   .replace('<!--introduction-->', introduction ? `<a href="${introduction.key}.html">Read the introduction →</a>` : '')
   .replace('<!--diagram-count-->', String(Object.keys(scenes).length))
   .replace('<!--orders-->', esc(JSON.stringify(await evaluateOrders())))

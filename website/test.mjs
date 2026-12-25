@@ -18,6 +18,15 @@ const read = (f) => readFileSync('dist/' + f, 'utf8')
 const w = {}
 runInNewContext(read('lessons.js'), { window: w })
 const html = readdirSync('dist').filter((f) => f.endsWith('.html'))
+const release = JSON.parse(read('version.json'))
+assert.match(release.version, /^\d+\.\d+\.\d+/)
+assert.match(read('contact.html'), /mailto:lyxsus@gmail\.com/)
+assert.match(read('contact.html'), /Sergei Antoninko/)
+for (const page of html) {
+  assert(read(page).includes('name="ebo-version" content="' + release.version + '"'), page)
+  assert(read(page).includes('v' + release.version + ' · ' + release.channel), page)
+  assert(read(page).includes('href="contact.html"'), page)
+}
 const internalLabels = /[Rr]oadmap|ROADMAP|[Mm]ilestone|(?<!Apple )\bM[1-9]\d?\b/
 for (const file of ['lessons.js', 'samples.js'])
   assert.doesNotMatch(read(file), internalLabels, file)

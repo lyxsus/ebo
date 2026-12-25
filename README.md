@@ -128,7 +128,7 @@ package, publish and run a project natively or on WASI.
 ## The project
 
 - [Architecture](docs/architecture.md) and [foundations](docs/foundations.md) explain the design. The [discovery](docs/discovery.md) and [composition](docs/composition.md) studies are research.
-- [Roadmap](ROADMAP.md) lists what each part covers and what is still open.
+- [Roadmap](ROADMAP.md) describes current release priorities, acceptance criteria and research directions.
 - [Contributing](CONTRIBUTING.md) has the build, test and release checks. [Neural CI](https://github.com/lyxsus/ebo/actions/workflows/neural.yml) runs the model tests.
 - [Moving to Ebo](docs/migration.md) lists renamed functions and changed file formats.
-- Ebo is source-available under the [MIT + NO CLAUDE License](LICENSE), a custom license based on MIT that excludes use with Claude. Earlier MIT-licensed releases retain their original terms.
+- Ebo is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), which reserves rights against Anthropic and its excluded parties. Independent user permissions are described in Section 2(c). Earlier grants and third-party licenses retain their terms.
