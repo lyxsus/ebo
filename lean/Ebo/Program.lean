@@ -1475,4 +1475,56 @@ theorem Program.answer_final {p : Program} {n i : Nat} {o : Outcome}
   | none => rfl
   | some r => rw [e] at settled; exact le_eval h n m nm _ _ settled
 
+/-! ### Files that a program loads
+
+`load` reads a file when it runs, so the file is not part of the program. A program
+file states the contents that it assumes, and its theorems are about the program with
+each `load` of such a path replaced by those triples. -/
+
+mutual
+def Expr.loaded (files : List (String × Rdf.Graph)) : Expr → Expr
+  | .call f args => match f, args with
+    | .std "urn:ebo:std:rdf#load", [.str path] => match files.lookup path with
+      | some g => .graph g
+      | none => .call f args
+    | _, _ => .call (f.loaded files) (Expr.loadedList files args)
+  | .member e n => .member (e.loaded files) n
+  | .step e n i => .step (e.loaded files) n i
+  | .index e k => .index (e.loaded files) (k.loaded files)
+  | .items e ks => .items (e.loaded files) (Expr.loadedList files ks)
+  | .not e => .not (e.loaded files)
+  | .neg e => .neg (e.loaded files)
+  | .bin op a b => .bin op (a.loaded files) (b.loaded files)
+  | .ite c a b => .ite (c.loaded files) (a.loaded files) (b.loaded files)
+  | .lam ps b => .lam ps (b.loaded files)
+  | .block ds b => .block (Expr.loadedDefs files ds) (b.loaded files)
+  | .list es => .list (Expr.loadedList files es)
+  | .tuple es => .tuple (Expr.loadedList files es)
+  | .record fs => .record (Expr.loadedFields files fs)
+  | .each i xs b => .each i (xs.loaded files) (b.loaded files)
+  | .typed e t => .typed (e.loaded files) (t.loaded files)
+  | .check i t n => .check i (t.loaded files) (n.loaded files)
+  | .pattern cs as => .pattern cs (Expr.loadedList files as)
+  | .other k t ps => .other k t (Expr.loadedList files ps)
+  | e => e
+
+def Expr.loadedList (files : List (String × Rdf.Graph)) : List Expr → List Expr
+  | [] => []
+  | e :: rest => e.loaded files :: Expr.loadedList files rest
+
+def Expr.loadedDefs (files : List (String × Rdf.Graph)) : List (Nat × Expr) → List (Nat × Expr)
+  | [] => []
+  | (i, e) :: rest => (i, e.loaded files) :: Expr.loadedDefs files rest
+
+def Expr.loadedFields (files : List (String × Rdf.Graph)) :
+    List (String × Expr) → List (String × Expr)
+  | [] => []
+  | (n, e) :: rest => (n, e.loaded files) :: Expr.loadedFields files rest
+end
+
+def Program.loaded (p : Program) (files : List (String × Rdf.Graph)) : Program :=
+  { defs := Expr.loadedDefs files p.defs
+    results := Expr.loadedFields files p.results
+    statements := Expr.loadedList files p.statements }
+
 end Ebo
