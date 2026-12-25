@@ -25,6 +25,17 @@ use std::collections::{BTreeMap, HashMap};
 
 type Result<T> = std::result::Result<T, Problem>;
 
+/// Whether Cranelift checks the code it is given. Its check takes a tenth of
+/// the time of an uncached `ebo check`, so only tests ask for it.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn verifies() -> &'static str {
+    if std::env::var_os("EBO_VERIFY_CODE").is_some() {
+        "true"
+    } else {
+        "false"
+    }
+}
+
 /// Syntax nodes lowered for one function, counting each specialization.
 const MAX_NODES: usize = 16_384;
 /// Nested expressions and calls. The generated source nests as deeply.

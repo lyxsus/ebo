@@ -2,3 +2,5 @@
 # commit must give the same bytes: see scripts/check_release.py.
 [env]
 SOURCE_DATE_EPOCH = "0"
+# Tests verify the machine code that Ebo makes. Installed binaries do not.
+EBO_VERIFY_CODE = "1"

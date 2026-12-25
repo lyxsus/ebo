@@ -114,6 +114,7 @@ impl Compiled {
             ("use_colocated_libcalls", "false"),
             ("is_pic", "false"),
             ("opt_level", "speed"),
+            ("enable_verifier", super::verifies()),
         ] {
             flags.set(name, value).map_err(|e| text(&e))?;
         }

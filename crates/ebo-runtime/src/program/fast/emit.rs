@@ -13,7 +13,7 @@ use super::{
 };
 use cranelift::{
     codegen::{
-        Context,
+        CodegenError, Context,
         cursor::{Cursor, FuncCursor},
         ir::{BlockArg, StackSlot, StackSlotData, StackSlotKind},
         isa::{OwnedTargetIsa, TargetIsa},
@@ -283,7 +283,15 @@ impl Host {
 }
 
 fn compile(mut context: Context, isa: &dyn TargetIsa) -> Option<Compiled> {
-    let made = context.compile(isa, &mut Default::default()).ok()?;
+    let made = match context.compile(isa, &mut Default::default()) {
+        Ok(made) => made,
+        // Only tests verify, and one must fail then: the evaluator would hide it.
+        Err(e) if matches!(e.inner, CodegenError::Verifier(_)) => {
+            eprintln!("invalid machine code: {:?}\n{}", e.inner, e.func.display());
+            std::process::abort();
+        }
+        Err(_) => return None,
+    };
     // Everything that the code calls stands in it as an address.
     made.buffer.relocs().is_empty().then(|| Compiled {
         code: made.code_buffer().to_vec(),
@@ -299,8 +307,7 @@ fn target(effort: &str) -> Option<OwnedTargetIsa> {
         ("use_colocated_libcalls", "false"),
         ("is_pic", "false"),
         ("opt_level", effort),
-        // A mistake in this module then only costs speed.
-        ("enable_verifier", "true"),
+        ("enable_verifier", super::super::native::verifies()),
     ] {
         flags.set(name, value).ok()?;
     }
