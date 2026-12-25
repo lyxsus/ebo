@@ -113,6 +113,7 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
     // Convert the same teaching tensors on each request. The editable source
     // checkpoint stays in Float32, including embeddings and normalizations.
     if int8 && let Value::Namespace(entries) = &mut weights {
+        let entries = Rc::make_mut(entries);
         let mut scales = Vec::new();
         for entry in entries.iter_mut() {
             let Value::Single(one) = entry else {
