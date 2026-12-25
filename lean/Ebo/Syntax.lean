@@ -275,7 +275,10 @@ def reference (c : Context) (n : Node) (sub : List Expr) : Expr :=
   match n.link with
   | .iri s => .iri s
   | .standard s => members (.std s) n.member
-  | .node i => if c.files.contains i then other sub n else members (.name i) n.member
+  -- A link to a file is the module itself. What its members mean is not said here.
+  | .node i => if c.files.contains i then
+      if n.member = "" then .std "urn:ebo:module" else other sub n
+    else members (.name i) n.member
   | .none => match n.kind, sub with
     | "Select", [e] => members e n.text
     | "Reference", [] => if starts n.text '?' then .variable n.text else other sub n

@@ -346,6 +346,8 @@ name(t, n) = {
         iri != "" => term("iri", [string(iri)]);
         target == () => unresolved(t, n);
         kind(t, target) == "" => members(term("std", [string(spelling(target))]), path);
+        # A link to a file is the module itself.
+        kind(t, target) == "Root" & path == "" => term("std", [string("urn:ebo:module")]);
         kind(t, target) == "Root" => other(t, n);
         else => members(
             term(
