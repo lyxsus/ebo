@@ -117,6 +117,15 @@ pub(super) fn link(name: &str, text: &str) -> Program {
         .unwrap_or_else(|e| panic!("{name} does not load: {e}"))
 }
 
+/// Link a tool that another program ships as its source.
+pub(super) fn external(name: &str, text: &str) -> Result<Program, String> {
+    Program::link(super::shipped(name, text), |_, path| match path {
+        "src::steps" => saved("steps.ebo", super::STEPS),
+        _ => Err(format!("unsupported embedded dependency {path}")),
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// Stands for all that decides which tree a source gets, besides the code of
 /// this file.
 #[cfg(not(target_family = "wasm"))]

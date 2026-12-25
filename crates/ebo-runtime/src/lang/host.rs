@@ -38,6 +38,19 @@ impl Tool {
         Self(Shipped::saved(code, *link))
     }
 
+    /// A command that another program ships as its source. It may import the
+    /// standard library and `src::steps`, as the commands of Ebo do. `link`
+    /// is [`Tool::link`] on that source, and runs only when `code`, which
+    /// [`prepared`](super::prepared) made of it, is empty or out of date.
+    pub fn external(code: &'static [u8], link: fn() -> ebo_modules::Program) -> Self {
+        Self(Shipped::saved(code, link))
+    }
+
+    /// Link the source of an [`external`](Tool::external) command.
+    pub fn link(name: &str, text: &str) -> std::result::Result<ebo_modules::Program, String> {
+        super::boot::external(name, text)
+    }
+
     /// Run a function of the program and every step that follows from it.
     pub fn run(
         &self,
