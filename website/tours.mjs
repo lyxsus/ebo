@@ -11,6 +11,7 @@ export const groups = {
   features: 'Keyed features',
   stories: 'Everyday puzzles',
   data: 'Facts and datasets',
+  ontology: 'Ontologies and schemas',
   names: 'Names and modules',
   queries: 'Patterns and queries',
   reasoning: 'Inference and validation',

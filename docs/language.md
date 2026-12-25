@@ -1,7 +1,15 @@
 # The Ebo language in one place
 
-A working tour of the notation and the main commands. Each section names the
-guide with the full rules. To learn Ebo step by step, start with
+Ebo is a graph-native, evidence-aware, neuro-symbolic programming language.
+It combines functional expressions, relational queries, logical rules,
+constraints, tensor computation and automatic differentiation.
+Its representation and checking mechanisms expose the evidence that supported
+an answer, rather than treating every result as an opaque value.
+
+The [language profile](https://lyxsus.github.io/ebo/overview.html#language-profile)
+classifies the language, and separates current implementation coverage from
+research goals. This tour describes notation and commands; each section names
+the guide with the full rules. To learn Ebo step by step, start with
 [your first query](https://lyxsus.github.io/ebo/intro.html).
 
 Ebo source has three entry points. Pass one to a command with `--start`.

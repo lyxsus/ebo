@@ -367,7 +367,7 @@ out(
     'index',
     'Ask a question. Keep the why.',
     home,
-    'One small language for facts, logic, programs and neural networks. Learn it with interactive diagrams and programs that run in your browser.',
+    'Ebo is a graph-native, evidence-aware neuro-symbolic programming language for facts, rules, functions and neural models. Run examples and inspect their evidence in your browser.',
   ),
 )
 out(
