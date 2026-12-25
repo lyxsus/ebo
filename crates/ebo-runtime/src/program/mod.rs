@@ -64,6 +64,7 @@ mod fuse;
 mod integers;
 mod json;
 mod linalg;
+mod math32;
 mod remember;
 mod scopes;
 mod scoring;

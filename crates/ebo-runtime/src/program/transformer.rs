@@ -206,7 +206,7 @@ impl Array {
             let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let mut total = 0.;
             for x in row.iter_mut() {
-                *x = (*x - max).exp();
+                *x = super::math32::exp(*x - max);
                 total += *x
             }
             for x in row {
@@ -609,11 +609,11 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                                 0.5 * v * (1. + libm::erff(v * std::f32::consts::FRAC_1_SQRT_2))
                             }
                             "geluNew" => {
-                                0.5 * v * (1. + (0.7978846 * (v + 0.044715 * v * v * v)).tanh())
+                                0.5 * v * (1. + super::math32::tanh(0.7978846 * (v + 0.044715 * v * v * v)))
                             }
-                            "silu" => v / (1. + (-v).exp()),
-                            "sin" => v.sin(),
-                            "cos" => v.cos(),
+                            "silu" => v / (1. + super::math32::exp(-v)),
+                            "sin" => super::math32::sin(v),
+                            "cos" => super::math32::cos(v),
                             "sqrt" => v.sqrt(),
                             "rsqrt" => v.sqrt().recip(),
                             _ => return Err(format!("invalid arguments for {name}")),
