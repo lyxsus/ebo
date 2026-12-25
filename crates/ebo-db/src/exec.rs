@@ -16,6 +16,7 @@ use crate::{
 use oxrdf::{
     BlankNode, GraphName, Literal, NamedOrBlankNode, Quad, Term, Triple, Variable, vocab::xsd,
 };
+use ebo_runtime::memory::{self, Allowance};
 use oxrdfio::{RdfFormat, RdfSerializer};
 use sparesults::{QueryResultsFormat, QueryResultsSerializer};
 use std::collections::{HashMap, HashSet};
@@ -195,6 +196,25 @@ pub fn query(
     wanted: Wanted,
 ) -> R<(&'static str, Vec<u8>)> {
     answer(session, version, query, dataset, scope)?.serialize(wanted)
+}
+
+/// [`query`] under an allowance. A query that uses it up fails with what ran out.
+pub fn query_within(
+    allowance: Allowance,
+    session: &mut Session,
+    version: &Version,
+    asked: &Query,
+    dataset: Option<QueryDataset>,
+    scope: Scope,
+    wanted: Wanted,
+) -> R<(&'static str, Vec<u8>)> {
+    let (done, passed) = memory::within(allowance, || {
+        query(session, version, asked, dataset, scope, wanted)
+    });
+    match passed {
+        Some(why) => Err(format!("the query was stopped: {why}").into()),
+        None => done,
+    }
 }
 
 fn projected(pattern: &GraphPattern) -> &[Variable] {

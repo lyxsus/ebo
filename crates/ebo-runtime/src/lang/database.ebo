@@ -12,8 +12,8 @@ USAGE = join(
     [
         "usage:",
         "  ebo-db import DIR [--graph IRI] [--replace] FILE...",
-        "  ebo-db query  DIR [--format tsv|json|csv|xml] [--union-default-graph] [--no-inference] FILE|-",
-        "  ebo-db serve  DIR [--port 7878] [--workers N] [--writable] [--log-limit BYTES] [--union-default-graph]",
+        "  ebo-db query  DIR [--format tsv|json|csv|xml] [--union-default-graph] [--no-inference] [--timeout SECONDS] [--query-memory SIZE] FILE|-",
+        "  ebo-db serve  DIR [--port 7878] [--workers N] [--writable] [--log-limit BYTES] [--union-default-graph] [--timeout SECONDS] [--query-memory SIZE]",
         "  ebo-db info   DIR",
         "  ebo-db check  DIR [--inference]",
         "  ebo-db compact DIR",
@@ -25,7 +25,7 @@ USAGE = join(
 ).
 wrong() = fail(USAGE).
 
-VALUES = ["--graph", "--format", "--port", "--workers", "--program", "--log-limit", "--profile", "--limit"].
+VALUES = ["--graph", "--format", "--port", "--workers", "--program", "--log-limit", "--profile", "--limit", "--timeout", "--query-memory"].
 SWITCHES = ["--replace", "--writable", "--union-default-graph", "--no-inference", "--inference"].
 
 range(a, b) = [i for i in arange(a, b, 1)].
@@ -114,23 +114,30 @@ query(c) = if(
 # A results format by the extensions that name it.
 queried(c, text) = {
     format = given(c::o::values, "--format", "tsv").
+    time = number(c, "--timeout", LARGEST, null()).
     extension = if {
         format == "json" => "srj";
         format == "xml" => "srx";
         else => format
     }.
-    ask(
-        "query",
-        (
-            dir: c::dir,
-            program: c::program,
-            text: text,
-            format: extension,
-            union: flag(c, "--union-default-graph"),
-            stated: flag(c, "--no-inference")
-        ),
-        null(),
-        done
+    if(
+        time::problem != "",
+        fail(time::problem),
+        ask(
+            "query",
+            (
+                dir: c::dir,
+                program: c::program,
+                text: text,
+                format: extension,
+                union: flag(c, "--union-default-graph"),
+                stated: flag(c, "--no-inference"),
+                timeout: time::value,
+                memory: given(c::o::values, "--query-memory", null())
+            ),
+            null(),
+            done
+        )
     )
 }.
 
@@ -154,7 +161,9 @@ serving(c) = {
     port = number(c, "--port", 65535, 7878).
     workers = number(c, "--workers", LARGEST, null()).
     limit = number(c, "--log-limit", LARGEST, null()).
+    time = number(c, "--timeout", LARGEST, null()).
     if {
+        time::problem != "" => fail(time::problem);
         port::problem != "" => fail(port::problem);
         workers::problem != "" => fail(workers::problem);
         limit::problem != "" => fail(limit::problem);
@@ -167,6 +176,8 @@ serving(c) = {
                 workers: workers::value,
                 writable: flag(c, "--writable"),
                 logLimit: limit::value,
+                timeout: time::value,
+                memory: given(c::o::values, "--query-memory", null()),
                 union: flag(c, "--union-default-graph")
             ),
             null(),

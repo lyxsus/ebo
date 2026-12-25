@@ -218,7 +218,10 @@ commits after it stops the program.
   graph, so they are slow with many graphs.
 - `EXISTS` works in a filter, alone or with `&&`, `||` and `!`.
 - Empty named graphs are not kept.
-- There is no query time limit.
+- A query has no time or memory limit of its own unless `--timeout SECONDS` or
+  `--query-memory SIZE` sets one, on `query` and on `serve`. Both are checked
+  between steps, so one large column operation finishes first. Queries that run
+  at once share the memory count. Updates are not limited.
 
 ## Speed
 

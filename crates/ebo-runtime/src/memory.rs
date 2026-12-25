@@ -11,7 +11,8 @@
 use std::{
     alloc::{GlobalAlloc, Layout},
     cell::Cell,
-    sync::atomic::{AtomicIsize, Ordering::Relaxed},
+    sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed},
+    time::{Duration, Instant},
 };
 
 // Ebo makes and frees many small blocks, which mimalloc does much faster than
@@ -181,6 +182,12 @@ pub(crate) fn exceeded() -> Option<String> {
 /// The same, once `more` bytes are allocated. Ask before a large step, so
 /// that it fails at its source position and not in the allocator.
 pub(crate) fn lacks(more: usize) -> Option<String> {
+    if BOUNDED.load(Relaxed) != 0
+        && let Some(bound) = BOUND.get()
+        && let Some(message) = bound.passed(more)
+    {
+        return Some(message);
+    }
     let limit = LIMIT.load(Relaxed);
     let live = LIVE.load(Relaxed);
     (live.saturating_add_unsigned(more) > limit).then(|| {
@@ -189,6 +196,97 @@ pub(crate) fn lacks(more: usize) -> Option<String> {
             limit >> 20
         )
     })
+}
+
+/// What one request may use, on top of the limit of the whole process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Allowance {
+    pub time: Option<Duration>,
+    /// How far the live heap may grow. Requests that run at once share the
+    /// count, so each sees what the others allocate.
+    pub bytes: Option<usize>,
+}
+
+/// How many threads run under an allowance, so that others pay one load.
+static BOUNDED: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct Bound {
+    deadline: Option<(Instant, Duration)>,
+    ceiling: Option<(isize, usize)>,
+}
+
+thread_local! {
+    static BOUND: Cell<Option<Bound>> = const { Cell::new(None) };
+    /// Why the allowance ran out, kept since the heap shrinks again afterwards.
+    static PASSED: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+impl Bound {
+    fn late(self) -> Option<String> {
+        let (deadline, time) = self.deadline?;
+        (Instant::now() >= deadline)
+            .then(|| format!("time limit of {} s reached", time.as_secs_f64()))
+    }
+    fn full(self, more: usize) -> Option<String> {
+        let (ceiling, bytes) = self.ceiling?;
+        (LIVE.load(Relaxed).saturating_add_unsigned(more) > ceiling)
+            .then(|| format!("memory limit of {} MiB for one request reached", bytes >> 20))
+    }
+    fn passed(self, more: usize) -> Option<String> {
+        if let Some(message) = self.late() {
+            PASSED.set(Some("time"));
+            return Some(message);
+        }
+        let message = self.full(more)?;
+        PASSED.set(Some("memory"));
+        Some(message)
+    }
+}
+
+/// Run `work` under an allowance. The evaluator on this thread stops with M009
+/// between two steps once it has used it up, so one large operation finishes
+/// first. The second value says whether that happened, and why.
+pub fn within<T>(allowance: Allowance, work: impl FnOnce() -> T) -> (T, Option<String>) {
+    if allowance == Allowance::default() {
+        return (work(), None);
+    }
+    // Restored also if the work panics, since the thread is used again.
+    struct Restore(Option<Bound>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BOUND.set(self.0);
+            BOUNDED.fetch_sub(1, Relaxed);
+        }
+    }
+    let bound = Bound {
+        deadline: allowance
+            .time
+            .and_then(|t| Some((Instant::now().checked_add(t)?, t))),
+        ceiling: allowance
+            .bytes
+            .map(|n| (LIVE.load(Relaxed).saturating_add_unsigned(n), n)),
+    };
+    BOUNDED.fetch_add(1, Relaxed);
+    let _restore = Restore(BOUND.replace(Some(bound)));
+    PASSED.set(None);
+    let done = work();
+    let why = PASSED.get().map(|what| match what {
+        "time" => format!(
+            "time limit of {} s reached",
+            allowance.time.unwrap_or_default().as_secs_f64()
+        ),
+        _ => format!(
+            "memory limit of {} MiB for one request reached",
+            allowance.bytes.unwrap_or_default() >> 20
+        ),
+    });
+    (done, why)
+}
+
+/// A size such as `512M`, `8G` or a number of bytes.
+pub fn size(text: &str) -> Result<usize, String> {
+    Ok(parse(text)?.unsigned_abs())
 }
 
 /// Read a size such as `512M`, `8G` or a number of bytes. `none` is no limit.
@@ -270,7 +368,19 @@ pub fn inherited() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Allowance, lacks, parse, within};
+    use std::time::Duration;
+
+    #[test]
+    fn an_allowance_ends_with_its_work() {
+        let none = Allowance {
+            time: Some(Duration::ZERO),
+            bytes: None,
+        };
+        let (inside, why) = within(none, || lacks(0));
+        assert!(inside.is_some() && why.is_some());
+        assert_eq!(lacks(0), None);
+    }
 
     #[test]
     fn sizes_are_explicit_and_bounded() {

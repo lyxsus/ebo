@@ -11,18 +11,31 @@ use crate::{
 };
 use ebo_runtime::{
     lang::{Host, Tool},
+    memory::{self, Allowance},
     program::Value,
 };
 use sparesults::QueryResultsFormat;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// A database that this program only reads.
 fn reading(code: &Code, dir: &Path) -> R<Engine> {
     Engine::open(code, dir, false, 1)
+}
+
+/// What `--timeout` and `--query-memory` allow each query.
+fn allowance(value: &Value) -> R<Allowance> {
+    let seconds = optional(value, "timeout")?.map(number).transpose()?;
+    let bytes = optional(value, "memory")?.map(word).transpose()?;
+    Ok(Allowance {
+        time: seconds
+            .map(|s| u64::try_from(s).map(Duration::from_secs))
+            .transpose()?,
+        bytes: bytes.map(memory::size).transpose()?,
+    })
 }
 
 /// Where a command finds the database and the database's program.
@@ -71,6 +84,7 @@ impl Command {
                         writable: flag(value, "writable")?,
                         log_limit: log_limit.unwrap_or(engine::LOG_LIMIT),
                         union: flag(value, "union")?,
+                        allowance: allowance(value)?,
                     },
                 )?;
                 Value::Null
@@ -120,9 +134,11 @@ fn query(value: &Value) -> R<Value> {
         union: flag(value, "union")?,
         stated: flag(value, "stated")?,
     };
+    let allowance = allowance(value)?;
     let start = Instant::now();
-    let (_, bytes) =
-        engine.run(move |session| exec::query(session, &version, &query, None, scope, wanted))?;
+    let (_, bytes) = engine.run(move |session| {
+        exec::query_within(allowance, session, &version, &query, None, scope, wanted)
+    })?;
     let took = start.elapsed();
     let mut out = std::io::stdout().lock();
     out.write_all(&bytes)?;

@@ -10,6 +10,7 @@ use crate::{
 };
 use ebo_runtime::{
     lang::{Host, Tool},
+    memory::Allowance,
     program::Value,
 };
 use oxrdfio::RdfFormat;
@@ -29,6 +30,8 @@ pub struct Options {
     /// Move commits from the log into files once it has this many bytes.
     pub log_limit: u64,
     pub union: bool,
+    /// What each query may use.
+    pub allowance: Allowance,
 }
 
 const LIMIT: u64 = 16 << 20;
@@ -160,8 +163,11 @@ impl Exchange<'_> {
                     stated: flag(value, "stated")?,
                 };
                 let version = self.engine.version();
+                let allowance = self.options.allowance;
                 let (media, body) = self.engine.run(move |session| {
-                    exec::query(session, &version, &query, dataset, scope, wanted)
+                    exec::query_within(
+                        allowance, session, &version, &query, dataset, scope, wanted,
+                    )
                 })?;
                 self.body = body;
                 record([("media", text(media)), ("body", Value::Null)])
