@@ -41,6 +41,7 @@ partial def Value.quoted : Value → Option Quoted
   | .float p x => some <| mkApp2 (mkConst ``Value.float) (toExpr p) (toExpr x)
   | .tensor t => some <| mkApp (mkConst ``Value.tensor) (toExpr t)
   | .weights w => some <| mkApp (mkConst ``Value.weights) (toExpr w)
+  | .masked t => some <| mkApp (mkConst ``Value.masked) (toExpr t)
   | .str s => some <| mkApp (mkConst ``Value.str) (toExpr s)
   | .bool b => some <| mkApp (mkConst ``Value.bool) (toExpr b)
   | .iri s => some <| mkApp (mkConst ``Value.iri) (toExpr s)
@@ -104,6 +105,7 @@ partial def Value.json : Value → Json
   | .decimal n d => if n = 0 then "0.0" else if d = 1 then s!"decimal({n})" else s!"decimal({n}/{d})"
   | .float _ x => x.json
   | .tensor t => t.json
+  | .masked _ => Json.mkObj [("kind", "masked")]
   | .weights w => Json.mkObj [("codes", w.codes.json), ("kind", "weights"), ("scales", w.scales.json)]
   | .str s => s
   | .bool b => b

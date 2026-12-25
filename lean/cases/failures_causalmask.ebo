@@ -1,0 +1,7 @@
+# Scores with a causal mask.
+...std::nn.
+...std::tensor.
+# ---
+causalMask(tensor("Float32", [1, 2])).
+# ---
+causalMask(tensor("Float32", [[1, 2, 3], [4, 5, 6]])).

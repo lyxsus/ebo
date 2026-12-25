@@ -81,6 +81,9 @@ inductive Value where
   /-- A floating point number of a precision. -/
   | float (p : Tensor.Precision) (x : Float.Num)
   | tensor (t : Tensor)
+  /-- What `causalMask` makes of a square score tensor: the cells above the diagonal of
+  each matrix are minus infinity, which tensors here cannot hold. -/
+  | masked (scores : Tensor)
   /-- What `quantize` gives. -/
   | weights (w : Weights)
   | str (s : String)

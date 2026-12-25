@@ -598,6 +598,35 @@ def softmax (t : Tensor) : Reply :=
       | some rows => .value (.tensor ⟨.float .float32, s, .real .float32 rows.flatten⟩)
       | none => nonfinite
 
+/-- The number of columns of a Float32 score tensor that `causalMask` accepts. -/
+def square (t : Tensor) : Reply ⊕ Nat := match t.shape.reverse with
+  | n :: m :: _ => bif n == m then .inr n else
+      .inl (.fails "causal mask expects square score matrices")
+  | _ => .inl (.fails "causal mask expects square score matrices")
+
+def causalMask (t : Tensor) : Reply :=
+  bif decide (t.dtype ≠ .float .float32) || size t.shape == 0 then .ask else match square t with
+  | .inl r => r
+  | .inr _ => .value (.masked t)
+
+/-- One row of `softmax` after the mask: the first `kept` cells, and zero for the others. -/
+def maskedRow (kept : Nat) (row : List Num) : Option (List Num) :=
+  (Math32.softmax (row.take kept)).map (· ++ List.replicate (row.length - kept) Math32.zero)
+
+def maskedRows (n : Nat) : Nat → List (List Num) → Option (List (List Num))
+  | _, [] => some []
+  | i, row :: rest => (maskedRow (i % n + 1) row).bind fun first =>
+    (maskedRows n (i + 1) rest).map (first :: ·)
+
+/-- `softmax(causalMask(t))`: a cell of minus infinity has no weight. -/
+def maskedSoftmax (t : Tensor) : Reply := match singles (.tensor t) with
+  | .inl r => r
+  | .inr (s, xs) => match square t with
+    | .inl r => r
+    | .inr n => match maskedRows n 0 (split n (size s / n) xs) with
+      | some rows => .value (.tensor ⟨.float .float32, s, .real .float32 rows.flatten⟩)
+      | none => nonfinite
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -621,7 +650,7 @@ def names : List String :=
     "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
     "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear", "urn:ebo:std:nn#softmax",
     "urn:ebo:std:nn#silu", "urn:ebo:std:nn#geluNew", "urn:ebo:std:math#sin",
-    "urn:ebo:std:math#cos",
+    "urn:ebo:std:math#cos", "urn:ebo:std:nn#causalMask",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -678,6 +707,8 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#geluNew", [.tensor t] => apply32 Math32.geluNew t
   | "urn:ebo:std:math#sin", [.tensor t] => circular Math32.sin t
   | "urn:ebo:std:math#cos", [.tensor t] => circular Math32.cos t
+  | "urn:ebo:std:nn#causalMask", [.tensor t] => causalMask t
+  | "urn:ebo:std:nn#softmax", [.masked t] => maskedSoftmax t
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
