@@ -3,6 +3,9 @@
 A backslash immediately followed by a physical LF or CRLF continues a quoted string without adding a newline to its value. ASCII spaces and tabs immediately following that physical newline are indentation, not part of the value:
 
 ```ebo
+:: = <urn:example:continuation:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+
 class Example {
     rdfs::comment
         "A long description can continue on the next line without \
