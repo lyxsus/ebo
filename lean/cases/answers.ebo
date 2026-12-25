@@ -146,3 +146,31 @@ r = (a: one, f: f, sub: (f: f, m: map)).
 s = r.
 y = s::a.
 [r::a, y, s::f(2), r::sub::f(3), r::sub::m(r::f, [4])].
+# --- Record and tuple types. A record may have more fields than its type.
+...std::types.
+P = (a: Int, b: String).
+x: P = (a: 1, b: "s", c: true).
+Q = (p: P).
+y: Q = (p: x).
+t: (Int, String) = (1, "a").
+[x::a, y::p::b, t[1]].
+# ---
+...std::types.
+P = (a: Int).
+f(p: P) = p::a + 1.
+f((a: 2, b: 3)).
+# --- A list takes the dtype and the shape of its type.
+...std::types.
+a: Float32[2, 2] = [[1, 2], [3, 4]].
+b: Float32[2] = [0.1, 1 / 3].
+u: UInt2[2, 2] = [[0, 1], [2, 3]].
+n = 2.
+c: Float32[n] = [1, 2].
+d: Float32[1] = Float32[1].
+e: Float32[0] = [].
+[a, b, u, c, d, e].
+# --- And a parameter does so for its argument.
+...std::types.
+...std::collections.
+f(s: UInt2[2]) = s.
+[f([1, 2]), f([3, 0])].

@@ -473,3 +473,40 @@ quantize(Float32[1, 2], "Int8").
 ...std::math.
 ...std::nn.
 quantize(Int8[[1]], "Int8").
+# --- Types that do not hold.
+...std::types.
+x: (a: Int, b: String) = (a: 1).
+# ---
+...std::types.
+x: (a: Int) = 1.
+# ---
+...std::types.
+x: (p: (a: Int)) = (p: (a: "s")).
+# ---
+...std::types.
+x: (Int, Int) = (1, "a").
+# ---
+...std::types.
+x: Float32[2] = [1, 2, 3].
+# ---
+...std::types.
+x: Float32[2, 2] = [[1, 2], [3]].
+# ---
+...std::types.
+x: UInt2[2] = [0, 4].
+# ---
+...std::types.
+x: Int8[1] = [1 / 2].
+# ---
+...std::types.
+x: Float32[1] = 1.
+# ---
+...std::types.
+x: Int8[1] = Int16[1].
+# ---
+...std::types.
+x: Float64[1] = Float32[[1]].
+# ---
+...std::types.
+f(s: UInt2[2]) = s.
+x = f([1, 2, 3]).

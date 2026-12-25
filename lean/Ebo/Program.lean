@@ -237,11 +237,51 @@ def typeOf : Expr → Option (Value → Bool)
   | .std "urn:ebo:std:types#String" => some fun | .str _ => true | _ => false
   | _ => none
 
-/-- Whether a value has a type. Nothing means that this file cannot tell. -/
-def hasType (type : Expr) (v : Value) : Option Bool :=
-  match typeOf type with
-  | some test => bif v.inert then some (test v) else none
-  | none => none
+/-- One answer for several checks. One that fails is enough. -/
+def every : List (Option Bool) → Option Bool
+  | [] => some true
+  | a :: rest => match a, every rest with
+    | some false, _ | _, some false => some false
+    | some true, some true => some true
+    | _, _ => none
+
+/-- Whether a value has a type, given the value of the type: a standard type,
+or a record or tuple of types. A record may have more fields than its type.
+Nothing means that this file cannot tell, as below `depth` levels. -/
+def hasType : (depth : Nat) → (type v : Value) → Option Bool
+  | 0, _, _ => none
+  | d + 1, type, v => match type with
+    | .std s => match typeOf (.std s) with
+      | some test => bif v.inert then some (test v) else none
+      | none => none
+    | .record types => match v with
+      | .record fields => every (types.map fun (k, t) => match field fields k with
+        | some v => hasType d t v
+        | none => some false)
+      | v => bif v.inert then some false else none
+    | .tuple types => match v with
+      | .tuple items => bif types.length == items.length then
+          every ((types.zip items).map fun (t, v) => hasType d t v)
+        else none
+      | _ => none
+    | _ => none
+
+/-- The lengths that a tensor type gives for its axes. -/
+def lengths : List Value → Option (List Nat)
+  | [] => some []
+  | .int (.ofNat n) :: rest => (lengths rest).map (n :: ·)
+  | _ => none
+
+/-- A value with a declared tensor type. A list becomes a tensor, and a tensor
+must already have the dtype and the shape. -/
+def shaped (t : Tensor.Dtype) (shape : List Nat) : Value → Reply
+  | .tensor x => bif decide (x.dtype = t) && x.shape == shape then .value (.tensor x)
+      else .fails "wrong type"
+  | .list items => match Dense.build t items with
+    | .value (.tensor x) => bif x.shape == shape then .value (.tensor x)
+        else .fails "wrong type"
+    | r => r
+  | v => bif v.simple then .fails "wrong type" else .ask
 
 /-! ### Graphs and patterns -/
 
@@ -396,6 +436,30 @@ def Rdf.Term.closed : Rdf.Term → Bool
   | .quoted s _ o => s.closed && o.closed
   | _ => true
 
+/-- The value that a declared type accepts, which is a new tensor for a list
+with a tensor type. `ev` evaluates the type, and `other` is for what this file
+cannot tell. -/
+def declared (ev : Env → Expr → Outcome) (env : Env) (type : Expr) (v : Value)
+    (other : Outcome) : Outcome :=
+  let tensor (s : String) (keys : List Value) : Outcome :=
+    match Dense.dtype s, lengths keys with
+    | some t, some shape => match shaped t shape v with
+      | .value w => .ok w
+      | .fails why => .failed why
+      | .ask => other
+    | _, _ => other
+  let whole : Outcome := (ev env type).bind fun t => match hasType 64 t v with
+    | some true => .ok v
+    | some false => .failed "wrong type"
+    | none => other
+  match type with
+  | .index (.std s) key => bif (Dense.dtype s).isSome then
+      (ev env key).bind fun k => tensor s [k]
+    else whole
+  | .items (.std s) keys => bif (Dense.dtype s).isSome then all (ev env) keys (tensor s)
+    else whole
+  | _ => whole
+
 def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) : Outcome :=
   match e with
   | .int n => .ok (.int n)
@@ -441,15 +505,11 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | .list items => joined h (fun v => ev (.values [(id, v)] :: env) body) items []
     | v => (Reply.need "a list" (match v with | .tuple _ => true | v => v.simple)).outcome h
       "for" [v]
-  | .typed e type => (ev env e).bind fun v => match hasType type v with
-    | some true => .ok v
-    | some false => .failed "wrong type"
-    | none => h.eval env (.typed e type)
+  | .typed e type => (ev env e).bind fun v =>
+    declared ev env type v (h.eval env (.typed e type))
   | .check id type next => match find env id with
-    | some (.value v) => match hasType type v with
-      | some true => ev env next
-      | some false => .failed "wrong type"
-      | none => h.eval env (.check id type next)
+    | some (.value v) => (declared ev env type v (h.eval env (.check id type next))).bind fun w =>
+      ev (.values [(id, w)] :: env) next
     | _ => h.eval env (.check id type next)
   | .variable name => .ok (.variable name)
   | .term t => .ok (.term t)
@@ -562,6 +622,57 @@ theorem le_apply (h : Host) {ev ev' : Env → Expr → Outcome}
     simp only [apply]
     exact le_reply _ _ _ _
 
+theorem le_declared {ev ev' : Env → Expr → Outcome} (le : ∀ env e, (ev env e).le (ev' env e))
+    (env : Env) (type : Expr) (v : Value) {a b : Outcome} (other : a.le b) :
+    (declared ev env type v a).le (declared ev' env type v b) := by
+  have tensor : ∀ (s : String) (keys : List Value),
+      (match Dense.dtype s, lengths keys with
+        | some t, some shape => match shaped t shape v with
+          | .value w => Outcome.ok w
+          | .fails why => .failed why
+          | .ask => a
+        | _, _ => a).le
+      (match Dense.dtype s, lengths keys with
+        | some t, some shape => match shaped t shape v with
+          | .value w => Outcome.ok w
+          | .fails why => .failed why
+          | .ask => b
+        | _, _ => b) := by
+    intro s keys
+    split
+    · split
+      · exact .refl _
+      · exact .refl _
+      · exact other
+    · exact other
+  have whole : ∀ type : Expr,
+      ((ev env type).bind fun t => match hasType 64 t v with
+        | some true => Outcome.ok v
+        | some false => .failed "wrong type"
+        | none => a).le
+      ((ev' env type).bind fun t => match hasType 64 t v with
+        | some true => Outcome.ok v
+        | some false => .failed "wrong type"
+        | none => b) := by
+    intro type
+    refine le_bind (le _ _) fun t => ?_
+    split
+    · exact .refl _
+    · exact .refl _
+    · exact other
+  unfold declared
+  dsimp only
+  split
+  · rename_i s key
+    cases (Dense.dtype s).isSome
+    · exact whole _
+    · exact le_bind (le _ _) fun _ => tensor _ _
+  · rename_i s keys
+    cases (Dense.dtype s).isSome
+    · exact whole _
+    · exact le_all (le _) _ fun _ => tensor _ _
+  · exact whole _
+
 theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     (le : ∀ env e, (ev env e).le (ev' env e)) (env : Env) (e : Expr) :
     (evalWith .unknown ev env e).le (evalWith h ev' env e) := by
@@ -611,17 +722,10 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     · exact le_joined h (fun _ => le _ _) _ _
     · exact le_reply _ _ _ _
   case typed e type =>
-    refine le_bind (le _ _) fun v => ?_
-    split
-    · exact .refl _
-    · exact .refl _
-    · exact le_unknown _ _
+    exact le_bind (le _ _) fun _ => le_declared le _ _ _ (le_unknown _ _)
   case check id type next =>
     split
-    · split
-      · exact le _ _
-      · exact .refl _
-      · exact le_unknown _ _
+    · exact le_bind (le_declared le _ _ _ (le_unknown _ _)) fun _ => le _ _
     · exact le_unknown _ _
   case graph facts =>
     cases (Env.once env || facts.all fun t => t.s.closed && t.o.closed)

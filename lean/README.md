@@ -35,7 +35,9 @@ files or `exp`.
 [Program.lean](Ebo/Program.lean) defines whole numbers, fractions, text,
 Booleans and the operators on them; functions, recursion, blocks, `if`, lists,
 tuples, records and loops; `count`, `map` and `iterate`; and the types `Int`,
-`Bool` and `String`. It also says when each of these ends with an error.
+`Bool` and `String`, and records and tuples of types. It also says when each of
+these ends with an error. A tensor type such as `Float32[2, 2]` makes a list into
+a tensor and checks the dtype and shape of a tensor. Other types are `unknown`.
 
 [Rdf.lean](Ebo/Rdf.lean) defines RDF as Ebo has it:
 
