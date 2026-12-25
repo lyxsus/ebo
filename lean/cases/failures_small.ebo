@@ -1,0 +1,11 @@
+# Small functions of the model programs.
+...std::text.
+...std::prelude.
+...std::collections.
+:: = <urn:x:>.
+# ---
+position([3, 5, 7], 4).
+# ---
+format(true).
+# ---
+if(1, 1, 2).

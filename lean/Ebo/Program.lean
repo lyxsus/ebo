@@ -475,9 +475,40 @@ def derive (g : Rdf.Graph) (rules : List Clause) (budget : Int) : Reply :=
       | some facts => .value (.derivation (facts.map fun f => ⟨.iri f.1, f.2.1, .iri f.2.2⟩))
       | none => .ask
 
+/-- A plain value as a kind and a text, to compare two of them. -/
+def Value.key? : Value → Option (Nat × Int × String)
+  | .int n => some (0, n, "")
+  | .str s => some (1, 0, s)
+  | .bool b => some (2, if b then 1 else 0, "")
+  | .iri s => some (3, 0, s)
+  | _ => none
+
+/-- A value that `position` compares here. -/
+def Value.key : Value → Bool
+  | .int _ | .str _ | .bool _ | .iri _ => true
+  | _ => false
+
+/-- `position(list, key)`: where the key first is. -/
+def position (items : List Value) (key : Value) : Reply :=
+  bif !(key.key && items.all Value.key) then .ask
+  else match items.findIdx? (fun v => decide (v.key? = key.key?)) with
+    | some i => .value (.int i)
+    | none => .fails "missing ordered key"
+
+/-- `format`: texts and whole numbers, one after another. -/
+def format : List Value → String → Reply
+  | [], done => .value (.str done)
+  | .str s :: rest, done => format rest (done ++ s)
+  | .int n :: rest, done => format rest (done ++ toString n)
+  | v :: _, _ => match v with
+    | .bool _ | .iri _ | .list _ | .record _ | .tuple _ => .fails "format expects strings and numbers"
+    | _ => .ask
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
+  | "urn:ebo:std:collections#position", [.list items, key] => position items key
+  | "urn:ebo:std:text#format", part :: parts => format (part :: parts) ""
   | "urn:ebo:std:logic#rule", [.list body, head] => rule body head
   | "urn:ebo:std:logic#theory", [.list items] => theory items
   | "urn:ebo:std:logic#derive", [.snapshot g _, .theory rs] =>
@@ -543,7 +574,8 @@ def defined : List String :=
     "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
     "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
     "urn:ebo:std:logic#theory", "urn:ebo:std:logic#derive", "urn:ebo:std:logic#derive(budget)",
-    "urn:ebo:std:logic#conclusions"] ++ Dense.names
+    "urn:ebo:std:logic#conclusions", "urn:ebo:std:collections#position",
+    "urn:ebo:std:text#format"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply
@@ -618,6 +650,11 @@ def declared (ev : Env → Expr → Outcome) (env : Env) (type : Expr) (v : Valu
     else whole
   | _ => whole
 
+/-- The parts of `if(condition, then, else)`, which Ebo evaluates like a choice. -/
+def chosen (iri : String) : List Expr → Option (Expr × Expr × Expr)
+  | [c, a, b] => bif iri == "urn:ebo:std:prelude#if" then some (c, a, b) else none
+  | _ => none
+
 def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) : Outcome :=
   match e with
   | .int n => .ok (.int n)
@@ -632,9 +669,14 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | none => h.eval env (.name id)
   | .member e name => (ev env e).bind fun v => (member name v).outcome h s!"::{name}" [v]
   | .call f args => (ev env f).bind fun f => match f with
-    | .std iri =>
-      bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
-      else h.eval env (.call (.std iri) args)
+    | .std iri => match chosen iri args with
+      | some (c, a, b) => (ev env c).bind fun
+        | .bool true => ev env a
+        | .bool false => ev env b
+        | v => (Reply.need "a Boolean" v.inert).outcome h "if" [v]
+      | none =>
+        bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
+        else h.eval env (.call (.std iri) args)
     | f => all (ev env) args (apply h ev f)
   | .index e key => (ev env e).bind fun v => (ev env key).bind fun k =>
     (at_ v k).outcome h "index" [v, k]
@@ -846,9 +888,17 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
   case call =>
     refine le_bind (le _ _) fun f => ?_
     split
-    · cases defined.contains _
-      · exact le_unknown _ _
-      · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
+    · cases chosen _ _ with
+      | some parts =>
+        refine le_bind (le _ _) fun v => ?_
+        split
+        · exact le _ _
+        · exact le _ _
+        · exact le_reply _ _ _ _
+      | none =>
+        cases defined.contains _
+        · exact le_unknown _ _
+        · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
     · exact le_all (le _) _ fun _ => le_apply h le _ _
   case index => exact le_bind (le _ _) fun _ => le_bind (le _ _) fun _ => le_reply _ _ _ _
   case decimal => exact le_reply _ _ _ _
