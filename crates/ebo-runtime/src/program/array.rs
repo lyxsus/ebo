@@ -254,6 +254,12 @@ impl Array {
             return Err("array shape does not match data".into());
         }
         match layout.p {
+            Precision::Float32 if t.dtype().bits() == 16 => {
+                let data = (0..t.len())
+                    .map(|i| labeled::read(t, i).map(|x| x as f32))
+                    .collect::<Result<_>>()?;
+                Self::single(layout, data)
+            }
             Precision::Float32 => {
                 let data = bytes.as_slice().as_chunks().0.iter();
                 Self::single(layout, data.map(|b| f32::from_le_bytes(*b)).collect())

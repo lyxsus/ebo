@@ -270,7 +270,8 @@ pub(super) fn contract(
 
 pub(super) fn precision(t: &Tensor) -> Result<Precision> {
     match (t.dtype().float(), t.dtype().bits()) {
-        (true, 32) => Ok(Precision::Float32),
+        // Sixteen-bit floats are stored narrow and computed as Float32.
+        (true, 16 | 32) => Ok(Precision::Float32),
         (true, 64) => Ok(Precision::Float64),
         _ => Err("expected a Float32 or Float64 tensor".into()),
     }
