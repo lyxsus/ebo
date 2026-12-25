@@ -1,0 +1,9 @@
+# Square roots of Float32 cells.
+...std::math.
+...std::tensor.
+# ---
+sqrt(tensor("Float32", [-1])).
+# ---
+rsqrt(tensor("Float32", [0])).
+# ---
+sqrt(tensor("Int64", [4])).

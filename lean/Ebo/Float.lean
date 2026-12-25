@@ -209,6 +209,20 @@ def mul (f : Format) (x y : Num) : Option Num :=
 def div (f : Format) (x y : Num) : Option Num :=
   bif y.man == 0 then none else round f (x.neg != y.neg) x.man y.man (x.exp - y.exp)
 
+/-- The largest whole number whose square is at most `n`, for `n` below `2^120`. -/
+def isqrt (n : Nat) : Nat :=
+  (List.range 60).reverse.foldl (fun s i => bif decide ((s + 2 ^ i) * (s + 2 ^ i) ≤ n)
+    then s + 2 ^ i else s) 0
+
+/-- The square root, rounded once. A negative number other than zero has none. The root
+is taken with at least 40 binary digits, and a last digit says whether it is exact. -/
+def sqrt (f : Format) (x : Num) : Option Num :=
+  bif x.man == 0 then some ⟨x.neg, 0, f.low⟩ else bif x.neg then none else
+  let k : Nat := bif (x.exp - 80) % 2 == 0 then 80 else 81
+  let n := x.man * 2 ^ k
+  let s := isqrt n
+  round f false (bif s * s == n then 2 * s else 2 * s + 1) 1 ((x.exp - k) / 2 - 1)
+
 /-- `x · y + z`, rounded once. Ebo's products on the CPU never use it. -/
 def fma (f : Format) (x y z : Num) : Option Num :=
   let low := min (x.exp + y.exp) z.exp

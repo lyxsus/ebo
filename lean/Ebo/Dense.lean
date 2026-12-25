@@ -474,6 +474,19 @@ def meanLast (t : Tensor) : Reply :=
       | some ys => .value (.tensor ⟨.float .float32, front.reverse ++ [1], .real .float32 ys⟩)
       | none => nonfinite
 
+/-- A function of every cell of a Float32 tensor. Ebo computes other dtypes in another
+way, which this file does not define. -/
+def apply32 (f : Num → Option Num) (t : Tensor) : Reply :=
+  bif decide (t.dtype = .float .float64) then .ask else match singles (.tensor t) with
+  | .inl r => r
+  | .inr (s, xs) => match every f xs with
+    | some ys => .value (.tensor ⟨.float .float32, s, .real .float32 ys⟩)
+    | none => nonfinite
+
+/-- `rsqrt`: one over the rounded square root, rounded again. -/
+def rsqrt (x : Num) : Option Num :=
+  (Float.sqrt Float.binary32 x).bind (Float.div Float.binary32 (ofWhole 1) ·)
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -494,6 +507,7 @@ def names : List String :=
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
+    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -540,6 +554,8 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:tensor#gather", [.tensor t, .list ids, .int axis] => gather t ids axis
   | "urn:ebo:std:tensor#gather", [.list items, .list ids] => choose items ids
   | "urn:ebo:std:nn#meanLast", [.tensor t] => meanLast t
+  | "urn:ebo:std:math#sqrt", [.tensor t] => apply32 (Float.sqrt Float.binary32) t
+  | "urn:ebo:std:math#rsqrt", [.tensor t] => apply32 rsqrt t
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
