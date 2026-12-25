@@ -13,6 +13,7 @@
 # A value has an identifier of its own only in its usual spelling. Any other
 # spelling is a term in the dictionary.
 ...std::prelude.
+{ floor } = std::math.
 ...std::collections.
 ...std::columns.
 ...std::binary::prelude.
@@ -206,6 +207,20 @@ without(quads, others) = if(count(quads[0]) == 0 | count(others[0]) == 0, quads,
     among = rangeSums(gather(other, by), concat(first, ints([count(by)]))).
     pick(pick(sorted, first), whereTrue(combine("==", among, 0)))
 }).
+
+# Where the parts to merge start: at the oldest one that the newer ones
+# together reach a quarter of, or that has at most `small` quads. Each quad is
+# then merged a few times at most, and there are only a few parts. `sizes` are
+# oldest first.
+pub mergeFrom(sizes, small) = {
+    n = count(sizes).
+    look(state, k) = {
+        i = n - 1 - k.
+        take = state::newer > 0 & (sizes[i] <= small | state::newer >= floor(sizes[i] / 4)).
+        (newer: state::newer + sizes[i], start: if(take, i, state::start))
+    }.
+    iterate((newer: 0, start: n), n, look)::start
+}.
 
 # Neighbouring layers as one. What they add and remove again leaves no trace.
 pub joinLayers(layers) = {

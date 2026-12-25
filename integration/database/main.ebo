@@ -6,6 +6,7 @@ pub change = src::store::change.
 pub joinLayers = src::store::joinLayers.
 pub joinTerms = src::store::joinTerms.
 pub number = src::store::number.
+pub mergeFrom = src::store::mergeFrom.
 pub summary = src::store::summary.
 pub outgoing = src::match::outgoing.
 pub reason = src::reason::reason.

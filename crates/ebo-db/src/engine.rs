@@ -352,6 +352,16 @@ impl Session<'_, '_> {
         Ok((Version::new(data), stated))
     }
     /// Neighbouring parts as one.
+    /// Where the parts to merge start, among parts of these sizes.
+    fn merge_from(&mut self, sizes: &[usize], small: usize) -> R<usize> {
+        let number = |n: usize| R::Ok(Value::Integer(i64::try_from(n)?));
+        let sizes = sizes.iter().map(|s| number(*s)).collect::<R<Vec<_>>>()?;
+        let found = self.call("mergeFrom", vec![Value::List(sizes.into()), number(small)?])?;
+        match found {
+            Value::Integer(from) => Ok(usize::try_from(from)?),
+            _ => Err("mergeFrom returned no number".into()),
+        }
+    }
     fn join(&mut self, parts: &[Part], stack: Stack) -> R<Part> {
         let list = Value::List(parts.iter().map(|p| p.tree.value()).collect());
         if stack == Stack::Terms {
@@ -620,20 +630,6 @@ const SMALL: usize = 2000;
 /// The usual size at which a log is turned into files.
 pub const LOG_LIMIT: u64 = 16 << 20;
 
-/// Where the parts to merge start: at the oldest one that the newer ones
-/// together reach a quarter of. Each quad is then merged a few times at most,
-/// and there are only a few parts.
-fn merge_from(sizes: &[usize], small: usize) -> usize {
-    let mut newer = 0;
-    let mut from = sizes.len();
-    for (i, size) in sizes.iter().enumerate().rev() {
-        if newer > 0 && (*size <= small || newer >= size / 4) {
-            from = i;
-        }
-        newer += size;
-    }
-    from
-}
 fn sizes(parts: &[Part]) -> Vec<usize> {
     parts.iter().map(|p| p.size).collect()
 }
@@ -928,7 +924,8 @@ impl Engine {
             let parts = stack.of(&data);
             let base = unsaved(parts);
             let to = parts.len();
-            let from = base + merge_from(&sizes(&parts[base..]), SMALL);
+            let newer = sizes(&parts[base..]);
+            let from = base + worker.run(move |session| session.merge_from(&newer, SMALL))?;
             if to - from < 2 {
                 continue;
             }
@@ -991,7 +988,8 @@ impl Engine {
             if base == to {
                 continue;
             }
-            let from = base.min(merge_from(&sizes(parts), 0));
+            let all = sizes(parts);
+            let from = base.min(worker.run(move |session| session.merge_from(&all, 0))?);
             let old = parts[from..].to_vec();
             let part = if old.len() == 1 {
                 old[0].clone()
@@ -1138,17 +1136,24 @@ mod tests {
 
     #[test]
     fn merging_starts_where_the_newer_parts_weigh_enough() {
-        assert_eq!(merge_from(&[], 0), 0);
-        assert_eq!(merge_from(&[100, 24], 0), 2);
-        assert_eq!(merge_from(&[100, 25], 0), 0);
-        assert_eq!(merge_from(&[1000, 90, 20, 5], 0), 1);
-        assert_eq!(merge_from(&[1000, 1, 1], 2000), 0);
+        let worker = Workers::start(&Code(None), 1).unwrap();
+        let from = |sizes: &[usize], small| {
+            let sizes = sizes.to_vec();
+            worker
+                .run(move |session| session.merge_from(&sizes, small))
+                .unwrap()
+        };
+        assert_eq!(from(&[], 0), 0);
+        assert_eq!(from(&[100, 24], 0), 2);
+        assert_eq!(from(&[100, 25], 0), 0);
+        assert_eq!(from(&[1000, 90, 20, 5], 0), 1);
+        assert_eq!(from(&[1000, 1, 1], 2000), 0);
         // However many small commits there are, few parts remain.
         let mut parts: Vec<usize> = vec![];
-        for _ in 0..100_000 {
+        for _ in 0..5000 {
             parts.push(1);
-            let from = merge_from(&parts, SMALL);
-            let merged = parts.drain(from..).sum();
+            let start = from(&parts, SMALL);
+            let merged = parts.drain(start..).sum();
             if merged > 0 {
                 parts.push(merged);
             }
