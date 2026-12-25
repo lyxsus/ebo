@@ -859,8 +859,9 @@ impl Checker<'_> {
                 self.callee(owner, &head)
             };
             let Some(id) = actual else {
-                if self.program.module(owner).explicit()
-                    && head.kind() == Kind::Reference
+                // Without explicit names a loose name is an RDF term, and a
+                // term cannot be called either.
+                if head.kind() == Kind::Reference
                     && head.first_token().unwrap().kind() == Kind::Name
                     && self
                         .program
