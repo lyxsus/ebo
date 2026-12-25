@@ -1,0 +1,10 @@
+# Ranges that Ebo refuses.
+...std::nn.
+# ---
+arange(-1).
+# ---
+arange(1, 5, 0).
+# ---
+arange(5, 2, 1).
+# ---
+arange(100000000).

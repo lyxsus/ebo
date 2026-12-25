@@ -345,13 +345,23 @@ def member (w : Weights) : String → Reply
   | "scales" => .value (.tensor w.scales)
   | _ => .ask
 
+/-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
+above 4,096 Lean does not compute them. -/
+def arange (start stop step : Int) : Reply :=
+  bif decide (start < 0 ∨ stop < 0 ∨ step < 0) then .fails "expected a nonnegative integer"
+  else bif decide (step = 0 ∨ stop < start ∨ (stop - start + step - 1) / step > 16777216) then
+    .fails "invalid or oversized range"
+  else bif decide ((stop - start + step - 1) / step > 4096) then .ask
+  else .value (.list ((List.range ((stop - start + step - 1) / step).toNat).map fun (i : Nat) =>
+    .int (start + i * step)))
+
 /-- The standard functions of tensors that this file defines. -/
 def names : List String :=
   ["urn:ebo:std:math#sum", "urn:ebo:std:math#mean", "urn:ebo:std:tensor#reduceSum",
     "urn:ebo:std:tensor#shapeOf", "urn:ebo:std:tensor#toList", "urn:ebo:std:tensor#reshape",
     "urn:ebo:std:tensor#transpose", "urn:ebo:std:tensor#matmul", "urn:ebo:std:tensor#tensor",
     "urn:ebo:std:nn#toFloat32", "urn:ebo:std:nn#quantize", "urn:ebo:std:nn#dequantize",
-    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:nn#arange", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -390,6 +400,8 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
       else quantize p n k xs name
     | _, _ => .fails "expected a Float32 or Float64 matrix"
   | "urn:ebo:std:nn#dequantize", [.weights w] => dequantize w
+  | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
+  | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
   | "urn:ebo:std:types#Float64", [v] => cast .float64 v
   | _, _ => .ask

@@ -1,0 +1,4 @@
+# Integer ranges.
+...std::nn.
+# ---
+[arange(4), arange(0), arange(2, 8, 3), arange(3, 3, 1)].
