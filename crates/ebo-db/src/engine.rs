@@ -140,6 +140,37 @@ impl Session<'_, '_> {
             _ => Ok(version),
         }
     }
+    /// Give the new terms of what was read their final numbers, which follow
+    /// the store's in the order of their texts.
+    pub fn number(&mut self, delta: &mut Delta) -> R<()> {
+        let first = Value::Integer(i64::try_from(delta.first)?);
+        let keys = Value::List(
+            delta
+                .terms
+                .iter()
+                .map(|t| Value::String((&**t).into()))
+                .collect(),
+        );
+        let raw = plan::record([
+            ("keys", keys),
+            ("first", first),
+            ("added", quads(&delta.added)?.value()),
+            ("removed", quads(&delta.removed)?.value()),
+        ]);
+        let found = self.call("number", vec![raw])?;
+        let found = Tree::of(&found)?;
+        let Tree::Cells(order) = found.get("order")? else {
+            return Err("number returned an unexpected shape".into());
+        };
+        let mut terms = std::mem::take(&mut delta.terms);
+        delta.terms = data::cells(order)
+            .into_iter()
+            .map(|i| Ok(std::mem::take(&mut terms[usize::try_from(i)?])))
+            .collect::<R<_>>()?;
+        delta.added = rows(&columns(found.get("added")?)?);
+        delta.removed = rows(&columns(found.get("removed")?)?);
+        Ok(())
+    }
     /// The store with a number for every term of the rules. `delta` gains the
     /// ones it lacked.
     fn numbered(&mut self, version: Version, config: &Config, delta: &mut Delta) -> R<Version> {
@@ -147,7 +178,8 @@ impl Session<'_, '_> {
         for name in config.names()? {
             loader.name(&name)?;
         }
-        let added = loader.finish()?;
+        let mut added = loader.finish()?;
+        self.number(&mut added)?;
         if added.terms.is_empty() {
             return Ok(version);
         }
@@ -1084,8 +1116,10 @@ pub fn import_holding(
         Some(config) => config.rules != config.digest()?,
         None => false,
     };
-    let new =
-        engine.write(move |session| session.apply(&version, &mut delta, reasoning.as_ref()))?;
+    let new = engine.write(move |session| {
+        session.number(&mut delta)?;
+        session.apply(&version, &mut delta, reasoning.as_ref())
+    })?;
     engine.publish(new);
     {
         let mut disk = engine.disk()?;

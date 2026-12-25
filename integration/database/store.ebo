@@ -164,6 +164,33 @@ pub change(db, raw) = (
     helpers: effect(db::helpers, raw::helperAdded, raw::helperRemoved)
 ).
 
+# New terms are numbered in the order of their texts. `keys` are those of the
+# terms from `first` on, in the order the host saw them, and the quads use those
+# numbers. A quad that is both removed and added stays. `order` says which key
+# takes each place.
+pub number(raw) = {
+    size = count(raw::keys).
+    order = ints(sortOrder(raw::keys)).
+    place = if(size == 0, order, combine("+", sortIndex([order]), raw::first)).
+    final(ids) = if(size == 0, ids, {
+        new = within(ids, raw::first, raw::first + size).
+        choose(new, gather(place, choose(new, combine("-", ids, raw::first), 0)), ids)
+    }).
+    added = [final(c) for c in raw::added].
+    removed = [final(c) for c in raw::removed].
+    (order: order, added: added, removed: without(removed, added))
+}.
+# The quads that are not among the others, each once.
+without(quads, others) = if(count(quads[0]) == 0 | count(others[0]) == 0, quads, {
+    all = [glue([quads[k], others[k]]) for k in [0, 1, 2, 3]].
+    other = glue([repeated(0, count(quads[0])), repeated(1, count(others[0]))]).
+    by = sortIndex(all).
+    sorted = pick(all, by).
+    first = whereTrue(changed(sorted)).
+    among = rangeSums(gather(other, by), concat(first, ints([count(by)]))).
+    pick(pick(sorted, first), whereTrue(combine("==", among, 0)))
+}).
+
 # Neighbouring layers as one. What they add and remove again leaves no trace.
 pub joinLayers(layers) = {
     parts = concat([l::added for l in layers], [l::removed for l in layers]).

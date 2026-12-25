@@ -145,8 +145,8 @@ impl Delta {
 pub struct Loader {
     texts: Arc<Stores>,
     ids: HashMap<Box<str>, i64>,
-    /// How many terms are new.
-    new: usize,
+    /// The keys of the new terms, as first seen.
+    new: Vec<Box<str>>,
     rows: Vec<Row>,
     gone: Vec<Row>,
     /// The last subject and predicate, which files tend to repeat.
@@ -157,7 +157,7 @@ impl Loader {
         Self {
             texts: data.texts.clone(),
             ids: HashMap::new(),
-            new: 0,
+            new: vec![],
             rows: vec![],
             gone: vec![],
             last: [None, None],
@@ -178,8 +178,8 @@ impl Loader {
             return Ok(*id);
         }
         let id = self.texts.find(&key)?.unwrap_or_else(|| {
-            self.new += 1;
-            self.texts.len() + self.new - 1
+            self.new.push(key.as_str().into());
+            self.texts.len() + self.new.len() - 1
         }) as i64;
         self.ids.insert(key.into(), id);
         Ok(id)
@@ -303,36 +303,14 @@ impl Loader {
         };
         result.map_err(|e| format!("{name}: {e}").into())
     }
-    /// Number the new terms in text order. A quad that is both removed and
-    /// added stays.
+    /// What was read. The new terms still have the numbers of the order they
+    /// were seen in; `Session::number` gives them their final ones.
     pub fn finish(self) -> R<Delta> {
-        let known = self.texts.len();
-        let mut terms: Vec<(Box<str>, i64)> = self
-            .ids
-            .into_iter()
-            .filter(|(_, id)| *id >= known as i64 && data::stored(*id))
-            .collect();
-        terms.sort_unstable();
-        let mut place = vec![0; terms.len()];
-        for (i, (_, id)) in terms.iter().enumerate() {
-            place[*id as usize - known] = (known + i) as i64;
-        }
-        let mut rows = self.rows;
-        for id in rows.iter_mut().flatten() {
-            if data::stored(*id) && *id >= known as i64 {
-                *id = place[*id as usize - known];
-            }
-        }
-        let mut removed = self.gone;
-        if !removed.is_empty() {
-            let added: HashSet<&Row> = rows.iter().collect();
-            removed.retain(|r| !added.contains(r));
-        }
         Ok(Delta {
-            first: known,
-            terms: terms.into_iter().map(|t| t.0).collect(),
-            added: rows,
-            removed,
+            first: self.texts.len(),
+            terms: self.new,
+            added: self.rows,
+            removed: self.gone,
             ..Delta::default()
         })
     }

@@ -542,7 +542,9 @@ fn apply(
         U::Load { silent: true, .. } => {}
         U::Load { .. } => return Err("LOAD is not supported; use the import command".into()),
     }
-    loader.finish()
+    let mut delta = loader.finish()?;
+    session.number(&mut delta)?;
+    Ok(delta)
 }
 fn variable(name: &str) -> Variable {
     Variable::new_unchecked(name)
