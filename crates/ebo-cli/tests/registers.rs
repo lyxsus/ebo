@@ -376,3 +376,57 @@ inv(i) = Float64(1) / i.";
     ];
     same(functions, "half(add(Float64(1), 0, 3)) < 3", &calls);
 }
+
+#[test]
+fn functions_as_values() {
+    let functions = "
+sq(x) = x * x.
+half(x) = x / 2.
+add(a, b) = a + b.
+twice(f, x) = f(f(x)).
+fold(f, xs, i, acc) = if(i == count(xs), acc, fold(f, xs, i + 1, f(acc, xs[i]))).
+both(f, g, x) = f(x) + g(x).
+swap(f, g, n, x) = if(n == 0, f(x), swap(g, f, n - 1, x + 1)).
+keep(f, x) = { f = f, y = f(x) }.
+use(r, x) = r::f(x) + r::y.
+pick(n) = if(n == 0, sq, half).
+is_sq(f) = f == sq.
+steps(f, n) = iterate((s, i) => f(s) + i, 1, n).";
+    let often = "twice(sq, 2) + fold(add, [1, 2], 0, 0) + both(sq, half, 4)
+        + swap(sq, half, 3, 2) + use(keep(sq, 2), 3)";
+    let calls = [
+        "[twice(f, x) for f in [sq, half] for x in [0, -3, 5, 2.5]]",
+        "fold(add, arange(0, 1000, 1), 0, 0)",
+        "fold(add, [9223372036854775807, 1], 0, 0)",
+        "[swap(sq, half, n, 6) for n in [0, 1, 2, 7]]",
+        "both(half, sq, 3)",
+        "[use(keep(f, 4), 5) for f in [sq, half]]",
+        "[pick(n)(6) for n in [0, 1]]",
+        "[is_sq(f) for f in [sq, half]]",
+        "twice(add, 1)",
+        "twice(3, 1)",
+        "twice(sq, \"a\")",
+        "twice(x => x + 1, 5)",
+        "steps(half, 4)",
+        "keep(sq, 3)::y",
+    ];
+    same(functions, often, &calls);
+}
+
+#[test]
+fn functions_that_change_between_calls() {
+    let functions = "
+inc(x) = x + 1.
+dec(x) = x - 1.
+run(f, n, x) = if(n == 0, x, run(f, n - 1, f(x))).
+turn(n, x) = run(if(n % 2 == 0, inc, dec), 3, x).
+nested(n) = { a = n * 2. g(x) = x + a. run(g, 2, n) }.";
+    let calls = [
+        "[run(f, 5, 10) for f in [inc, dec, inc]]",
+        "[turn(n, 10) for n in [0, 1, 2, 3]]",
+        "[nested(n) for n in arange(0, 5, 1)]",
+        "sum([nested(n) for n in arange(0, 3000, 1)])",
+        "sum([{ a = n * 2. run(x => x + a, 2, n) } for n in arange(0, 3000, 1)])",
+    ];
+    same(functions, "run(inc, 3, 1) + turn(3, 1) + nested(2)", &calls);
+}

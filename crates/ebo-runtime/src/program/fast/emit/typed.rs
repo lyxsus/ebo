@@ -60,6 +60,8 @@ enum Sort {
     Float(Precision),
     /// The same as `Shared`, where some of the values are no numbers.
     Boxed,
+    /// This function out of the plan's targets. The word means nothing.
+    Function(usize),
 }
 
 impl Sort {
@@ -67,7 +69,9 @@ impl Sort {
     fn join(self, other: Self) -> Self {
         match (self, other) {
             (a, b) if a == b => a,
-            (Self::Never | Self::Shared, x) | (x, Self::Never | Self::Shared) => x,
+            (Self::Never, x) | (x, Self::Never) => x,
+            (Self::Function(_), _) | (_, Self::Function(_)) => Self::Boxed,
+            (Self::Shared, x) | (x, Self::Shared) => x,
             _ => Self::Boxed,
         }
     }
@@ -99,6 +103,17 @@ pub(in super::super) struct Slot {
     crew: RefCell<crew::Crew>,
 }
 
+/// A function that a name or an argument stands for. What calls it is compiled
+/// for this one function, so that the call goes straight to it.
+#[derive(Clone)]
+struct Target {
+    routine: usize,
+    /// The level of the frame around it.
+    level: usize,
+    /// The value that names it, for a function of a module.
+    value: Option<Value>,
+}
+
 struct Waiting {
     answer: Receiver<Vec<Compiled>>,
     parts: Parts,
@@ -112,6 +127,7 @@ struct Parts {
     seen: Box<[Cell<u64>]>,
     parameters: Vec<Sort>,
     answer: Sort,
+    targets: Vec<Target>,
     functions: Box<[Cell<usize>]>,
     globals: Vec<usize>,
     /// Where the current run keeps these definitions.
@@ -317,7 +333,11 @@ impl Slot {
             let [first, second] = unit.parts.parameters[..] else {
                 return i;
             };
-            let (Some(first), Some(second)) = (word(first, state), word(second, &step)) else {
+            let words = (
+                unit.parts.word(first, state),
+                unit.parts.word(second, &step),
+            );
+            let (Some(first), Some(second)) = words else {
                 return i;
             };
             let words = [first, second];
@@ -411,7 +431,7 @@ impl Unit {
             let Place::Full(v) = place else {
                 return None;
             };
-            *to = word(sort, v)?;
+            *to = self.parts.word(sort, v)?;
         }
         Some(words)
     }
@@ -429,7 +449,7 @@ impl Unit {
             // SAFETY: nothing changes a place while the code runs.
             let places = unsafe { &*outward(home?, outside.level)?.places.as_ptr() };
             seen.set(match &places[outside.at] {
-                Place::Full(v) => word(outside.sort, v)?,
+                Place::Full(v) => self.parts.word(outside.sort, v)?,
                 _ if outside.sort.held() => 0,
                 _ => return None,
             });
@@ -505,6 +525,14 @@ impl Depth {
     }
 }
 
+/// Whether both name the same function of a module.
+fn named(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Function(i, f), Value::Function(j, g)) => (i, f) == (j, g),
+        _ => false,
+    }
+}
+
 /// A value as an argument of the code.
 #[inline]
 fn word(sort: Sort, v: &Value) -> Option<u64> {
@@ -518,6 +546,16 @@ fn word(sort: Sort, v: &Value) -> Option<u64> {
 }
 
 impl Parts {
+    /// The same, if a function is the one that the code was made for.
+    #[inline]
+    fn word(&self, sort: Sort, v: &Value) -> Option<u64> {
+        let Sort::Function(target) = sort else {
+            return word(sort, v);
+        };
+        let known = self.targets.get(target)?.value.as_ref()?;
+        named(known, v).then_some(0)
+    }
+
     /// Whether the report needs none of the checks that the code leaves out.
     fn unreported(&self, run: &Run<'_, '_>) -> bool {
         if self.declared.is_empty() {
@@ -623,11 +661,22 @@ pub(in super::super) enum Root<'c> {
     Loop(usize, &'c [Clause], &'c Code),
 }
 
-/// Look through all that a unit needs.
+/// Look through all that a unit needs. Only code that calls the functions it is
+/// given is made for them, since other code works with any.
 fn plan<'r, 'a, 'p>(
     run: &'r Run<'a, 'p>,
     root: Root<'r>,
     frame: &'r Rc<Frame>,
+) -> Option<Plan<'r, 'a, 'p>> {
+    let plan = |higher| plan_with(run, root, frame, higher);
+    plan(false).or_else(|| plan(true))
+}
+
+fn plan_with<'r, 'a, 'p>(
+    run: &'r Run<'a, 'p>,
+    root: Root<'r>,
+    frame: &'r Rc<Frame>,
+    higher: bool,
 ) -> Option<Plan<'r, 'a, 'p>> {
     let mut plan = Plan {
         run,
@@ -637,8 +686,11 @@ fn plan<'r, 'a, 'p>(
             Root::Loop(..) => Some(frame),
         },
         outside: vec![],
+        computed: BTreeSet::new(),
         functions: vec![],
         known: HashMap::new(),
+        higher,
+        targets: vec![],
         globals: vec![],
         changed: false,
         builds: false,
@@ -650,7 +702,7 @@ fn plan<'r, 'a, 'p>(
         Root::Body(body) => {
             let places = frame.places.borrow();
             let sorts = places[..body.parameters].iter().map(|place| match place {
-                Place::Full(v) => Sort::of(v),
+                Place::Full(v) => plan.found(v),
                 _ => None,
             });
             let sorts = sorts.collect::<Option<_>>()?;
@@ -719,14 +771,30 @@ impl Function {
     }
 }
 
+/// A function, the level around it and the functions that it is given.
+type Key = (usize, usize, Vec<(usize, usize)>);
+
+fn key((routine, level): (usize, usize), sorts: &[Sort]) -> Key {
+    let given = sorts.iter().enumerate().filter_map(|(i, sort)| match sort {
+        Sort::Function(target) => Some((i, *target)),
+        _ => None,
+    });
+    (routine, level, given.collect())
+}
+
 /// The functions that one function reaches, and the sorts of their values.
 struct Plan<'r, 'a, 'p> {
     run: &'r Run<'a, 'p>,
     root: Root<'r>,
     home: Option<&'r Rc<Frame>>,
     outside: Vec<Outside>,
+    /// Places of the evaluator's frame that the code of a loop computes itself.
+    computed: BTreeSet<usize>,
     functions: Vec<Function>,
-    known: HashMap<(usize, usize), usize>,
+    known: HashMap<Key, usize>,
+    /// Whether to compile functions for the functions that they are given.
+    higher: bool,
+    targets: Vec<Target>,
     globals: Vec<usize>,
     changed: bool,
     /// Whether any function makes values in the arena.
@@ -769,6 +837,7 @@ impl Plan<'_, '_, '_> {
         if sizes.sum::<usize>() + size(code) > LARGEST {
             return None;
         }
+        let key = key((routine, level), &parameters);
         let mut f = Function::new(Some((routine, body.clone())), level, parameters);
         if let Some(d) = &body.declared {
             for (i, check) in &d.parameters {
@@ -781,7 +850,7 @@ impl Plan<'_, '_, '_> {
         }
         self.functions.push(f);
         let last = self.functions.len() - 1;
-        self.known.insert((routine, level), last);
+        self.known.insert(key, last);
         self.changed = true;
         Some(self.functions.len() - 1)
     }
@@ -808,6 +877,18 @@ impl Plan<'_, '_, '_> {
                         Root::Body(_) => return None,
                     },
                 };
+                // An answer has to be a value.
+                let answer = match answer {
+                    Sort::Function(target) => {
+                        self.targets[target].value.as_ref()?;
+                        Sort::Boxed
+                    }
+                    sort => sort,
+                };
+                if self.functions[i].routine.is_none() {
+                    self.computed.extend(names.places.keys());
+                    self.computed.extend(&names.fresh);
+                }
                 let f = &mut self.functions[i];
                 f.definitions = names.definitions;
                 if !*f.fixed.last()? {
@@ -821,7 +902,10 @@ impl Plan<'_, '_, '_> {
         let known = |f: &Function| {
             f.answer != Sort::Never && f.parameters.iter().all(|&p| p != Sort::Never)
         };
-        self.functions.iter().all(known).then_some(())
+        // The evaluator's frame has no current value of what the loop computes.
+        let old = |o: &Outside| o.level == 0 && self.computed.contains(&o.at);
+        let fits = self.functions.iter().all(known) && !self.outside.iter().any(old);
+        fits.then_some(())
     }
 
     fn names(&self, function: usize) -> Names {
@@ -855,7 +939,7 @@ impl Plan<'_, '_, '_> {
             return Some(i);
         }
         let sort = match &outward(self.home?, level)?.places.borrow()[at] {
-            Place::Full(v) => Sort::of(v)?,
+            Place::Full(v) => self.found(v)?,
             _ => Sort::Shared,
         };
         self.outside.push(Outside { level, at, sort });
@@ -863,11 +947,60 @@ impl Plan<'_, '_, '_> {
     }
 
     /// The function that a call reaches: its number and the level around it.
-    fn reached(&self, function: usize, callee: &Callee) -> Option<(usize, usize)> {
+    fn reached(&mut self, callee: &Callee, names: &mut Names) -> Option<(usize, usize)> {
         match callee {
             Callee::Routine(i) => Some((*i, 0)),
-            Callee::Local(up, i) => Some((*i, self.level(function, *up)?)),
-            _ => None,
+            Callee::Local(up, i) => Some((*i, self.level(names.function, *up)?)),
+            Callee::Foreign(_) => None,
+            Callee::Value(code) => match self.passed(code, names)? {
+                Sort::Function(target) => {
+                    let Target { routine, level, .. } = self.targets[target];
+                    Some((routine, level))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// The number of a target, which is new or known.
+    fn target(&mut self, routine: usize, level: usize, value: Option<Value>) -> usize {
+        let same = |t: &Target| t.routine == routine && t.level == level;
+        self.targets.iter().position(same).unwrap_or_else(|| {
+            self.targets.push(Target {
+                routine,
+                level,
+                value,
+            });
+            self.targets.len() - 1
+        })
+    }
+
+    /// The sort of a value that the evaluator has.
+    fn found(&mut self, v: &Value) -> Option<Sort> {
+        if self.higher
+            && let Value::Function(instance, id) = v
+            && let Some(routine) = self.run.routine(*instance, *id)
+        {
+            let target = self.target(routine, 0, Some(v.clone()));
+            return Some(Sort::Function(target));
+        }
+        Sort::of(v)
+    }
+
+    /// The sort of an argument, which can be a function.
+    fn passed(&mut self, code: &Code, names: &mut Names) -> Option<Sort> {
+        match code {
+            Code::Constant(v) => self.found(v),
+            _ => self.sort(code, names),
+        }
+    }
+
+    /// The sort of a value that goes into another one or gets compared.
+    fn item(&mut self, code: &Code, names: &mut Names) -> Option<Sort> {
+        match self.sort(code, names)? {
+            // It has to be there as a value then.
+            Sort::Function(target) => self.targets[target].value.as_ref().map(|_| Sort::Boxed),
+            sort => Some(sort),
         }
     }
 
@@ -880,7 +1013,7 @@ impl Plan<'_, '_, '_> {
 
     /// Note the sorts of the arguments of a call. Gives the one of the answer.
     fn passes(&mut self, routine: (usize, usize), sorts: Vec<Sort>) -> Option<Sort> {
-        let Some(&i) = self.known.get(&routine) else {
+        let Some(&i) = self.known.get(&key(routine, &sorts)) else {
             self.add(routine, sorts)?;
             return Some(Sort::Never);
         };
@@ -921,7 +1054,7 @@ impl Plan<'_, '_, '_> {
                 }
             }
         }
-        self.sort(element, names)?;
+        self.item(element, names)?;
         Some(())
     }
 
@@ -964,6 +1097,10 @@ impl Plan<'_, '_, '_> {
                 names.places.insert(*at, sort);
                 sort
             }
+            Code::Closure(up, i) if self.higher => {
+                let level = self.level(names.function, *up)?;
+                Sort::Function(self.target(*i, level, None))
+            }
             Code::Global(i) => {
                 if !self.globals.contains(i) {
                     self.globals.push(*i);
@@ -981,7 +1118,7 @@ impl Plan<'_, '_, '_> {
             }
             Code::Record(_, items) | Code::List(items) | Code::Tuple(items) => {
                 for item in items {
-                    self.sort(item, names)?;
+                    self.item(item, names)?;
                 }
                 self.builds = true;
                 Sort::Boxed
@@ -1038,7 +1175,7 @@ impl Plan<'_, '_, '_> {
                 ) =>
             {
                 for arg in args {
-                    self.sort(arg, names)?;
+                    self.item(arg, names)?;
                 }
                 self.builds = true;
                 Sort::Shared
@@ -1046,18 +1183,18 @@ impl Plan<'_, '_, '_> {
             Code::Append(list, items, _) => {
                 self.operand(list, names, Sort::Shared)?;
                 for item in items {
-                    self.sort(item, names)?;
+                    self.item(item, names)?;
                 }
                 self.builds = true;
                 Sort::Boxed
             }
             Code::Iterate(callee, parts, _) => {
-                let routine = self.reached(names.function, callee)?;
-                let state = self.sort(&parts[0], names)?;
+                let routine = self.reached(callee, names)?;
+                let state = self.item(&parts[0], names)?;
                 self.operand(&parts[1], names, Sort::Integer)?;
                 let answer = self.passes(routine, vec![state, Sort::Integer])?;
                 self.passes(routine, vec![answer, Sort::Integer])?;
-                let i = *self.known.get(&routine)?;
+                let i = *self.known.get(&key(routine, &[]))?;
                 self.functions[i].parameters[0]
             }
             Code::Not(inner, _) => {
@@ -1079,18 +1216,18 @@ impl Plan<'_, '_, '_> {
                 Sort::Boolean
             }
             Code::Equal(_, parts, _) => {
-                self.sort(&parts[0], names)?;
-                self.sort(&parts[1], names)?;
+                self.item(&parts[0], names)?;
+                self.item(&parts[1], names)?;
                 Sort::Boolean
             }
             Code::Within(parts, _) => {
-                self.sort(&parts[0], names)?;
+                self.item(&parts[0], names)?;
                 self.operand(&parts[1], names, Sort::Shared)?;
                 Sort::Boolean
             }
             Code::Inline(call) => {
                 for (arg, place) in call.args.iter().zip(&call.places) {
-                    let sort = self.sort(arg, names)?;
+                    let sort = self.passed(arg, names)?;
                     if let Some(at) = place {
                         names.places.insert(*at, sort);
                     }
@@ -1098,8 +1235,8 @@ impl Plan<'_, '_, '_> {
                 self.sort(&call.code, names)?
             }
             Code::Call(callee, args, _) => {
-                let routine = self.reached(names.function, callee)?;
-                let sorts = args.iter().map(|a| self.sort(a, names));
+                let routine = self.reached(callee, names)?;
+                let sorts = args.iter().map(|a| self.passed(a, names));
                 let sorts = sorts.collect::<Option<Vec<_>>>()?;
                 self.passes(routine, sorts)?
             }
@@ -1120,6 +1257,7 @@ impl Plan<'_, '_, '_> {
                 seen: self.outside.iter().map(|_| Cell::new(0)).collect(),
                 parameters: self.functions[0].parameters.clone(),
                 answer: self.functions[0].answer,
+                targets: self.targets.clone(),
                 functions: self.functions.iter().map(|_| Cell::new(0)).collect(),
                 globals: self.globals.clone(),
                 found: (self.globals.iter())
@@ -1417,6 +1555,10 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.plan.sort(code, &mut self.names)
     }
 
+    fn item(&mut self, code: &Code) -> Option<Sort> {
+        self.plan.item(code, &mut self.names)
+    }
+
     /// The same value held in another way.
     fn turn(&mut self, v: Ssa, from: Sort, to: Sort) -> Ssa {
         match (from, to) {
@@ -1433,8 +1575,22 @@ impl Typed<'_, '_, '_, '_, '_> {
             (Sort::Integer | Sort::Boolean | Sort::Float(_), Sort::Shared | Sort::Boxed) => {
                 self.make(Make::Item, vec![from], &[v])
             }
+            (Sort::Function(target), Sort::Shared | Sort::Boxed) => {
+                match self.plan.targets[target].value.clone() {
+                    Some(v) => self.kept(v),
+                    None => self.never(),
+                }
+            }
             _ => self.never(),
         }
+    }
+
+    /// The address of a constant.
+    fn kept(&mut self, v: Value) -> Ssa {
+        let kept = Box::new(v);
+        let at = self.pointer::<Value>(&*kept);
+        self.parts._constants.push(kept);
+        at
     }
 
     /// Make a value in the arena.
@@ -1491,7 +1647,7 @@ impl Typed<'_, '_, '_, '_, '_> {
             _ => None,
         };
         for item in list.into_iter().chain(items) {
-            let from = self.sort(item)?;
+            let from = self.item(item)?;
             sorts.push(from);
             words.push(self.value(item, from)?);
         }
@@ -1569,7 +1725,7 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.require(ok);
                 return Some(());
             }
-            let sort = self.sort(element)?;
+            let sort = self.item(element)?;
             let v = self.value(element, sort)?;
             let ok = if sort == Sort::Integer {
                 self.answer(append_integer as *const c_void, &[list, v])
@@ -1764,7 +1920,9 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.tail(&call.code)?;
             }
             Code::Call(callee, args, _)
-                if self.callee(callee).is_some_and(|i| i == self.function) =>
+                if self
+                    .callee(callee, args)
+                    .is_some_and(|i| i == self.function) =>
             {
                 let mut values = self.passed(self.function, args)?;
                 let sorts = self.plan.functions[self.function].parameters.clone();
@@ -1822,7 +1980,7 @@ impl Typed<'_, '_, '_, '_, '_> {
     fn arguments(&mut self, call: &Inline) -> Option<()> {
         for (arg, place) in call.args.iter().zip(&call.places) {
             if let Some(at) = place {
-                let sort = self.sort(arg)?;
+                let sort = self.plan.passed(arg, &mut self.names)?;
                 let v = self.argument(arg, sort)?;
                 self.names.places.insert(*at, sort);
                 let place = self.place(*at);
@@ -1842,14 +2000,11 @@ impl Typed<'_, '_, '_, '_, '_> {
                 (Value::Float(x), Sort::Float(p)) if x.precision() == p => {
                     self.constant(x.value().to_bits() as i64)
                 }
-                (v, Sort::Shared | Sort::Boxed) if Sort::of(v).is_some() => {
-                    let kept = Box::new(v.clone());
-                    let at = self.pointer::<Value>(&*kept);
-                    self.parts._constants.push(kept);
-                    at
-                }
+                (v, Sort::Shared | Sort::Boxed) if Sort::of(v).is_some() => self.kept(v.clone()),
+                (Value::Function(..), Sort::Function(_)) => self.constant(0),
                 _ => self.never(),
             },
+            Code::Closure(..) if matches!(sort, Sort::Function(_)) => self.constant(0),
             Code::Read(up, at) if *up > 0 || !self.names.places.contains_key(at) => {
                 self.given(*up, *at, sort)?
             }
@@ -1938,14 +2093,14 @@ impl Typed<'_, '_, '_, '_, '_> {
                 v
             }
             Code::Call(callee, args, _) => {
-                let i = self.callee(callee)?;
+                let i = self.callee(callee, args)?;
                 self.plan.functions[i].called = true;
                 let args = self.passed(i, args)?;
                 let v = self.invoke(i, &args);
                 self.turn(v, self.plan.functions[i].answer, sort)
             }
             Code::Iterate(callee, parts, _) => {
-                let i = self.callee(callee)?;
+                let i = self.callee(callee, &[])?;
                 let v = self.iterate(i, parts)?;
                 self.turn(v, self.plan.functions[i].parameters[0], sort)
             }
@@ -2040,9 +2195,15 @@ impl Typed<'_, '_, '_, '_, '_> {
     }
 
     /// The function of the unit that a call reaches.
-    fn callee(&self, callee: &Callee) -> Option<usize> {
-        let routine = self.plan.reached(self.function, callee)?;
-        self.plan.known.get(&routine).copied()
+    fn callee(&mut self, callee: &Callee, args: &[Code]) -> Option<usize> {
+        let routine = self.plan.reached(callee, &mut self.names)?;
+        let mut sorts = vec![];
+        if self.plan.higher {
+            for arg in args {
+                sorts.push(self.plan.passed(arg, &mut self.names)?);
+            }
+        }
+        self.plan.known.get(&key(routine, &sorts)).copied()
     }
 
     /// A value from a frame of the evaluator.
@@ -2412,7 +2573,7 @@ impl Typed<'_, '_, '_, '_, '_> {
 
     /// The address of a value, which can be a number that nothing owns.
     fn boxed(&mut self, code: &Code) -> Option<Ssa> {
-        let sort = self.sort(code)?;
+        let sort = self.item(code)?;
         let v = self.value(code, sort)?;
         Some(self.in_memory(v, sort))
     }
@@ -2440,7 +2601,7 @@ impl Typed<'_, '_, '_, '_, '_> {
     }
 
     fn equality(&mut self, a: &Code, b: &Code, yes: Block, no: Block) -> Option<()> {
-        let (p, q) = (self.sort(a)?, self.sort(b)?);
+        let (p, q) = (self.item(a)?, self.item(b)?);
         let (x, y) = (self.value(a, p)?, self.value(b, q)?);
         // Equal floats can differ in their bits, so they are compared as values.
         if p == q && matches!(p, Sort::Integer | Sort::Boolean) {
