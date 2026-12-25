@@ -414,7 +414,7 @@ The smallest square is the one that matters most. Those 190 lines judge every pr
 
 ### Databases that are just programs
 
-Our [RDF database](integration/database/README.md) keeps its store and its query engine in about 2,000 lines of Ebo. It answers SPARQL over HTTP and passes more than 95% of the 999 W3C tests for SPARQL 1.0 and 1.1 queries and updates. You can change the engine without rebuilding anything. Next come databases shaped to your own kind of data, whose conclusions stay up to date as the facts change.
+At the time of this article, the RDF database kept its store and query engine in about 2,000 lines of Ebo, answered SPARQL over HTTP, and reported passing more than 95% of the 999 W3C tests for SPARQL 1.0 and 1.1 queries and updates. The database implementation is now maintained separately from the Ebo language project. The engine could be changed without rebuilding anything. Next come databases shaped to your own kind of data, whose conclusions stay up to date as the facts change.
 
 </section>
 
@@ -467,7 +467,7 @@ separates = map(different, [0, 1, 2, 3]).
 
 Trying 2 again teaches you nothing. Trying 1 or 3 settles it. You do this without thinking. We are building software that does it on purpose, across documents, conversations and experiments, and shows how it got there.
 
-The database is here today. The other three are where we are heading, and we will write about each of them here.
+The database was the first of these applications and is now maintained separately. The other three illustrate where Ebo is heading.
 
 ## The question we want to answer
 

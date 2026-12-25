@@ -84,7 +84,7 @@ The parser had company. The formatter, the SPARQL parser, the SHACL validator, t
 
 While Ebo learned to read itself, the rest moved too.
 
-- **Conclusions that stay up to date.** The [database](integration/database/README.md) now derives facts with the rules of RDFS and most of OWL 2 RL, and keeps them right as you edit. In a test with 1.8 million facts, deleting one took 12 seconds at first and takes 70 milliseconds now. Ask `why`, and it follows a conclusion back to the facts you stated.
+- **Conclusions that stay up to date.** The separately maintained RDF database derives facts with the rules of RDFS and most of OWL 2 RL, and keeps them right as you edit. At the time of this article, in a test with 1.8 million facts, deleting one took 12 seconds at first and 70 milliseconds after improvement. Ask `why`, and it follows a conclusion back to the facts you stated.
 - **A database you can rely on.** It passes 998 of the 999 W3C tests that we counted last time. We cut the simulated power 132 times while it was writing, and no confirmed change was lost. It is also a library for Rust and C.
 - **Your GPU, in the browser.** The [Playground](playground.html) can run a numeric function on your graphics card with WebGPU. It compares every answer with the virtual machine.
 - **Any program in Lean.** [`ebo proof lean`](lean/README.md) writes a program as a Lean file, with a certificate that it matches the source. Lean then proves the results it has definitions for and says which ones it can't.
