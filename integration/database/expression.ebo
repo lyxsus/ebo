@@ -270,11 +270,13 @@ textTest(ctx, t, mode, variable, constants) = {
     if(
         !plain | computed,
         missed,
-        found(tested(ctx, mode, variable::str, at, wanted))
+        found(tested(ctx, mode, variable, at, wanted))
     )
 }.
-tested(ctx, mode, str, at, wanted) = {
+tested(ctx, mode, variable, at, wanted) = {
     db = ctx::db.
+    str = variable::str.
+    fold = variable::fold.
     sought = if(
         mode == "regex",
         terms::expression(concat([wanted[0]], wanted), 2),
@@ -284,7 +286,8 @@ tested(ctx, mode, str, at, wanted) = {
     match(mask, how) = matchTexts(x::stores, choose(mask, x::rows, -1), how, sought).
     known = combine(">=", at, 0).
     if {
-        mode == "regex" | mode == "language" => match(known, format(if(str, "str:", ""), mode));
+        mode in ["regex", "language", "equals"] | fold != "" =>
+            match(known, format(if(str, "str:", ""), fold, mode));
         else => {
             hits = searchTexts(db::texts, mode, sought).
             c = store::classes(db, at).
@@ -311,14 +314,21 @@ kindTest(ctx, t, name, variable) = {
 }.
 constant(e) = e::op == "Constant".
 variable(e) = e::op == "Variable".
-# ?x, or STR(?x), as the column a text test reads.
+# ?x or STR(?x), perhaps inside LCASE or UCASE, as the column a text test reads.
+folded(e) = if(e::op == "Call", e::name in ["LCASE", "UCASE"], false).
 read(e) = if {
-    variable(e) => found((name: e::name, str: false));
+    variable(e) => found((name: e::name, str: false, fold: ""));
+    folded(e) => {
+        x = read(e::args[0]).
+        fold = if(e::name == "LCASE", "lower:", "upper:").
+        plain = if(x::tag == "Some", x::value::fold == "", false).
+        if(plain, found((name: x::value::name, str: x::value::str, fold: fold)), missed)
+    };
     e::op == "Call" => if(
         e::name == "STR",
         if(
             variable(e::args[0]),
-            found((name: e::args[0]::name, str: true)),
+            found((name: e::args[0]::name, str: true, fold: "")),
             missed
         ),
         missed
@@ -356,10 +366,21 @@ quick(ctx, t, e) = if {
                     ctx,
                     t,
                     "language",
-                    (name: call::args[0]::name, str: false),
+                    (name: call::args[0]::name, str: false, fold: ""),
                     [e::args[1]]
                 ),
-                missed
+                if(
+                    folded(call) & constant(e::args[1]),
+                    {
+                        x = read(call).
+                        if(
+                            x::tag == "Some",
+                            textTest(ctx, t, "equals", x::value, [e::args[1]]),
+                            missed
+                        )
+                    },
+                    missed
+                )
             ),
             missed
         )
@@ -622,10 +643,34 @@ numberNode(ctx, t, e, double) = {
         e::op == "Negate" => applied("Subtract", constantNode(t, ZERO), arg(0));
         e::op == "Plus" => applied("Add", constantNode(t, ZERO), arg(0));
         function(e) => called(e::name, arg(0));
+        measured(e) => lengths(ctx, t, e::args[0]);
         else => missed
     }
 }.
 ZERO = terms::spell(terms::typed("0", "integer")).
+# STRLEN counts characters where the texts are stored.
+lengths(ctx, t, e) = {
+    x = read(e).
+    if(
+        x::tag == "None",
+        missed,
+        {
+            at = table::column(t, x::value::name).
+            if(
+                store::total(combine(">=", at, store::EXTRA)) > 0,
+                missed,
+                {
+                    how = format(if(x::value::str, "str:", ""), x::value::fold, "length").
+                    spelled = store::spelled(ctx::db, at).
+                    rows = choose(combine(">=", at, 0), spelled::rows, -1).
+                    n = matchTexts(spelled::stores, rows, how, "").
+                    ok = combine(">=", n, 0).
+                    node(choose(ok, n, 0), ok, 0, false)
+                }
+            )
+        }
+    )
+}.
 # 1 or 0 for each row this reading covers, and 2 for the others.
 judged(ctx, t, e, double) = {
     a = numberNode(ctx, t, e::args[0], double).
@@ -668,7 +713,8 @@ arithmetic(ctx, t, e) = {
         }
     )
 }.
-calculated(e) = e::op in ARITHMETIC | function(e).
+measured(e) = if(e::op == "Call", e::name == "STRLEN", false).
+calculated(e) = e::op in ARITHMETIC | function(e) | measured(e).
 computes(e) = calculated(e::args[0]) | calculated(e::args[1]).
 
 pub truth(ctx, t, e) = {

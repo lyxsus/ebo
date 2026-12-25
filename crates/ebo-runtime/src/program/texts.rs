@@ -353,7 +353,7 @@ impl Stores {
     /// The rising rows of the string literals that pass a test of kind
     /// "contains", "starts" or "ends".
     pub fn search(&self, test: &Test) -> Checked<Vec<i64>> {
-        if test.any || !["contains", "starts", "ends"].contains(&test.mode) {
+        if test.any || test.fold.is_some() || !["contains", "starts", "ends"].contains(&test.mode) {
             return Err(format!("cannot search for {}", test.mode));
         }
         let mut out = vec![];
@@ -499,17 +499,31 @@ pub struct Test<'a> {
     mode: &'a str,
     /// Also read IRIs and typed literals, as STR does.
     any: bool,
+    /// Change the case before testing, as LCASE and UCASE do.
+    fold: Option<bool>,
     pattern: &'a str,
     regex: Option<std::sync::Arc<regex::Regex>>,
 }
 impl<'a> Test<'a> {
-    /// `mode` is "contains", "starts", "ends", "regex" or "language". The
-    /// prefix "str:" also tests IRIs and typed literals by their own text.
+    /// `mode` is "contains", "starts", "ends", "equals", "regex", "language"
+    /// or "length", which counts characters instead of testing. The prefix
+    /// "str:" also tests IRIs and typed literals by their own text, and then
+    /// "lower:" or "upper:" changes the case first.
     pub fn new(mode: &'a str, pattern: &'a str) -> Checked<Self> {
         let (mode, any) = mode
             .strip_prefix("str:")
             .map_or((mode, false), |m| (m, true));
-        if !["contains", "starts", "ends", "regex", "language"].contains(&mode) {
+        let (mode, fold) = if let Some(m) = mode.strip_prefix("lower:") {
+            (m, Some(false))
+        } else if let Some(m) = mode.strip_prefix("upper:") {
+            (m, Some(true))
+        } else {
+            (mode, None)
+        };
+        let known = [
+            "contains", "starts", "ends", "equals", "regex", "language", "length",
+        ];
+        if !known.contains(&mode) {
             return Err(format!("unknown text test {mode}"));
         }
         let regex = (mode == "regex")
@@ -518,6 +532,7 @@ impl<'a> Test<'a> {
         Ok(Self {
             mode,
             any,
+            fold,
             pattern,
             regex,
         })
@@ -527,6 +542,7 @@ impl<'a> Test<'a> {
             "contains" => text.contains(self.pattern),
             "starts" => text.starts_with(self.pattern),
             "ends" => text.ends_with(self.pattern),
+            "equals" => text == self.pattern,
             _ => self.regex.as_ref().is_some_and(|r| r.is_match(text)),
         }
     }
@@ -548,7 +564,20 @@ impl<'a> Test<'a> {
                 _ => None,
             }
         });
-        text.map_or(-1, |t| i64::from(self.holds(t)))
+        let Some(text) = text else {
+            return -1;
+        };
+        let text = match self.fold {
+            None => text.into(),
+            Some(false) => std::borrow::Cow::Owned(text.to_lowercase()),
+            Some(true) => std::borrow::Cow::Owned(text.to_uppercase()),
+        };
+        match self.mode {
+            "length" => text.chars().count() as i64,
+            // A text with a language tag equals no plain text.
+            "equals" if found.is_some_and(|(_, tag)| !tag.is_empty()) => 0,
+            _ => i64::from(self.holds(&text)),
+        }
     }
 }
 
