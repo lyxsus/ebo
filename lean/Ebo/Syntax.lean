@@ -432,6 +432,14 @@ def decode (c : Context) : Nat → Node → Expr
         | [e] => .block ((parts.filter (·.kind = "Definition")).map
             fun d => (d.index, definition ex d)) (ex e)
         | _ => other sub n
+      | [], true =>
+        let offered := parts.filter fun d => d.kind = "Definition" && d.pub
+        let safe := offered.all fun d => !few ["Parameters"] d.children ||
+          (d.children.getLast?.map (·.kind)) == some "Literal"
+        if !offered.isEmpty && safe then
+          .block ((parts.filter (·.kind = "Definition")).map fun d => (d.index, definition ex d))
+            (.record (byName (offered.map fun d => (d.name, .name d.index))))
+        else other sub n
       | _, _ => other sub n
     | "List", parts =>
       if few ["Generator"] parts then

@@ -525,11 +525,29 @@ block(t, n) = {
     quiet = ["ResultExpr", "Definition", "Destructure", "Open", "Namespace"].
     plain = count([p for p in parts if !(kind(t, p) in quiet)]) == 0.
     defs = [pair(number(t, d), definition(t, d)) for d in definitions].
-    if(
-        count(results) == 1 & plain,
-        term("block", [list(defs), expr(t, children(t, results[0])[0])]),
-        other(t, n)
-    )
+    # A block that only offers definitions is a record of them. Each must be one
+    # that cannot fail by itself: a function or a literal.
+    public = [d for d in definitions if lookup(t::public, d, ()) != ()].
+    safe = count(
+        [
+            d for d in public if !has(t, children(t, d), ["Parameters"]) & kind(t, children(t, d)[count(children(t, d)) - 1]) != "Literal"
+        ]
+    ) == 0.
+    fields = [declared(t, d) for d in public].
+    record = [
+        pair(string(fields[i]), term("name", [number(t, public[i])])) for i in sortOrder(fields)
+    ].
+    if {
+        count(results) == 1 & plain => term(
+            "block",
+            [list(defs), expr(t, children(t, results[0])[0])]
+        );
+        count(results) == 0 & plain & count(public) > 0 & safe => term(
+            "block",
+            [list(defs), term("record", [list(record)])]
+        );
+        else => other(t, n)
+    }
 }.
 
 # The body of a definition, as a function if it has parameters.

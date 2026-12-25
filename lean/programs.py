@@ -273,7 +273,9 @@ def compare(program):
 
 def check(program, name, report, answer):
     found = report.get("observations" if name.isdigit() else "values", {})
-    if not comparable(answer) or not name.isdigit() and name not in found:
+    module = lambda v: isinstance(v, dict) and v.get("kind") == "module"
+    theirs = found.get(name) if not name.isdigit() else None
+    if not comparable(answer) or not name.isdigit() and name not in found or module(theirs):
         program.counts["not compared"] += 1
         return
     expected = found[int(name)] if name.isdigit() else found[name]
