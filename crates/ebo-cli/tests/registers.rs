@@ -481,3 +481,37 @@ unused(a, x) = { bad = a[0]. f(y) = if(y > 1000000000, bad, y + a). twice(f, x) 
     ];
     same(functions, often, &calls);
 }
+
+#[test]
+fn functions_that_the_evaluator_made() {
+    let functions = "
+run(f, n, x) = if(n == 0, x, run(f, n - 1, f(x))).
+both(f, g, x) = f(x) * 10 + g(x).
+fold(f, xs, i, acc) = if(i == count(xs), acc, fold(f, xs, i + 1, f(acc, xs[i]))).
+adder(n) = x => x + n.
+chain(f, n) = x => f(f(x)) + n.
+lazy(n) = { m = n * 3. x => if(x > 5, x + m, x) }.
+table(k) = [adder(k), chain(adder(k), 1), lazy(k)].
+use(fs, x) = [run(f, 2, x) for f in fs].
+each(f, n) = sum([f(i) for i in arange(0, n, 1)]).
+total(xs, k) = { add(acc, x) = acc + x * k. fold(add, xs, 0, 0) }.";
+    let often = "run(adder(2), 3, 1) + both(adder(1), chain(adder(2), 3), 4) + run(lazy(1), 3, 2)
+        + use(table(2), 1)[0] + each(adder(3), 2) + total([1, 2], 3)";
+    let calls = [
+        "[run(adder(n), 3, x) for n in [1, 2.5, -4] for x in [0, 9]]",
+        "[run(f, 3, 1) for f in table(7)]",
+        "both(adder(1), adder(2), 5)",
+        "both(chain(adder(1), 2), adder(\"a\"), 5)",
+        "both(adder(1), chain(chain(adder(1), 2), 3), 5)",
+        "[run(lazy(n), 4, x) for n in [1, 2] for x in [1, 6]]",
+        "use(table(3), 6)",
+        "each(adder(2), 100000)",
+        "each(chain(adder(0.5), 1), 100)",
+        "total(arange(0, 100000, 1), 2)",
+        "total([\"a\"], 2)",
+        "run(adder([1]), 1, 1)",
+        "run(adder(1), 100000, 9223372036854775800)",
+        "{ fs = [adder(i) for i in arange(0, 3000, 1)]. sum([run(f, 2, 1) for f in fs]) }",
+    ];
+    same(functions, often, &calls);
+}

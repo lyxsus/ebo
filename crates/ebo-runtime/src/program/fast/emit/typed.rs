@@ -5,7 +5,7 @@
 //! function has no effects, so whatever this code does not expect, from an
 //! overflow to a failure, ends all of it at once, and the evaluator starts the
 //! outermost call again.
-use super::super::{Body, Check, Clause, Near, Type, outward, result};
+use super::super::{Body, Check, Clause, Closure, Near, Type, outward, result};
 use super::*;
 use crate::tensor::{Float, Precision};
 use cranelift::prelude::{FloatCC, Variable};
@@ -118,6 +118,9 @@ struct Target {
     /// What it reads around it, with the sorts, if the unit makes it.
     captures: Rc<[Capture]>,
     sorts: Vec<Sort>,
+    /// The code of a function that the evaluator made. The evaluator can give
+    /// others with the same code.
+    body: Option<Weak<Body>>,
 }
 
 /// Where a function finds the names around it.
@@ -144,6 +147,8 @@ struct Parts {
     parameters: Vec<Sort>,
     answer: Sort,
     targets: Vec<Target>,
+    /// What functions that the evaluator made have around them in this run.
+    around: RefCell<Vec<Box<[u64]>>>,
     functions: Box<[Cell<usize>]>,
     globals: Vec<usize>,
     /// Where the current run keeps these definitions.
@@ -457,6 +462,7 @@ impl Unit {
         if !self.parts.unreported(run) || !run.unfollowed() {
             return None;
         }
+        self.parts.around.borrow_mut().clear();
         for (i, found) in self.parts.globals.iter().zip(&self.parts.found) {
             // Only the evaluator may compute one, once something needs it.
             found.set(run.globals.get(*i)?.as_ref()?);
@@ -568,8 +574,27 @@ impl Parts {
         let Sort::Function(target) = sort else {
             return word(sort, v);
         };
-        let known = self.targets.get(target)?.value.as_ref()?;
-        named(known, v).then_some(0)
+        let target = self.targets.get(target)?;
+        let Value::Compiled(f) = v else {
+            return named(target.value.as_ref()?, v).then_some(0);
+        };
+        if target.body.as_ref()?.as_ptr() != Rc::as_ptr(&f.body) {
+            return None;
+        }
+        let mut words = Vec::with_capacity(target.captures.len());
+        for (capture, &sort) in target.captures.iter().zip(&target.sorts) {
+            let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
+            // SAFETY: nothing changes a place while the code runs.
+            let places = unsafe { &*frame.places.as_ptr() };
+            let Place::Full(v) = &places[capture.at] else {
+                return None;
+            };
+            words.push(self.word(sort, v)?);
+        }
+        let words = words.into_boxed_slice();
+        let at = words.as_ptr() as u64;
+        self.around.borrow_mut().push(words);
+        Some(at)
     }
 
     /// Whether the report needs none of the checks that the code leaves out.
@@ -712,6 +737,7 @@ fn plan_with<'r, 'a, 'p>(
         changed: false,
         builds: false,
         apart: true,
+        lent: false,
         crew: false,
         steps: 0,
     };
@@ -825,6 +851,8 @@ struct Plan<'r, 'a, 'p> {
     builds: bool,
     /// Whether other threads than the evaluator's could run the code.
     apart: bool,
+    /// Whether the evaluator made any of the functions that are values.
+    lent: bool,
     /// Whether the code is for other threads than the evaluator's.
     crew: bool,
     /// How much code there was the last time that all was looked through.
@@ -983,14 +1011,7 @@ impl Plan<'_, '_, '_> {
     /// The target for a function of a block that is `up` frames out from some
     /// code.
     fn closure(&mut self, up: usize, routine: usize, names: &mut Names) -> Option<usize> {
-        let captures = match self.captures.get(&routine) {
-            Some(known) => known.clone(),
-            None => {
-                let new = captures(self.run, routine)?;
-                self.captures.insert(routine, new.clone());
-                new
-            }
-        };
+        let captures = self.captures(routine)?;
         let own = |c: &Capture| match c.code(up) {
             Code::Read(0, at) => names.places.contains_key(&at),
             Code::Demand(0, at, _) => names.fresh.contains(&at),
@@ -1016,6 +1037,20 @@ impl Plan<'_, '_, '_> {
         for capture in &*captures {
             sorts.push(self.sort(&capture.code(up), names)?);
         }
+        self.made(routine, captures, sorts)
+    }
+
+    fn captures(&mut self, routine: usize) -> Option<Rc<[Capture]>> {
+        if let Some(known) = self.captures.get(&routine) {
+            return Some(known.clone());
+        }
+        let new = captures(self.run, routine)?;
+        self.captures.insert(routine, new.clone());
+        Some(new)
+    }
+
+    /// The target for a function with values of these sorts around it.
+    fn made(&mut self, routine: usize, captures: Rc<[Capture]>, sorts: Vec<Sort>) -> Option<usize> {
         let same = |t: &Target| {
             t.routine == routine
                 && matches!(t.home, Home::Made(_))
@@ -1029,6 +1064,7 @@ impl Plan<'_, '_, '_> {
                 value: None,
                 captures,
                 sorts,
+                body: None,
             });
         };
         for (known, sort) in self.targets[i].sorts.iter_mut().zip(sorts) {
@@ -1093,8 +1129,30 @@ impl Plan<'_, '_, '_> {
                 value,
                 captures: [].into(),
                 sorts: vec![],
+                body: None,
             })
         })
+    }
+
+    /// The target for a function that the evaluator made.
+    fn lent(&mut self, f: &Closure) -> Option<usize> {
+        let bodies = self.run.pool.bodies.borrow();
+        let routine = bodies.iter().position(|b| Rc::ptr_eq(b, &f.body))?;
+        drop(bodies);
+        let captures = self.captures(routine)?;
+        let mut sorts = vec![];
+        for capture in &*captures {
+            let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
+            let Place::Full(v) = &frame.places.borrow()[capture.at] else {
+                return None;
+            };
+            sorts.push(self.found(v)?);
+        }
+        let target = self.made(routine, captures, sorts)?;
+        self.targets[target].body = Some(Rc::downgrade(&f.body));
+        // Other threads would share what is around it.
+        self.lent = true;
+        Some(target)
     }
 
     /// The sort of a value that the evaluator has.
@@ -1105,6 +1163,11 @@ impl Plan<'_, '_, '_> {
         {
             let target = self.target(routine, Home::Level(0), Some(v.clone()))?;
             return Some(Sort::Function(target));
+        }
+        if self.higher
+            && let Value::Compiled(f) = v
+        {
+            return Some(Sort::Function(self.lent(f)?));
         }
         Sort::of(v)
     }
@@ -1373,6 +1436,7 @@ impl Plan<'_, '_, '_> {
                 parameters: self.functions[0].parameters.clone(),
                 answer: self.functions[0].answer,
                 targets: self.targets.clone(),
+                around: RefCell::default(),
                 functions: self.functions.iter().map(|_| Cell::new(0)).collect(),
                 globals: self.globals.clone(),
                 found: (self.globals.iter())
@@ -1408,7 +1472,7 @@ impl Plan<'_, '_, '_> {
                 break (contexts, parts);
             }
         };
-        parts.apart = self.apart;
+        parts.apart = self.apart && !self.lent;
         contexts.push(outer(isa, &parts));
         Some((contexts, parts))
     }
