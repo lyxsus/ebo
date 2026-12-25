@@ -734,6 +734,15 @@ impl Engine<'_> {
                     return super::binary::index(&values[0], &values[1])
                         .map_err(|e| self.error(env, node, "B001", e));
                 }
+                // An element of a list is that value, as `xs[i]` gives it, and
+                // not the exact term that arithmetic would make of it.
+                if name == "at"
+                    && values.len() == 2
+                    && matches!(values[0], Value::List(_) | Value::Tuple(_))
+                {
+                    return super::binary::index(&values[0], &values[1])
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
                 self.math_op(env, node, op, &values)
             }
         }
