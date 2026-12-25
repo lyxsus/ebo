@@ -1,5 +1,7 @@
 //! Offline linking of Ebo sources. The host supplies text for static imports.
 //! A link has neither a graph reader nor an evaluator.
+mod machine;
+pub use machine::{Span, report_as_json};
 mod code;
 mod fields;
 mod docs;
@@ -198,6 +200,7 @@ impl Source {
             site: self.site(range),
             message: message.into(),
             notes: Vec::new(),
+            span: machine::span(&self.text, range),
         }
     }
 
@@ -212,10 +215,16 @@ pub struct Problem {
     pub site: String,
     pub message: String,
     pub notes: Vec<String>,
+    /// Where the problem ends and what stands there, kept for programs that
+    /// read errors. See [`report_as_json`].
+    pub span: Option<Box<Span>>,
 }
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if machine::wanted() {
+            return f.write_str(&machine::json(self));
+        }
         write!(f, "{} [{}] {}", self.site, self.code, self.message)?;
         for note in &self.notes {
             write!(f, "\n  {note}")?;

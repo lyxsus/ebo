@@ -245,7 +245,12 @@ pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
         let diagnostics: Vec<_> = result
             .diagnostics
             .iter()
-            .map(|(_, d)| json!({"site":d.site,"code":d.code,"message":d.message}))
+            .map(|(_, d)| {
+                // The flag is set, so this is the whole record.
+                let mut record: Value = serde_json::from_str(&d.to_string()).unwrap_or_default();
+                record["site"] = json!(d.site);
+                record
+            })
             .collect();
         let mut report =
             json!({"ok":ok,"bindings":types,"deferred":deferred,"diagnostics":diagnostics});

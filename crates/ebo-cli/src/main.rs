@@ -36,6 +36,7 @@ mod ui;
 use commands::Request;
 use ebo_analysis::{Analysis, Database};
 use ebo_syntax::Diagnostic;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -59,12 +60,20 @@ fn write_stdout(text: &str) -> Result<bool, String> {
 }
 
 fn diagnostic(path: &str, analysis: &Analysis, d: &Diagnostic) -> String {
+    if JSON_ERRORS.load(Relaxed) {
+        return ebo_modules::Source::new(path, analysis.source())
+            .diagnostic(d.clone())
+            .to_string();
+    }
     let pos = analysis.position(d.range.start()).unwrap();
     format!(
         "{path}:{}:{} [{}] {}",
         pos.line, pos.column, d.code, d.message
     )
 }
+
+/// `check --json` and `run --json` report errors as JSON too.
+static JSON_ERRORS: AtomicBool = AtomicBool::new(false);
 
 /// Budgets come before the command, since every command shares them.
 fn budgets(args: &mut Vec<String>) -> Result<(), String> {
@@ -217,6 +226,10 @@ fn source(command: &str, args: &[String]) -> Result<bool, String> {
         select,
         execution,
     } = commands::options(command, args)?;
+    if json && matches!(command, "check" | "run") {
+        ebo_modules::report_as_json();
+        JSON_ERRORS.store(true, Relaxed);
+    }
     let target = if matches!(command, "export" | "extract") {
         Some(data::target(
             format.as_deref().unwrap_or("ebo"),

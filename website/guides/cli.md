@@ -26,6 +26,11 @@ For one expression, pipe text to the parser. The dash means standard input. The 
 echo 'A @ B @ x + b' | target/debug/ebo inspect tree --start expression -
 ```
 
+With `--json`, `check` and `run` report each error as one JSON object with its
+`code`, `file`, `line`, `column`, `endLine`, `endColumn` and `message`. Lines and
+columns count from 1, columns in characters. A misspelled or unbound name also
+has a `fix`, which replaces the given range with its `text`.
+
 ## Follow dependencies and run
 
 ```sh

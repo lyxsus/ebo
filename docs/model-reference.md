@@ -14,6 +14,8 @@ result = sum(map(square, [1, 2, 3])).
 
 `ebo run file.ebo` prints every definition, `ebo run --select result file.ebo` prints one, `--json` gives JSON and `ebo check file.ebo` reports all errors without running.
 
+With `--json`, `check` and `run` report each error as one JSON object with `code`, `file`, `line`, `column`, `endLine`, `endColumn` and `message`. A misspelled or unbound name also has a `fix`: replace the text from `fix.line`, `fix.column` to `fix.endLine`, `fix.endColumn` with `fix.text`.
+
 ## Values, choices and blocks
 
 `&` is and, `|` is or, `!` is not, `==` and `!=` compare. There is no `else` keyword outside `if { }`. A block in braces holds definitions and ends with one expression without a period. Records use `(name: value)` and are read with `::`. Lists index from zero.
