@@ -36,6 +36,8 @@ fn same(functions: &str, often: &str, calls: &[&str]) {
         };
         let (cold, warm) = (run(1), run(60000));
         assert!(!cold.is_empty());
+        // Two equal reports of bad syntax would say nothing.
+        assert!(!cold.contains("[S0"), "{cold}");
         assert_eq!(cold, warm, "{call}");
     }
 }
@@ -222,9 +224,9 @@ all(k) = [one([1, 2, 3], k), two([1, 2, 3], k), deep([1, 2, 3], k), back(3, [1, 
 #[test]
 fn functions_of_the_language() {
     let functions = "
-grow(xs, n) = if(n == 0, xs, grow([...xs, n], n - 1)).
+grow(xs, n) = if(n == 0, xs, grow(concat(xs, [n]), n - 1)).
 text(s, n) = if(n == 0, s, text(concat(s, \"x\"), n - 1)).
-step(s, i) = [...s, i].
+step(s, i) = concat(s, [i]).
 nest(n) = count(iterate([], n, step)).
 sums(xs, n) = if(n == 0, sum(xs), sums(concat(xs, [n]), n - 1)).
 all(k) = [grow([k], 3), text(\"a\", 2), nest(3), sums([k], 2)].";
@@ -253,9 +255,9 @@ flat(lists) = {
     iterate([], count(lists), add)
 }.
 hunt(xs, k) = {
-    from = k + 1.
+    start = k + 1.
     last = count(xs) - 1.
-    go(i) = if { i > last => from; xs[i] == k => i; else => go(i + 1) }.
+    go(i) = when { i > last: start; xs[i] == k: i; otherwise: go(i + 1); }.
     go(0)
 }.
 turns(n, k) = {
@@ -387,13 +389,13 @@ twice(f, x) = f(f(x)).
 fold(f, xs, i, acc) = if(i == count(xs), acc, fold(f, xs, i + 1, f(acc, xs[i]))).
 both(f, g, x) = f(x) + g(x).
 swap(f, g, n, x) = if(n == 0, f(x), swap(g, f, n - 1, x + 1)).
-keep(f, x) = { f = f, y = f(x) }.
+keep(f, x) = (f: f, y: f(x)).
 use(r, x) = r::f(x) + r::y.
 pick(n) = if(n == 0, sq, half).
 is_sq(f) = f == sq.
-steps(f, n) = iterate((s, i) => f(s) + i, 1, n).";
+steps(f, n) = { g(s, i) = f(s) + i. iterate(1, n, g) }.";
     let often = "twice(sq, 2) + fold(add, [1, 2], 0, 0) + both(sq, half, 4)
-        + swap(sq, half, 3, 2) + use(keep(sq, 2), 3)";
+        + swap(sq, half, 3, 3) + use(keep(sq, 2), 3)";
     let calls = [
         "[twice(f, x) for f in [sq, half] for x in [0, -3, 5, 2.5]]",
         "fold(add, arange(0, 1000, 1), 0, 0)",
@@ -419,7 +421,7 @@ fn functions_that_change_between_calls() {
 inc(x) = x + 1.
 dec(x) = x - 1.
 run(f, n, x) = if(n == 0, x, run(f, n - 1, f(x))).
-turn(n, x) = run(if(n % 2 == 0, inc, dec), 3, x).
+turn(n, x) = run(if(n == 2 * floor(n / 2), inc, dec), 3, x).
 nested(n) = { a = n * 2. g(x) = x + a. run(g, 2, n) }.";
     let calls = [
         "[run(f, 5, 10) for f in [inc, dec, inc]]",
@@ -429,4 +431,53 @@ nested(n) = { a = n * 2. g(x) = x + a. run(g, 2, n) }.";
         "sum([{ a = n * 2. run(x => x + a, 2, n) } for n in arange(0, 3000, 1)])",
     ];
     same(functions, "run(inc, 3, 1) + turn(3, 1) + nested(2)", &calls);
+}
+
+#[test]
+fn functions_with_names_around_them() {
+    let functions = "
+twice(f, x) = f(f(x)).
+run(f, n, x) = if(n == 0, x, run(f, n - 1, f(x))).
+fold(f, xs, i, acc) = if(i == count(xs), acc, fold(f, xs, i + 1, f(acc, xs[i]))).
+plus(n, x) = twice(y => y + n, x).
+line(a, b, x) = { m = a * 2. f(y) = y * m + b. run(f, 3, x) }.
+deep(a, x) = twice(y => twice(z => z + y + a, a), x).
+wrap(f, n, x) = if(n == 0, f(x), wrap(f, n - 1, twice(y => f(y) + n, x))).
+swap(f, g, n, x) = if(n == 0, f(x) * 100 + g(x), swap(g, y => y + n, n - 1, x)).
+grow(f, n, x) = if(n == 0, f(x), grow(y => f(y) + n, n - 1, x)).
+parity(n, k) = {
+    even(i) = if(i <= 0, k, odd(i - 1)).
+    odd(i) = if(i <= 0, -k, even(i - 1)).
+    even(n)
+}.
+texts(s, n) = { f(acc, i) = concat(acc, s). fold(f, arange(0, n, 1), 0, \"\") }.
+lists(a, n) = { xs = [a, a + 1]. f(acc, i) = [acc[1], xs[0] + i]. fold(f, arange(0, n, 1), 0, xs) }.
+state(a, n) = { f(s, i) = s + i * a. iterate(a, n, f) }.
+unused(a, x) = { bad = a[0]. f(y) = if(y > 1000000000, bad, y + a). twice(f, x) }.";
+    let often = "plus(1, 2) + line(1, 2, 3) + deep(1, 2) + parity(5, 2) + state(2, 3)
+        + lists(1, 2)[0] + wrap(y => y + 1, 2, 3) + swap(y => y, y => y + 1, 3, 1)";
+    let calls = [
+        "[plus(n, x) for n in [1, 2.5, -3] for x in [0, 7]]",
+        "plus(\"b\", \"a\")",
+        "[line(a, b, 5) for a in [0, 1, -2] for b in [3, 0.5]]",
+        "[deep(a, x) for a in [1, 2] for x in [3, 4]]",
+        "[wrap(y => y * k, 3, 2) for k in [1, 2, 3]]",
+        "[swap(y => y * 2, y => y * 3, n, 5) for n in [0, 1, 2, 3, 6]]",
+        "grow(y => y, 5, 1)",
+        "[parity(n, 3) for n in [0, 1, 6, 9]]",
+        "parity(3000, 4)",
+        "count([1 for i in arange(0, 3000, 1) if texts(\"ab\", 3) == \"ababab\"])",
+        "texts(\"ab\", 5)",
+        "[lists(a, n) for a in [1, 2] for n in [0, 1, 5]]",
+        "lists(3, 100000)",
+        "[state(a, 10) for a in [1, 2.5]]",
+        "unused(3, 4)",
+        "plus(9223372036854775807, 1)",
+        "plus([1], 1)",
+        "sum([{ a = i * 2. run(x => x + a, 3, i) } for i in arange(0, 5000, 1)])",
+        "sum([{ a = i * 2. f(x) = if(x == 0, a, f(x - 1)). f(3) } for i in arange(0, 5000, 1)])",
+        "sum([{ f(acc, x) = acc + x * i. fold(f, [1, 2, 3], 0, 0) } for i in arange(0, 5000, 1)])",
+        "[f(1) for f in [x => x + k for k in [1, 2, 3]]]",
+    ];
+    same(functions, often, &calls);
 }
