@@ -1,0 +1,12 @@
+# CSV without quotes, lines and common divisors.
+...std::prelude.
+...std::text.
+...std::csv.
+# --- Rows.
+[parseCsv("tea,125\ncoffee,225"), parseCsv("a,b\r\n\nc,\n"), parseCsv("")].
+# --- Writing.
+[toCsv(parseCsv("tea,125\ncoffee,225")), toCsv([["a", ""], ["b c", "d"]]), toCsv([])].
+# --- Lines and code points.
+[lines("a\r\nb\n\nc\r"), lines(""), lines("x\n"), codepoints("aé")].
+# --- Divisors.
+[std::math::gcd(125, 225), std::math::lcm(125, 225), std::math::gcd(0, 0), std::math::lcm(0, 4)].

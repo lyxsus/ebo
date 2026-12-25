@@ -1,0 +1,4 @@
+# Rows of different lengths.
+...std::csv.
+# --- 1.
+parseCsv("a,b\nc").

@@ -702,6 +702,62 @@ def noBlank : Rdf.Term → Bool
 def isomorphic (g h : Rdf.Graph) : Reply :=
   bif (g ++ h).all fun t => noBlank t.s && noBlank t.o then .value (.bool (g.same h)) else .ask
 
+/-- `lines`: the pieces between line feeds, without the carriage return before one. -/
+def lines (x : String) : Reply :=
+  let all := pieces ['\n'] x.data 0 []
+  let cut (t : String) : String :=
+    match t.data.reverse with
+    | '\r' :: rest => ⟨rest.reverse⟩
+    | _ => t
+  let ended := all.dropLast.map cut
+  .value (.list ((match all.getLast? with
+    | some last => bif last.data.isEmpty then ended else ended ++ [last]
+    | none => ended).map .str))
+
+/-! CSV without quotes. A text that needs quoting is not defined here. -/
+
+def bare (cs : List Char) : Bool := cs.all fun c => c != '"' && c != '\r' && c != '\n'
+
+/-- `parseCsv`: the rows of a text, empty lines skipped. All rows are equally long. -/
+def parseCsv (x : String) : Reply :=
+  bif x.data.any (fun c => c == '"' || c == '\ufeff') then .ask
+  else
+    let rows := (pieces ['\n'] (x.data.map fun c => if c == '\r' then '\n' else c) 0 []).filter
+      (!·.data.isEmpty)
+    let cells := rows.map fun r => pieces [','] r.data 0 []
+    bif decide (cells.length > 65536) then .ask
+    else bif cells.all (fun r => r.length == (cells.headD []).length) then
+      .value (.list (cells.map fun r => .list (r.map .str)))
+    else .fails "CSV rows of different lengths"
+
+def csvRows : List Value → Option (List (List String))
+  | [] => some []
+  | .list items :: rest => match texts items, csvRows rest with
+    | .inr row, some rows => some (row :: rows)
+    | _, _ => none
+  | _ => none
+
+/-- `toCsv`: defined when no field needs quoting and the rows are equally long. -/
+def toCsv (items : List Value) : Reply := match csvRows items with
+  | none => .ask
+  | some rows =>
+    let plain (row : List String) : Bool :=
+      !row.isEmpty && row != [""] && row.all fun f => bare f.data && !f.data.contains ','
+    bif rows.all (fun r => plain r && r.length == (rows.headD []).length) then
+      .value (.str (String.join (rows.map fun r => joinedText "," r ++ "\n")))
+    else .ask
+
+/-- `gcd` and `lcm` of two whole numbers that are not negative and fit 64 bits. -/
+def divisors (least : Bool) (a b : Int) : Reply :=
+  bif decide (a < 0 ∨ b < 0 ∨ a > 9223372036854775807 ∨ b > 9223372036854775807) then .ask
+  else
+    let n : Nat := if least then Nat.lcm a.toNat b.toNat else Nat.gcd a.toNat b.toNat
+    bif decide (n > 9223372036854775807) then .ask else .value (.int n)
+
+def codepoints (x : String) : Reply :=
+  bif decide (x.data.length > 65536) then .ask
+  else .value (.list (x.data.map fun c => .int c.toNat))
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -721,6 +777,12 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:text#lines", [.str x] => lines x
+  | "urn:ebo:std:csv#parseCsv", [.str x] => parseCsv x
+  | "urn:ebo:std:csv#toCsv", [.list rows] => toCsv rows
+  | "urn:ebo:std:math#gcd", [.int a, .int b] => divisors false a b
+  | "urn:ebo:std:math#lcm", [.int a, .int b] => divisors true a b
+  | "urn:ebo:std:text#codepoints", [.str x] => codepoints x
   | "urn:ebo:std:text#trim", [.str x] => textMap trimmed x
   | "urn:ebo:std:text#upper", [.str x] => textMap (·.map Char.toUpper) x
   | "urn:ebo:std:text#lower", [.str x] => textMap (·.map Char.toLower) x
@@ -802,6 +864,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:text#lines", "urn:ebo:std:csv#parseCsv", "urn:ebo:std:csv#toCsv", "urn:ebo:std:math#gcd", "urn:ebo:std:math#lcm", "urn:ebo:std:text#codepoints",
     "urn:ebo:std:text#trim", "urn:ebo:std:text#upper", "urn:ebo:std:text#lower", "urn:ebo:std:text#words", "urn:ebo:std:text#split", "urn:ebo:std:text#join", "urn:ebo:std:text#replace", "urn:ebo:std:text#parseInt"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
