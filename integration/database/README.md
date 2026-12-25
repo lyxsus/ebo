@@ -212,8 +212,13 @@ commits after it stops the program.
 ## Speed
 
 Joins, scans and counting work on whole columns. A filter or function that has
-no column form is evaluated in Ebo once for each distinct input, at roughly 0.3
-milliseconds each, so it dominates a query over many distinct values.
+no column form is evaluated in Ebo once for each distinct input, at roughly 10 to
+130 microseconds each, so it can dominate a query over many distinct values.
+
+Comparisons of `+`, `-`, `*` and unary minus over `xsd:integer` values have a
+column form, with integer or decimal constants, and so do these and `/` over
+`xsd:double` values. Exact division, other number types and functions such as
+`ABS` do not.
 
 String tests with a constant have a column form, on `?x` and on `STR(?x)`:
 `CONTAINS`, `STRSTARTS`, `STRENDS`, `REGEX`, and `LANG(?x) = "en"`. A trigram

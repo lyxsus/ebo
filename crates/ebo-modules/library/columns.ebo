@@ -29,7 +29,7 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#combine>: ebo::Function {
     rdfs::label "combine";
-    rdfs::comment "Apply + - * min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0.";
+    rdfs::comment "Apply + - * / min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0, and / always gives floats.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "combine(op, left, right) → Tensor";

@@ -494,6 +494,170 @@ meaning(ctx, t, at) = {
     )
 }.
 
+# Comparisons of arithmetic run on whole columns too, without a term per row.
+# Every variable is read as a whole number, then as a double. Whole and decimal
+# parts stay exact, held as integers with `scale` digits after the point. A row
+# that fits neither reading is marked 2 and taken the general way.
+ARITHMETIC = ["Add", "Subtract", "Multiply", "Divide", "Negate", "Plus"].
+EXACT = 2 ^ 52.
+HUGE = 10 ^ 18.
+floats(x) = terms::real(x, 3).
+within(xs, limit) = store::both(combine(">", xs, 0 - limit), combine("<", xs, limit)).
+node(value, ok, scale, real) = found((value: value, ok: ok, scale: scale, real: real)).
+column(t, x) = gather(tensor("Int64", [x]), repeated(0, t::size)).
+constantNode(t, key) = {
+    term = terms::parse(key).
+    rank = terms::number(term)::rank.
+    short = matchesRegex(term::x, "^-?[0-9]{1,12}([.][0-9]{1,3})?$").
+    parts = split(term::x, ".").
+    yes = repeated(1, t::size).
+    if {
+        rank == 3 => node(
+            combine("*", repeated(1, t::size), floats(terms::number(term)::n)),
+            yes,
+            0,
+            true
+        );
+        (rank == 0 | rank == 1) & short => node(
+            column(t, parseInt(join(parts, ""))),
+            yes,
+            if(count(parts) == 2, count(codepoints(parts[1])), 0),
+            false
+        );
+        else => missed
+    }
+}.
+variableNode(ctx, t, name, double) = {
+    at = table::column(t, name).
+    if(
+        double,
+        {
+            ok = combine("==", kinds(ctx, t, at), store::DOUBLE).
+            x = store::numbers(ctx::db, choose(ok, at, -1)).
+            node(
+                choose(ok, x, floats(0)),
+                store::both(ok, within(choose(ok, x, floats(0)), floats(HUGE))),
+                0,
+                true
+            )
+        },
+        {
+            ok = store::isWhole(at).
+            node(choose(ok, combine("-", at, store::INTEGER), 0), ok, 0, false)
+        }
+    )
+}.
+# The integers of an exact node with `scale` digits, and where they stay exact.
+scaled(a, scale) = {
+    by = 10 ^ (scale - a::scale).
+    ok = store::both(a::ok, within(combine("*", a::value, floats(by)), EXACT)).
+    (value: combine("*", choose(ok, a::value, 0), by), ok: ok)
+}.
+asDouble(a) = if(a::real, a::value, combine("/", a::value, floats(10 ^ a::scale))).
+realNode(op, a, b) = {
+    x = asDouble(a).
+    y = asDouble(b).
+    divide = op == "Divide".
+    fine = if(
+        divide,
+        store::both(a::ok, store::both(b::ok, combine("!=", y, 0))),
+        store::both(a::ok, b::ok)
+    ).
+    out = if {
+        divide => combine("/", x, choose(fine, y, floats(1)));
+        op == "Multiply" => combine("*", x, y);
+        else => combine(symbol(op), x, y)
+    }.
+    ok = store::both(fine, within(out, floats(HUGE))).
+    node(choose(ok, out, floats(0)), ok, 0, true)
+}.
+exactNode(op, a, b) = {
+    scale = if(op == "Multiply", a::scale + b::scale, max(a::scale, b::scale)).
+    if {
+        op == "Divide" | scale > 12 => missed;
+        op == "Multiply" => {
+            x = combine("*", a::value, floats(1)).
+            ok = store::both(
+                store::both(a::ok, b::ok),
+                within(combine("*", x, b::value), EXACT)
+            ).
+            node(
+                combine("*", choose(ok, a::value, 0), choose(ok, b::value, 0)),
+                ok,
+                scale,
+                false
+            )
+        };
+        else => {
+            x = scaled(a, scale).
+            y = scaled(b, scale).
+            out = combine(symbol(op), x::value, y::value).
+            ok = store::both(store::both(x::ok, y::ok), within(out, EXACT)).
+            node(choose(ok, out, 0), ok, scale, false)
+        }
+    }
+}.
+applied(op, a, b) = if {
+    a::tag == "None" | b::tag == "None" => missed;
+    a::value::real | b::value::real => realNode(op, a::value, b::value);
+    else => exactNode(op, a::value, b::value)
+}.
+numberNode(ctx, t, e, double) = {
+    arg(i) = numberNode(ctx, t, e::args[i], double).
+    if {
+        e::op == "Variable" => variableNode(ctx, t, e::name, double);
+        e::op == "Constant" => constantNode(t, e::key);
+        e::op in ["Add", "Subtract", "Multiply", "Divide"] => applied(e::op, arg(0), arg(1));
+        e::op == "Negate" => applied("Subtract", constantNode(t, ZERO), arg(0));
+        e::op == "Plus" => applied("Add", constantNode(t, ZERO), arg(0));
+        else => missed
+    }
+}.
+ZERO = terms::spell(terms::typed("0", "integer")).
+# 1 or 0 for each row this reading covers, and 2 for the others.
+judged(ctx, t, e, double) = {
+    a = numberNode(ctx, t, e::args[0], double).
+    b = numberNode(ctx, t, e::args[1], double).
+    unknown = repeated(2, t::size).
+    if {
+        a::tag == "None" | b::tag == "None" => unknown;
+        a::value::real | b::value::real => {
+            sign = symbol(e::op).
+            ok = store::both(a::value::ok, b::value::ok).
+            choose(ok, combine(sign, asDouble(a::value), asDouble(b::value)), unknown)
+        };
+        else => {
+            scale = max(a::value::scale, b::value::scale).
+            x = scaled(a::value, scale).
+            y = scaled(b::value, scale).
+            choose(store::both(x::ok, y::ok), combine(symbol(e::op), x::value, y::value), unknown)
+        }
+    }
+}.
+arithmetic(ctx, t, e) = {
+    whole = judged(ctx, t, e, false).
+    left = combine("==", whole, 2).
+    fast = if(
+        store::total(left) == 0 | count(e::vars) == 0,
+        whole,
+        choose(left, judged(ctx, t, e, true), whole)
+    ).
+    slow = combine("==", fast, 2).
+    if(
+        store::total(slow) == 0,
+        fast,
+        {
+            rest = table::keep(t, slow).
+            a = value(ctx, rest, e::args[0]).
+            b = value(ctx, a::table, e::args[1]).
+            found = compared(ctx, b::table, e::op, a::at, b::at).
+            where = combine("-", runningSum(slow), 1).
+            choose(slow, gather(found, combine("max", slice(where, 1, t::size + 1), 0)), fast)
+        }
+    )
+}.
+computes(e) = e::args[0]::op in ARITHMETIC | e::args[1]::op in ARITHMETIC.
+
 pub truth(ctx, t, e) = {
     arg(i) = truth(ctx, t, e::args[i]).
     pair(i, j) = {
@@ -517,6 +681,7 @@ pub truth(ctx, t, e) = {
                 combine("==", p::a, p::b)
             )
         };
+        e::op in comparisons & computes(e) => arithmetic(ctx, t, e);
         e::op in comparisons => {
             p = pair(0, 1).
             compared(ctx, p::table, e::op, p::a, p::b)

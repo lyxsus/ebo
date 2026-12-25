@@ -213,7 +213,11 @@ fn combine(op: &str, a: &Side, b: &Side) -> Checked<Value> {
         "*" => arithmetic(i64::checked_mul, |x, y| x * y),
         "min" => arithmetic(|x, y| Some(x.min(y)), f64::min),
         "max" => arithmetic(|x, y| Some(x.max(y)), f64::max),
-        _ => Err("expected one of + - * min max == != < <= > >=".into()),
+        "/" => pack(
+            "Float64",
+            fill(n, |i| (a.float(i) / b.float(i)).to_le_bytes())?,
+        ),
+        _ => Err("expected one of + - * / min max == != < <= > >=".into()),
     }
 }
 
