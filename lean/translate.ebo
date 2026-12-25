@@ -121,10 +121,26 @@ other(t, n) = term(
     ]
 ).
 
-# Read the fields of a path such as `::a::b` one after the other.
-members(base, path) = {
+# The members of a standard name.
+plainMembers(base, path) = {
     names = [name for name in split(path, "::") if name != ""].
     step(e, i) = term("member", [e, string(names[i])]).
+    iterate(base, count(names), step)
+}.
+
+# Read the fields of a path such as `::a::b` one after the other.
+members(t, base, path) = {
+    names = [name for name in split(path, "::") if name != ""].
+    declared = uniqueKeys(
+        [
+            split(split(text(t, n), "<")[1], ">")[0] for n in t::nodes if kind(t, n) == "Namespace" & starts(text(t, n), ":: = <")
+        ]
+    ).
+    step(e, i) = if(
+        count(declared) == 1,
+        term("step", [e, string(names[i]), string(concat(declared[0], names[i]))]),
+        term("member", [e, string(names[i])])
+    ).
     iterate(base, count(names), step)
 }.
 
@@ -369,11 +385,12 @@ name(t, n) = {
     if {
         iri != "" => term("iri", [string(iri)]);
         target == () => unresolved(t, n);
-        kind(t, target) == "" => members(term("std", [string(spelling(target))]), path);
+        kind(t, target) == "" => plainMembers(term("std", [string(spelling(target))]), path);
         # A link to a file is the module itself.
         kind(t, target) == "Root" & path == "" => term("std", [string("urn:ebo:module")]);
         kind(t, target) == "Root" => other(t, n);
         else => members(
+            t,
             term(
                 "name",
                 [number(t, target), concat("/- ", declared(t, target), " -/")]
@@ -387,7 +404,7 @@ unresolved(t, n) = {
     parts = children(t, n).
     k = kind(t, n).
     if {
-        k == "Select" & count(parts) == 1 => members(expr(t, parts[0]), text(t, n));
+        k == "Select" & count(parts) == 1 => members(t, expr(t, parts[0]), text(t, n));
         k == "Reference" & starts(text(t, n), "\\?") => term("variable", [string(text(t, n))]);
         else => other(t, n)
     }

@@ -225,7 +225,14 @@ def member (name : String) : Value → Reply
   | .weights w => Dense.member w name
   | v => .need "a record" v.inert
 
+/-- One step along a predicate from the nodes of a path, or a field of a record. -/
+def stepped (name iri : String) : Value → Reply
+  | .path g nodes => .value (.path g ((nodes.flatMap fun s =>
+      g.filterMap fun t => bif decide (t.s = s) && t.p == iri then some t.o else none).eraseDups))
+  | v => member name v
+
 def at_ : Value → Value → Reply
+  | .graph g, .iri s => .value (.path g [.iri s])
   | .list items, .int (.ofNat i) | .tuple items, .int (.ofNat i) => match items[i]? with
     | some v => .value v
     | none => .fails "out of bounds"
@@ -862,6 +869,13 @@ def entry (k v : Value) : Value := .record [("key", k), ("value", v)]
 /-- The value of an RDF term, for the terms that have a plain one. -/
 def plainTerm : Rdf.Term → Option Value
   | .iri s => some (.iri s)
+  | .literal (.typed text datatype) =>
+    bif datatype == "http://www.w3.org/2001/XMLSchema#string" then some (.str text)
+    else bif datatype == "http://www.w3.org/2001/XMLSchema#integer" then
+      match text.data with
+      | [] => none
+      | cs => (digitsValue cs 0).bind fun n => bif toString n == text then some (.int n) else none
+    else none
   | _ => none
 
 /-- `rowRecords(rows)`: each answer with the number of its witnesses. Only names
@@ -885,6 +899,13 @@ def variant (schema : Value) (tag : String) (v : Value) : Reply :=
       | none => .ask
   | _ => .ask
 
+/-- `unique(path)`: the one value that the path reaches. -/
+def single (ns : List Rdf.Term) : Reply := match ns with
+  | [n] => match plainTerm n with
+    | some v => .value v
+    | none => .ask
+  | _ => .fails "unique requires one endpoint"
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -904,6 +925,10 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:rdf#unique", [.path _ ns] => single ns
+  | "urn:ebo:std:rdf#otherwise", [.path _ ns, other] => match ns with
+    | [] => .value other
+    | _ => single ns
   | "urn:ebo:std:prelude#variant", [schema, .str tag, v] => variant schema tag v
   | "urn:ebo:std:collections#emptyMap", [] => .value (.map [])
   | "urn:ebo:std:collections#put", [.map es, k, v] => keyed es k (.value (.map (putInto k v es)))
@@ -1012,6 +1037,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:rdf#unique", "urn:ebo:std:rdf#otherwise",
     "urn:ebo:std:prelude#variant", "urn:ebo:std:prelude#caseOf",
     "urn:ebo:std:collections#emptyMap", "urn:ebo:std:collections#put", "urn:ebo:std:collections#drop", "urn:ebo:std:collections#get", "urn:ebo:std:collections#entries", "urn:ebo:std:collections#rowRecords",
     "urn:ebo:std:math#max", "urn:ebo:std:math#min", "urn:ebo:std:math#floor",
@@ -1042,6 +1068,7 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
   | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
     | .list items => .value (.int items.length)
     | .rows r => .value (.int r.keys.length)
+    | .path _ ns => .value (.int ns.length)
     | .graph g => .value (.int g.length)
     | .tensor ⟨_, d :: _, _⟩ => .value (.int d)
     | v => .need "a list" v.inert
@@ -1136,6 +1163,8 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | some (.code e env) => ev env e
     | none => h.eval env (.name id)
   | .member e name => (ev env e).bind fun v => (member name v).outcome h s!"::{name}" [v]
+  | .step e name iri =>
+    (ev env e).bind fun v => (stepped name iri v).outcome h s!"::{name}" [v]
   | .call f args => (ev env f).bind fun f => match f with
     | .std iri => match chosen iri args with
       | some (c, a, b) => (ev env c).bind fun
@@ -1360,7 +1389,7 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     | some f => cases f with
       | value => exact .refl _
       | code => exact le _ _
-  case member | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
+  case member | step | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
   case call =>
     refine le_bind (le _ _) fun f => ?_
     split

@@ -699,7 +699,7 @@ theorem decode_tuple (k : n.kind = "Tuple")
 theorem decode_name {i : Nat} (k : n.kind = "Reference") (l : n.link = .node i)
     (m : n.member = "") (f : i ∉ c.files) :
     decode c (d + 1) n = .name i := by
-  simp [decode, k, reference, l, f, m, members, path, splitAt, splitAt.go]
+  simp [decode, k, reference, l, f, m, steps, path, splitAt, splitAt.go]
 
 /-- A call without labels keeps its arguments in their places. -/
 theorem decode_call {args : List Node} {i : Nat} (k : n.kind = "Call")

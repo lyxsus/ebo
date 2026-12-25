@@ -158,10 +158,27 @@ structure Context where
   definitions : List (Nat × List String)
   /-- The graph of the facts of each file that has one. -/
   graphs : List (Nat × Graph)
+  base : Option String
 
 def other (sub : List Expr) (n : Node) : Expr := .other n.kind n.text sub
 
 def members (e : Expr) (p : String) : Expr := (path p).foldl .member e
+
+/-- The vocabulary that `:: = <…>` declares, if the files declare just one. -/
+def defaultBase (files : List Node) : Option String :=
+  let declared := ((allOf files).filter (·.kind = "Namespace")).filterMap fun n =>
+    match n.text.data with
+    | ':' :: ':' :: ' ' :: '=' :: ' ' :: '<' :: rest => some ⟨rest.takeWhile (· != '>')⟩
+    | _ => none
+  match declared.eraseDups with
+  | [b] => some b
+  | _ => none
+
+/-- `e::a::b`, where the names may also be predicates. -/
+def steps (base : Option String) (e : Expr) (p : String) : Expr :=
+  (path p).foldl (init := e) fun e name => match base with
+    | some b => .step e name (b ++ name)
+    | none => .member e name
 
 def literal (n : Node) (otherwise : Expr) : Expr :=
   match n.value, n.children with
@@ -291,9 +308,9 @@ def reference (c : Context) (n : Node) (sub : List Expr) : Expr :=
   -- A link to a file is the module itself. What its members mean is not said here.
   | .node i => if c.files.contains i then
       if n.member = "" then .std "urn:ebo:module" else other sub n
-    else members (.name i) n.member
+    else steps c.base (.name i) n.member
   | .none => match n.kind, sub with
-    | "Select", [e] => members e n.text
+    | "Select", [e] => steps c.base e n.text
     | "Reference", [] => if starts n.text '?' then .variable n.text else other sub n
     | _, _ => other sub n
 
@@ -477,7 +494,8 @@ def deep : Nat := 1000
 def context (files : List Node) : Context :=
   ⟨files.map (·.index), ((allOf files).filter (·.kind = "Definition")).map
     fun d => (d.index, parameters d),
-    files.filterMap fun f => (fileTriples deep f).map (f.index, ·)⟩
+    files.filterMap fun f => (fileTriples deep f).map (f.index, ·),
+    defaultBase files⟩
 
 /-- The program of some files. The first one is the program that runs. -/
 def program (files : List Node) : Program :=
