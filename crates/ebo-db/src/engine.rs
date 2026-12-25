@@ -1,17 +1,14 @@
 //! Threads that run the Ebo program. Each prepares it once and shares the
 //! immutable columns of the store with the others. One more thread merges the
 //! layers that commits leave behind.
-use crate::sparql::{
-    Parsed,
-    algebra::{GraphPattern, QueryDataset},
-};
+use crate::sparql::{Parsed, algebra::QueryDataset};
 use crate::{
     R,
     data::{self, Data, Part, Tree},
     disk::{self, Disk, Held, Lock, News},
     exec::Scope,
     load::{Delta, Loader, Row},
-    plan::Planner,
+    plan,
     reason::Config,
 };
 use ebo_modules::{Program, Source};
@@ -388,32 +385,32 @@ impl Session<'_, '_> {
     pub fn answer(
         &mut self,
         version: &Version,
-        pattern: &GraphPattern,
-        tree: Option<&Parsed>,
+        tree: &Parsed,
         dataset: Option<&QueryDataset>,
         scope: Scope,
         base: Option<&str>,
     ) -> R<Rows> {
-        let base = base.map(str::to_owned);
         let equality = equality(&version.data.texts)?;
-        let planned = match tree {
-            Some(tree) => match self.call("plan", vec![
+        let mut planned = match self.call(
+            "plan",
+            vec![
                 tree.value(),
-                Value::String(base.as_deref().unwrap_or("").into()),
-            ])? {
-                Value::Record(mut answer) => answer.remove("node"),
-                _ => return Err("plan returned no record".into()),
-            },
-            None => None,
+                Value::String(base.unwrap_or("").into()),
+            ],
+        )? {
+            Value::Record(planned) => planned,
+            _ => return Err("plan returned no record".into()),
         };
-        let request = Planner::new(base).request(
-            pattern,
-            planned,
-            dataset,
-            scope.union,
-            scope.stated,
-            equality,
-        )?;
+        let node = match planned.remove("node") {
+            Some(node) => node,
+            None => {
+                return Err(match planned.get("error") {
+                    Some(Value::String(why)) => why.to_string().into(),
+                    _ => "plan returned no plan".into(),
+                });
+            }
+        };
+        let request = plan::request(node, dataset, scope.union, scope.stated, equality)?;
         let store = self.store(version);
         let Value::Record(mut answer) = self.call("answer", vec![store, request])? else {
             return Err("answer returned no record".into());

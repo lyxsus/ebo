@@ -262,7 +262,7 @@ PLAIN = [
     "STR", "LANG", "LANGMATCHES", "LANGDIR", "DATATYPE", "BNODE", "RAND", "ABS", "CEIL", "FLOOR",
     "ROUND", "CONCAT", "SUBSTR", "STRLEN", "REPLACE", "UCASE", "LCASE", "ENCODE_FOR_URI",
     "CONTAINS", "STRSTARTS", "STRENDS", "STRBEFORE", "STRAFTER", "YEAR", "MONTH", "DAY", "HOURS",
-    "MINUTES", "SECONDS", "TIMEZONE", "TZ", "UUID", "STRUUID", "MD5", "SHA1", "SHA256", "SHA384",
+    "MINUTES", "SECONDS", "TIMEZONE", "TZ", "NOW", "UUID", "STRUUID", "MD5", "SHA1", "SHA256", "SHA384",
     "SHA512", "STRLANG", "STRLANGDIR", "STRDT", "TRIPLE", "SUBJECT", "PREDICATE", "OBJECT", "REGEX"
 ].
 # The names that the evaluator spells otherwise.
@@ -618,7 +618,30 @@ node(ctx, tree, at) = if {
     else => no
 }.
 
+# Why a tree has no plan. `graphed` says whether GRAPH ?variable is around it.
+problems(t, graphed) = if {
+    jsonKind(t) != "array" => [];
+    count(t) == 0 => [];
+    jsonKind(t[0]) != "string" => [m for x in t for m in problems(x, graphed)];
+    t[0] == "Service" => ["SERVICE is not supported"];
+    t[0] == "Lateral" => ["LATERAL is not supported"];
+    t[0] == "Call" & t[1] == "ADJUST" => ["the function ADJUST is not supported"];
+    t[0] == "Slice" & graphed => ["LIMIT and OFFSET inside GRAPH ?variable are not supported"];
+    t[0] == "Group" & graphed & count(t[2]) == 0 => ["an aggregate without GROUP BY inside GRAPH ?variable is not supported"];
+    else => {
+        inside = graphed | t[0] == "Graph" & t[1][0] == "V".
+        [m for x in t for m in problems(x, inside)]
+    }
+}.
+
 pub plan(tree, base) = {
     found_ = node(context(base, anywhere, []), tree, "n").
-    if(found_::ok, (ok: true, node: found_::node), no)
+    if(
+        found_::ok,
+        (ok: true, node: found_::node),
+        {
+            why = problems(tree, false).
+            (ok: false, error: if(count(why) == 0, "this query cannot be planned", why[0]))
+        }
+    )
 }.

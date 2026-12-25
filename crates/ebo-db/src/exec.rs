@@ -1,4 +1,5 @@
 //! SPARQL query forms and updates on top of the rows that Ebo returns.
+use crate::sparql::Parsed;
 use crate::sparql::{
     GraphUpdateOperation, Query, SparqlParser,
     algebra::{GraphPattern, GraphTarget, QueryDataset},
@@ -149,7 +150,7 @@ pub fn answer(
     }) = query;
     let base = base_iri.as_ref().map(|i| i.as_str());
     let dataset = dataset.as_ref().or(own.as_ref());
-    let rows = session.answer(version, pattern, Some(tree), dataset, scope, base)?;
+    let rows = session.answer(version, tree, dataset, scope, base)?;
     Ok(match query {
         Query::Select { .. } => {
             let variables = projected(pattern).to_vec();
@@ -452,13 +453,13 @@ fn apply(
             delete,
             insert,
             using,
-            pattern,
+            tree,
         } => {
             let scope = Scope {
                 union,
                 stated: false,
             };
-            let rows = session.answer(version, &pattern, None, using.as_ref(), scope, base)?;
+            let rows = session.answer(version, &tree, using.as_ref(), scope, base)?;
             for i in 0..rows.size {
                 let mut fresh = HashMap::new();
                 for q in &delete {
@@ -502,15 +503,8 @@ fn apply(
                 }
                 GraphTarget::AllGraphs => (Some(NamedNodePattern::Variable(variable("g"))), true),
             };
-            let all = || GraphPattern::Bgp {
-                patterns: vec![TriplePattern {
-                    subject: variable("s").into(),
-                    predicate: variable("p").into(),
-                    object: variable("o").into(),
-                }],
-            };
             if default {
-                let rows = session.answer(version, &all(), None, None, Scope::default(), None)?;
+                let rows = session.answer(version, &Parsed::all(None), None, Scope::default(), None)?;
                 rows.quads(["s", "p", "o", ""])
                     .for_each(|row| loader.remove_row(row));
             }
@@ -519,15 +513,11 @@ fn apply(
                     NamedNodePattern::NamedNode(n) => loader.known(&n.clone().into())?,
                     NamedNodePattern::Variable(_) => None,
                 };
-                let inner = all().into();
-                let rows = session.answer(
-                    version,
-                    &GraphPattern::Graph { name, inner },
-                    None,
-                    None,
-                    Scope::default(),
-                    None,
-                )?;
+                let tree = Parsed::all(Some(match &name {
+                    NamedNodePattern::NamedNode(n) => n.as_str(),
+                    NamedNodePattern::Variable(_) => "?g",
+                }));
+                let rows = session.answer(version, &tree, None, Scope::default(), None)?;
                 for [s, p, o, g] in rows.quads(["s", "p", "o", "g"]) {
                     let g = graph.unwrap_or(g);
                     if g != NONE {

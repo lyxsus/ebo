@@ -558,6 +558,12 @@ impl<'a> Decoder<'a> {
         })
     }
 
+    /// Refuse what a pattern cannot say, then resolve its names.
+    fn checked(&mut self, v: &Value) -> R<Parsed> {
+        self.pattern(v)?;
+        self.resolved(v)
+    }
+
     /// The tree with each IRI and prefixed name as `["I", iri]`.
     fn resolved(&self, v: &Value) -> R<Parsed> {
         Ok(match v {
@@ -657,13 +663,13 @@ impl<'a> Decoder<'a> {
                 delete: self.deletions(item(1)?)?,
                 insert: vec![],
                 using: None,
-                pattern: Box::new(self.pattern(item(2)?)?),
+                tree: self.checked(item(2)?)?,
             }),
             "Modify" => out.push(U::DeleteInsert {
                 delete: self.deletions(item(1)?)?,
                 insert: self.quads(item(2)?)?,
                 using: self.dataset(item(3)?)?,
-                pattern: Box::new(self.pattern(item(4)?)?),
+                tree: self.checked(item(4)?)?,
             }),
             "Load" => out.push(U::Load {
                 silent: flag(item(1)?)?,
@@ -902,13 +908,6 @@ fn target(graph: GraphName) -> GraphTarget {
 /// Insert every triple of one graph into another.
 fn copy(source: GraphName, to: GraphName) -> GraphUpdateOperation {
     let [s, p, o] = ["s", "p", "o"].map(Variable::new_unchecked);
-    let all = GraphPattern::Bgp {
-        patterns: vec![TriplePattern {
-            subject: TermPattern::Variable(s.clone()),
-            predicate: NamedNodePattern::Variable(p.clone()),
-            object: TermPattern::Variable(o.clone()),
-        }],
-    };
     GraphUpdateOperation::DeleteInsert {
         delete: vec![],
         insert: vec![QuadPattern {
@@ -921,12 +920,9 @@ fn copy(source: GraphName, to: GraphName) -> GraphUpdateOperation {
             },
         }],
         using: None,
-        pattern: Box::new(match source {
-            GraphName::NamedNode(name) => GraphPattern::Graph {
-                name: NamedNodePattern::NamedNode(name),
-                inner: Box::new(all),
-            },
-            GraphName::DefaultGraph => all,
+        tree: Parsed::all(match &source {
+            GraphName::NamedNode(name) => Some(name.as_str()),
+            GraphName::DefaultGraph => None,
         }),
     }
 }

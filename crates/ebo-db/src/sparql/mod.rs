@@ -64,7 +64,8 @@ pub enum GraphUpdateOperation {
         delete: Vec<GroundQuadPattern>,
         insert: Vec<QuadPattern>,
         using: Option<QueryDataset>,
-        pattern: Box<GraphPattern>,
+        /// The WHERE clause, as `Query` has it.
+        tree: Parsed,
     },
     Load {
         silent: bool,
@@ -94,6 +95,24 @@ pub enum Parsed {
     List(Vec<Parsed>),
 }
 impl Parsed {
+    /// `?s ?p ?o`, in the graph of this name if there is one. A name that
+    /// starts with `?` is a variable.
+    pub fn all(graph: Option<&str>) -> Self {
+        let node = |kind: &str, text: &str| {
+            Self::List(vec![Self::Text(kind.into()), Self::Text(text.into())])
+        };
+        let triple = ["s", "p", "o"].map(|v| node("V", v));
+        let all = Self::List(vec![
+            Self::Text("Bgp".into()),
+            Self::List(vec![Self::List(triple.into())]),
+        ]);
+        let Some(name) = graph else { return all };
+        let name = match name.strip_prefix('?') {
+            Some(variable) => node("V", variable),
+            None => node("I", name),
+        };
+        Self::List(vec![Self::Text("Graph".into()), name, all])
+    }
     pub fn value(&self) -> Value {
         match self {
             Self::Text(s) => Value::String(s.as_str().into()),
