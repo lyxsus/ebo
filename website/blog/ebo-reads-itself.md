@@ -2,7 +2,6 @@
 title: Ebo reads itself
 date: 2026-12-25
 summary: Ebo's parser is now an Ebo program. This page has a copy that you can change, and you can watch the language change with it.
-draft: true
 ---
 
 Until this week, a parser written in Rust turned Ebo's source into programs. We deleted it. The parser is now [an Ebo program](crates/ebo-runtime/src/lang/parser.ebo) of 1,200 lines, and it reads every Ebo program there is, including itself.
