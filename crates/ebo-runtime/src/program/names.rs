@@ -396,6 +396,17 @@ impl Engine<'_> {
             return self.term(env, node, base, name).map(Value::Iri);
         }
         let choices = self.candidates(env, node, &namespace, name)?;
+        // Not an export: a field that a record has no value for.
+        if choices.is_empty()
+            && let Value::Record(fields) = &namespace
+        {
+            let has: Vec<_> = fields.into_iter().map(|(k, _)| k.as_str()).collect();
+            let message = format!(
+                "missing field {name}: the record has {}",
+                if has.is_empty() { "no fields".into() } else { has.join(", ") }
+            );
+            return Err(self.error(env, node, "M003", message));
+        }
         let mut result = self.unique(env, node, name, choices);
         if let Err(e) = &mut result
             && e.code == "M003"

@@ -213,10 +213,13 @@ impl Atom {
         if let Self::Num(n) = self {
             Ok(n)
         } else {
-            Err(invalid(format!(
-                "expected an exact rational, got {}",
-                self.kind()
-            )))
+            let kind = self.kind();
+            let hint = if matches!(kind, "string" | "RDF term") {
+                "; join text with concat(a, b) or format, and read a number from text with parseInt"
+            } else {
+                ""
+            };
+            Err(invalid(format!("expected an exact rational, got {kind}{hint}")))
         }
     }
     pub(crate) fn index(&self) -> Result<usize> {

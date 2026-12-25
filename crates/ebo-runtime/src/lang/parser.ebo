@@ -558,7 +558,7 @@ atom(s) = {
             x = open(withPatterns(s, s::patterns + 1), "Pattern", patternBody).
             withPatterns(x, s::patterns)
         };
-        k == "Invalid" => fail(s, "invalid character or malformed string");
+        k == "Invalid" => fail(s, "invalid character or malformed string. A string takes JSON escapes only, so write a backslash of a pattern twice, as in \"\\\\d\"");
         else => fail(s, "expected an expression")
     }
 }.

@@ -92,7 +92,7 @@ fn find<'a>(all: &'a [Found], id: &str) -> Result<&'a Found, String> {
 }
 
 fn link(path: &str, source: &str) -> Result<Program, String> {
-    let (mut host, entry) = Host::open(path, source, false)?;
+    let (host, entry) = Host::open(path, source, false)?;
     Program::link(entry, |from, request| host.import(from, request)).map_err(|e| e.to_string())
 }
 

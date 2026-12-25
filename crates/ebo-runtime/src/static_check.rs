@@ -1066,7 +1066,15 @@ impl Checker<'_> {
                 m,
                 n,
                 "T001",
-                format!("{name} requires {}, got {actual}", allowed.join(" or ")),
+                format!(
+                    "{name} requires {}, got {actual}{}",
+                    allowed.join(" or "),
+                    if name == "+" && actual.to_string() == "String" {
+                        ". Join text with concat(a, b) or format"
+                    } else {
+                        ""
+                    }
+                ),
             );
         }
     }

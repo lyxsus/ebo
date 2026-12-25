@@ -556,7 +556,17 @@ impl Program {
                 if dynamic {
                     Ok(Target::Dynamic)
                 } else {
-                    Err(missing())
+                    let has: Vec<_> = record
+                        .children()
+                        .filter(|n| n.kind() == Kind::NamedArgument)
+                        .filter_map(|n| Some(n.first_token()?.text().to_owned()))
+                        .collect();
+                    let mut error = missing();
+                    error.message = format!(
+                        "missing field {name}: the record has {}",
+                        has.join(", ")
+                    );
+                    Err(error)
                 }
             }
             _ => Ok(Target::Dynamic),
