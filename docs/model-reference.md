@@ -38,6 +38,8 @@ total(items) = {
 result = total([(cents: 1200), (cents: 700)]).
 ```
 
+`xs[i]` or `at(xs, i)` is an element. The words `true`, `false`, `namespace`, `import`, `as`, `from`, `graph`, `pattern`, `in` and `implies` are reserved, so none can name a definition or a field. There is no `%` operator: the remainder is `a - b * floor(a / b)`.
+
 ## Repetition
 
 There are no statements that loop. Use `map`, a list comprehension, `sum`, recursion, or `iterate(initial, steps, update)`, where `update` is a named function of the value and the step number. A lambda takes one argument: `x => x + 1`.
@@ -65,6 +67,22 @@ words_ = split("a b c", " ").
 loud = upper(join(words_, "-")).
 result = [half, count(words_), loud].
 ```
+
+A string takes JSON escapes only, so write the backslashes of a pattern twice. `findRegex` returns records with `text`, `start`, `end` and `groups`, and `groupByKey(rows, "field")` returns records with `key` and `items`.
+
+```ebo
+...std::prelude.
+...std::text.
+{ groupByKey } = std::collections.
+digits = [m::text for m in findRegex("a1 b22", "\\d+")].
+rows = [(kind: "a", n: 7), (kind: "b", n: 2), (kind: "a", n: 1)].
+totals = [(kind: g::key, total: sum(map(r => r::n, g::items))) for g in groupByKey(rows, "kind")].
+result = [digits, totals, rows[1]::n].
+```
+
+## Tests and modules
+
+`ebo test file.ebo` runs the functions named `test_...`, which take no argument and return a Boolean: `test_total() = total([1, 2]) == 3.` To share a definition between files, write `pub total(xs) = sum(xs).` in `shop.ebo` and `shop = import("./shop.ebo").` where it is used, then `shop::total`.
 
 ## Maps
 
@@ -94,6 +112,19 @@ result = [count(answers), map(r => r::fields, rowRecords(answers))].
 ```
 
 Facts can be inferred: `snapshot(graph, infer: owlRL)`. `why(answers, who: ada)` explains an answer.
+
+Rules add facts: premises first, then the conclusion, with variables written `?x` and terms `::word`.
+
+```ebo
+...std::prelude.
+{ rule, theory, derive, conclusions } = std::logic.
+:: = <urn:team:>.
+family = graph { ada parent bo. bo parent cy. }.
+up = rule([[?x, ::parent, ?y]], [?x, ::ancestor, ?y]).
+over = rule([[?x, ::parent, ?y], [?y, ::ancestor, ?z]], [?x, ::ancestor, ?z]).
+known = conclusions(derive(snapshot(family), theory([up, over]))).
+result = count(match(snapshot(known), pattern(?who) { ada ancestor ?who. })).
+```
 
 ## Tensors
 
