@@ -108,6 +108,15 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:scopes/logs>
 }.
 
+<urn:ebo:std:text#parseFloat>: ebo::Function {
+    rdfs::label "parseFloat";
+    rdfs::comment "Read a number as the nearest 32 or 64 bit float. Gives a list of it, or an empty list when the text is no finite number.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "parseFloat(text, bits) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
 <urn:ebo:std:text#codepoints>: ebo::Function {
     rdfs::label "codepoints";
     rdfs::comment "Read Unicode scalar values as integers.";

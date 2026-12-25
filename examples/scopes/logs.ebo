@@ -28,6 +28,7 @@ absent = std::json::isNull(missing).
 kind = std::json::jsonKind(missing).
 tokens = words(heading).
 initialCodes = codepoints(labels[0]).
+rate = std::text::parseFloat("2.5e-1", 64).
 commonUnit = std::math::gcd(prices[0], prices[1]).
 commonTotal = std::math::lcm(prices[0], prices[1]).
 

@@ -33,6 +33,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "lines",
             "lower",
             "matchesRegex",
+            "parseFloat",
             "parseInt",
             "replace",
             "replaceRegex",

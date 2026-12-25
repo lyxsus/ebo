@@ -1616,6 +1616,7 @@ const PORTABLE: &[&str] = &[
     "lower",
     "matchesRegex",
     "null",
+    "parseFloat",
     "parseInt",
     "parseJson",
     "put",
@@ -3665,6 +3666,7 @@ impl Native {
                     | "lines"
                     | "lower"
                     | "matchesRegex"
+                    | "parseFloat"
                     | "parseInt"
                     | "parseJson"
                     | "replace"

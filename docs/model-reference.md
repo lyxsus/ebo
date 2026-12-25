@@ -579,6 +579,7 @@ Import a name with `{ name } = std::module.`
 - `lines(text) → List` Split LF and CRLF lines.
 - `lower(text) → String` Apply Unicode lowercase conversion.
 - `matchesRegex(text, pattern) → Bool` Check whether a Rust regular expression matches any substring.
+- `parseFloat(text, bits) → List` Read a number as the nearest 32 or 64 bit float.
 - `parseInt(text) → Int` Parse a signed base-ten integer.
 - `replace(text, before, after) → String` Replace literal occurrences.
 - `replaceRegex(text, pattern, with) → String` Replace every match of a Rust regular expression.

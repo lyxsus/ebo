@@ -18,7 +18,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
         | "toCsv" | "fileName" | "extension" => (1, &[]),
-        "split" | "join" | "matchesRegex" | "findRegex" | "lexRegex" | "digest" | "gcd" | "lcm" => (2, &[]),
+        "split" | "join" | "parseFloat" | "matchesRegex" | "findRegex" | "lexRegex" | "digest"
+        | "gcd" | "lcm" => (2, &[]),
         "floor" => (1, &[]),
         "replace" | "replaceRegex" => (3, &[]),
         _ => return None,
@@ -455,6 +456,22 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         }
         ("httpRequest", _) => super::network::request(xs)?,
         ("parseInt", [S(x)]) => I(x.parse().map_err(|_| "invalid signed integer")?),
+        ("parseFloat", [S(x), I(bits)]) if matches!(*bits, 32 | 64) => {
+            let read = match bits {
+                32 => x.parse::<f32>().ok().map(f64::from),
+                _ => x.parse::<f64>().ok(),
+            };
+            let finite = read.filter(|v| v.is_finite());
+            L(finite
+                .map(|v| {
+                    crate::tensor::Float::new(crate::tensor::Precision::Float64, v)
+                        .map(Value::Float)
+                        .map_err(|_| "not a finite number")
+                })
+                .transpose()?
+                .into_iter()
+                .collect())
+        }
         ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
             L(x.chars().map(|c| I(c as i64)).collect())
         }
