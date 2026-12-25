@@ -516,6 +516,7 @@ pub decode(k, location, bytes, profile, components, iri) = {
     kind = if {
         matchesRegex(path, "\\.safetensors$") => "binary";
         matchesRegex(path, "\\.(ttl|nt)$") => "rdf";
+        matchesRegex(path, "\\.(parquet|arrow|arrows)$") => "table";
         else => "text"
     }.
     deliver(

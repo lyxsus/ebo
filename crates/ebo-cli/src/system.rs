@@ -5,6 +5,7 @@ pub mod graphs;
 mod journal;
 mod model;
 mod neural;
+mod columnar;
 pub mod packages;
 mod peers;
 mod session;

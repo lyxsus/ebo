@@ -117,6 +117,10 @@ pub fn source(value: &Value) -> Result<Source> {
             })?;
             Source::from_archive(location, archive)?
         }
+        "table" => {
+            let text = super::columnar::module(&location, raw(content)?.as_slice())?;
+            Source::new(location, text)
+        }
         "rdf" => Source::rdf(location, raw(content)?.as_slice().to_vec()),
         _ if raw(content)?.len() as u64 > host::MAX_MODULE_BYTES => {
             return Err("module larger than 8 MiB".into());

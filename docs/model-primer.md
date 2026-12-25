@@ -126,6 +126,8 @@ known = conclusions(derive(snapshot(family), theory([up, over]))).
 result = count(match(snapshot(known), pattern(?who) { ada ancestor ?who. })).
 ```
 
+A Parquet or Arrow file is imported like a module: `sales = import("./sales.parquet").`, then `sales::rows` is a list of records, one field per column.
+
 ## Tensors
 
 ```ebo
