@@ -32,7 +32,7 @@ A **pullback** takes a sensitivity at each output and works backwards. Here the 
 
 ## Know which device ran
 
-The examples here use the browser CPU. The [native example](playground.html#neural/device.ebo) can also run on a supported Mac using Metal. Choose `--device auto` to allow CPU fallback, or `--device metal` to require Metal. Inspect the [device receipt](#device-selection-and-receipts) for what actually ran and the independent CPU comparison.
+The examples here use the browser CPU. The [native example](playground.html#neural/device.ebo) can also run on a supported Mac using Metal. The native default is `--device auto`, which allows a reported CPU fallback, or `--device metal` to require Metal. Inspect the [device receipt](#device-selection-and-receipts) for what actually ran and the independent CPU comparison.
 
 Forward scoring needs a model. Returning gradients also needs permission for the named route. A frame cannot grant itself that permission. The [settings guide](playground.html#models) explains which permissions the playground supplies.
 

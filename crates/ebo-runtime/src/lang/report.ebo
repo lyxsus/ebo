@@ -1647,7 +1647,11 @@ receipt(r) = {
         label(at(r, "kind")) == "tensorKernels",
         glue(
             [
-                "  AD and adapter products · CPU ",
+                "  Device policy · ",
+                label(at(r, "requested")),
+                " → ",
+                label(at(r, "selected")),
+                "\n  AD and adapter products · CPU ",
                 part(r, "cpuProducts"),
                 " · Metal ",
                 part(r, "metalProducts"),

@@ -121,10 +121,12 @@ the graph to the intended public name.
 
 | Option | Behavior when a scorer is evaluated |
 | --- | --- |
-| Omitted | CPU, preserving the existing result format |
+| Omitted | Auto: try Metal and report any CPU fallback |
 | `--device cpu` | Full reference path with receipts |
 | `--device auto` | Try Metal, use the checked CPU result if unavailable, unsupported or outside the numerical contract, and record the reason |
 | `--device metal` | Require actual Metal execution. Report a device error on failure |
+
+Native modular `ebo run` also defaults to Auto for ordinary tensor computations. It probes Metal before evaluation, reports the requested and selected backend and fallback in JSON, and stops rather than replaying partially executed work after a dispatch error. Use `--device cpu` to pin benchmark runs; `--reference` always uses CPU. The product counters cover the tracked derivative/adapter paths, not every operation.
 
 With `run --json`, the top-level `device` list records each evaluated
 batch, including the forward checks before a pullback. An empty list

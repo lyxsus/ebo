@@ -64,13 +64,13 @@ Use `package link` to diagnose a dependency and `doc` to inspect a module. `chec
 | `--offline` | Use local files and cached dependencies. |
 | `--locked` | Reject stale or missing dependency pins. |
 | `--explicit` | Require explicit standard names and public exports. Use `--legacy` for compatibility. |
-| `--reference` | Compare selected plans with their direct evaluation. |
+| `--reference` | Compare selected plans with their direct CPU evaluation. |
 | `--json` | Another tool needs structured output. |
 | `--select answer` | You only want one binding and its dependencies. Other checks can be skipped. |
 | `--checked` | An unmet required check must prevent release of a result. |
 | `--model FILE` | Supply a scorer. A backward route requires a separate grant. |
 | `--live-ranker FILE` | Rank eligible cards with a compatible model. |
-| `--device cpu` | Select the CPU explicitly. See [device receipts](accelerator.html) for other choices. |
+| `--device auto\|cpu\|metal` | Auto (default) tries Metal, otherwise reports CPU fallback. CPU is explicit; Metal is strict. See [device receipts](accelerator.html). |
 | `--allow-network` | Allow the native loader to resolve supported network dependencies. Only enable it for trusted projects. |
 
 Run one named calculation and read the value 22, then run the entire file to see the proof obligations that sit beside it.

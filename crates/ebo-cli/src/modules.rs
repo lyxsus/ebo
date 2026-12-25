@@ -36,6 +36,21 @@ pub(super) fn device(name: &str) -> Result<Device, String> {
     }
 }
 
+// Only initialization may fall back: never replay partially executed effects.
+pub(crate) fn select_device(
+    requested: Device,
+    enable_metal: impl FnOnce() -> Result<(), String>,
+) -> Result<(Device, Option<String>), String> {
+    if requested == Device::Cpu {
+        return Ok((Device::Cpu, None));
+    }
+    match enable_metal() {
+        Ok(()) => Ok((Device::Metal, None)),
+        Err(error) if requested == Device::Auto => Ok((Device::Cpu, Some(error))),
+        Err(error) => Err(error),
+    }
+}
+
 #[derive(Default)]
 pub struct Execution {
     pub strict: bool,
@@ -158,10 +173,21 @@ pub fn execute(
     if !execution.reference {
         engine.enable_jit();
     }
-    let tensor_device = execution.device.filter(|_| execution.model.is_none());
+    let explicit = execution.device.is_some();
+    let requested = execution.device.unwrap_or(if execution.reference {
+        Device::Cpu
+    } else {
+        Device::Auto
+    });
+    if execution.reference && requested != Device::Cpu {
+        return Err("--reference requires CPU execution".into());
+    }
+    let tensor_device = execution.model.is_none().then_some(requested);
+    let mut selected = Device::Cpu;
     let mut fallback = None;
     if let Some(requested) = tensor_device {
-        if select.is_none()
+        if explicit
+            && select.is_none()
             && ebo_runtime::static_check::analyze(&program)
                 .host_calls
                 .iter()
@@ -169,19 +195,9 @@ pub fn execute(
         {
             return Err("--device requires --model or --live-ranker for neural host calls".into());
         }
-        if requested != Device::Cpu
-            && let Err(error) = engine.enable_dense_metal()
-        {
-            if requested == Device::Metal {
-                return Err(error);
-            }
-            fallback = Some(error);
-        }
+        (selected, fallback) = select_device(requested, || engine.enable_dense_metal())?;
     }
-    let device = execution
-        .device
-        .filter(|_| execution.model.is_some())
-        .map(Runner::new);
+    let device = execution.model.is_some().then(|| Runner::new(requested));
     if let Some(runner) = &device {
         engine = engine
             .with_device(runner.clone())
@@ -211,11 +227,22 @@ pub fn execute(
                 eprintln!("{warning}");
             }
             let receipts = device.as_ref().map(Runner::take_receipts).or_else(|| {
-                tensor_device.map(|requested| {
+                tensor_device.and_then(|requested| {
                     let mut work = engine.differentiation_report();
+                    // Keep ordinary scalar text output unchanged; JSON always
+                    // exposes the device policy, even when no tensors run.
+                    if !explicit
+                        && !json
+                        && work["cpuProducts"] == 0
+                        && work["metalProducts"] == 0
+                        && engine.dense_plans().is_empty()
+                    {
+                        return None;
+                    }
                     work["requested"] = json!(requested);
+                    work["selected"] = json!(selected);
                     work["fallback"] = json!(fallback);
-                    vec![work]
+                    Some(vec![work])
                 })
             });
             if let Some(runner) = &device {
@@ -388,4 +415,32 @@ fn describe(program: &Program, docs: bool) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod device_policy_tests {
+    use super::*;
+    #[test]
+    fn device_policy_only_auto_can_fallback() {
+        assert_eq!(
+            select_device(Device::Cpu, || panic!("CPU must not probe Metal")),
+            Ok((Device::Cpu, None))
+        );
+        assert_eq!(
+            select_device(Device::Auto, || Ok(())),
+            Ok((Device::Metal, None))
+        );
+        assert_eq!(
+            select_device(Device::Metal, || Ok(())),
+            Ok((Device::Metal, None))
+        );
+        assert_eq!(
+            select_device(Device::Auto, || Err("no GPU".into())),
+            Ok((Device::Cpu, Some("no GPU".into())))
+        );
+        assert_eq!(
+            select_device(Device::Metal, || Err("no GPU".into())),
+            Err("no GPU".into())
+        );
+    }
 }

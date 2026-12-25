@@ -339,3 +339,43 @@ fn indexed_source_validates_shard_membership() {
     let path = put(d.path(), "matrix.ebo", source);
     failure(invoke(d.path(), &path, &["run"]), "incomplete");
 }
+
+#[test]
+fn omitted_device_is_auto_and_explicit_cpu_and_metal_remain_distinct() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let src = format!("{BASE}\ntest=toList(f(x)).");
+    let p = put(d, "policy.ebo", &src);
+    let auto = report(d, &p, &["run", "--json", "--select", "test"]);
+    let explicit_auto = case(d, &src, "auto");
+    let cpu = case(d, &src, "cpu");
+    let r = &auto["device"][0];
+    assert_eq!(r["requested"], "auto");
+    assert_eq!(auto["values"], explicit_auto["values"]);
+    assert_eq!(auto["values"], cpu["values"]);
+    assert_eq!(cpu["device"][0]["requested"], "cpu");
+    assert_eq!(cpu["device"][0]["selected"], "cpu");
+    assert_eq!(cpu["device"][0]["metalProducts"], 0);
+    let explicit = invoke(
+        d,
+        &p,
+        &["run", "--json", "--device", "metal", "--select", "test"],
+    );
+    if r["selected"] == "metal" {
+        assert_eq!(r["metalProducts"], 1);
+        assert!(r["fallback"].is_null());
+        let metal: Value = serde_json::from_str(&success(explicit)).unwrap();
+        assert_eq!(metal["values"], auto["values"]);
+        assert_eq!(metal["device"][0]["selected"], "metal");
+    } else {
+        assert_eq!(r["selected"], "cpu");
+        assert_eq!(r["cpuProducts"], 1);
+        let why = r["fallback"]
+            .as_str()
+            .expect("auto fallback must explain why");
+        failure(explicit, why);
+    }
+    let reference = report(d, &p, &["run", "--json", "--reference", "--select", "test"]);
+    assert_eq!(reference["device"][0]["selected"], "cpu");
+    assert_eq!(reference["device"][0]["requested"], "cpu");
+}
