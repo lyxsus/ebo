@@ -127,6 +127,8 @@ impl Planner {
     pub fn request(
         &mut self,
         pattern: &GraphPattern,
+        // What plan.ebo made of the pattern, if it could.
+        planned: Option<Value>,
         dataset: Option<&QueryDataset>,
         union: bool,
         stated: bool,
@@ -141,10 +143,16 @@ impl Planner {
             ))
         };
         let named = dataset.and_then(|d| d.named.as_deref());
-        let node = self.pattern(pattern, &Graph::Default)?;
+        let node = match planned {
+            Some(node) => node,
+            None => {
+                let node = self.pattern(pattern, &Graph::Default)?;
+                self.finish(node)
+            }
+        };
         let now = Literal::new_typed_literal(now(), xsd::DATE_TIME);
         Ok(record([
-            ("node", self.finish(node)),
+            ("node", node),
             ("rep", Value::Integer(rep)),
             ("same", Value::Integer(same)),
             (

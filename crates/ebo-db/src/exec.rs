@@ -126,26 +126,30 @@ pub fn answer(
         base_iri,
         dataset: own,
         pattern,
+        tree,
     }
     | Query::Ask {
         base_iri,
         dataset: own,
         pattern,
+        tree,
     }
     | Query::Construct {
         base_iri,
         dataset: own,
         pattern,
+        tree,
         ..
     }
     | Query::Describe {
         base_iri,
         dataset: own,
         pattern,
+        tree,
     }) = query;
     let base = base_iri.as_ref().map(|i| i.as_str());
     let dataset = dataset.as_ref().or(own.as_ref());
-    let rows = session.answer(version, pattern, dataset, scope, base)?;
+    let rows = session.answer(version, pattern, Some(tree), dataset, scope, base)?;
     Ok(match query {
         Query::Select { .. } => {
             let variables = projected(pattern).to_vec();
@@ -454,7 +458,7 @@ fn apply(
                 union,
                 stated: false,
             };
-            let rows = session.answer(version, &pattern, using.as_ref(), scope, base)?;
+            let rows = session.answer(version, &pattern, None, using.as_ref(), scope, base)?;
             for i in 0..rows.size {
                 let mut fresh = HashMap::new();
                 for q in &delete {
@@ -506,7 +510,7 @@ fn apply(
                 }],
             };
             if default {
-                let rows = session.answer(version, &all(), None, Scope::default(), None)?;
+                let rows = session.answer(version, &all(), None, None, Scope::default(), None)?;
                 rows.quads(["s", "p", "o", ""])
                     .for_each(|row| loader.remove_row(row));
             }
@@ -519,6 +523,7 @@ fn apply(
                 let rows = session.answer(
                     version,
                     &GraphPattern::Graph { name, inner },
+                    None,
                     None,
                     Scope::default(),
                     None,

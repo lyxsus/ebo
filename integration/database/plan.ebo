@@ -1,0 +1,77 @@
+# Turns the tree that `lang/sparql.ebo` reads into the records that `sparql.ebo`
+# evaluates. Nothing is optimised here. It takes over from plan.rs one kind of
+# node at a time: the answer is `no` for a tree it does not handle yet.
+...std::prelude.
+...std::collections.
+...std::text.
+store = src::store.
+
+MARK = "\u0001".
+RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
+
+no = (ok: false).
+
+slot(open, name, key) = (open: open, name: name, key: key, inline: store::NONE, current: false).
+
+named(t) = t[0] == "V" | t[0] == "B".
+nameOf(t) = if(t[0] == "V", t[1], join(["_:", t[1]], "")).
+
+handled(t) = t[0] == "V" | t[0] == "B" | t[0] == "I" | t[0] == "R" & t[1] == "type".
+
+# A term of a triple pattern.
+term(t) = if {
+    named(t) => slot(true, nameOf(t), "");
+    t[0] == "I" => slot(false, "", join(["I", t[1]], MARK));
+    else => slot(false, "", join(["I", join([RDF, "type"], "")], MARK))
+}.
+
+ordered(texts) = {
+    once = uniqueKeys(texts).
+    [once[i] for i in sortOrder(once)]
+}.
+
+# The operators without the fields that depend on where they are.
+record(op, id, vars, sure) = (op: op, id: id, vars: vars, seen: [], sure: sure).
+
+bgp(triples, id) = if(
+    count([t for triple in triples for t in triple if !handled(t)]) > 0,
+    no,
+    {
+        vars = ordered([nameOf(t) for triple in triples for t in triple if named(t)]).
+        (
+            ok: true,
+            next: id + 1,
+            vars: vars,
+            node: (
+                op: "Bgp", id: id, vars: vars, seen: [], sure: [],
+                patterns: [
+                    (s: term(triple[0]), p: term(triple[1]), o: term(triple[2]), g: (kind: "default"))
+                    for triple in triples
+                ]
+            )
+        )
+    }
+).
+
+# A SELECT of a basic graph pattern.
+pub plan(tree) = if(
+    tree[0] != "Project" | tree[1][0] != "Bgp",
+    no,
+    {
+        inner = bgp(tree[1][1], 1).
+        if(
+            !inner::ok,
+            no,
+            {
+                names = [v[1] for v in tree[2]].
+                (
+                    ok: true,
+                    node: (
+                        op: "Project", id: inner::next, vars: ordered(names), seen: [],
+                        sure: inner::vars, names: names, inner: inner::node
+                    )
+                )
+            }
+        )
+    }
+).

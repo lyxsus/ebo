@@ -12,3 +12,4 @@ pub why = src::reason::why.
 pub kinds = src::reason::kinds.
 pub originals = src::reason::originals.
 pub answer = src::sparql::answer.
+pub plan = src::plan::plan.

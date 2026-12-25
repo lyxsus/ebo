@@ -1,6 +1,6 @@
 //! The answer of `sparql.ebo` as types. Its IRIs are resolved here.
 use super::{
-    GraphUpdateOperation, Query, Update,
+    GraphUpdateOperation, Parsed, Query, Update,
     algebra::{
         AggregateExpression, AggregateFunction, Expression, Function, GraphPattern, GraphTarget,
         OrderExpression, PropertyPathExpression, QueryDataset,
@@ -526,30 +526,51 @@ impl<'a> Decoder<'a> {
             "Construct" => self.triples(at(items, 3)?)?,
             _ => vec![],
         };
+        let tree = self.resolved(at(items, 2)?)?;
         let base_iri = self.bases.pop().or(self.base);
         Ok(match form {
             "Select" => Query::Select {
                 dataset,
                 pattern,
+                tree,
                 base_iri,
             },
             "Ask" => Query::Ask {
                 dataset,
                 pattern,
+                tree,
                 base_iri,
             },
             "Describe" => Query::Describe {
                 dataset,
                 pattern,
+                tree,
                 base_iri,
             },
             "Construct" => Query::Construct {
                 template,
                 dataset,
                 pattern,
+                tree,
                 base_iri,
             },
             _ => return Err(bad()),
+        })
+    }
+
+    /// The tree with each IRI and prefixed name as `["I", iri]`.
+    fn resolved(&self, v: &Value) -> R<Parsed> {
+        Ok(match v {
+            Value::String(s) => Parsed::Text(s.to_string()),
+            Value::Integer(n) => Parsed::Number(*n),
+            Value::Bool(b) => Parsed::Flag(*b),
+            _ => match list(v)? {
+                [Value::String(kind), ..] if matches!(&**kind, "I" | "P") => Parsed::List(vec![
+                    Parsed::Text("I".into()),
+                    Parsed::Text(self.iri(v)?.into_string()),
+                ]),
+                items => Parsed::List(items.iter().map(|x| self.resolved(x)).collect::<R<_>>()?),
+            },
         })
     }
 

@@ -1,7 +1,10 @@
 //! Threads that run the Ebo program. Each prepares it once and shares the
 //! immutable columns of the store with the others. One more thread merges the
 //! layers that commits leave behind.
-use crate::sparql::algebra::{GraphPattern, QueryDataset};
+use crate::sparql::{
+    Parsed,
+    algebra::{GraphPattern, QueryDataset},
+};
 use crate::{
     R,
     data::{self, Data, Part, Tree},
@@ -28,7 +31,7 @@ macro_rules! sources {
         [$(($name, include_str!(concat!("../../../integration/database/", $name)))),*]
     };
 }
-const SOURCES: [(&str, &str); 10] = sources!(
+const SOURCES: [(&str, &str); 11] = sources!(
     "main.ebo",
     "store.ebo",
     "table.ebo",
@@ -38,7 +41,8 @@ const SOURCES: [(&str, &str); 10] = sources!(
     "group.ebo",
     "sparql.ebo",
     "reason.ebo",
-    "same.ebo"
+    "same.ebo",
+    "plan.ebo"
 );
 
 /// Where the database's Ebo source comes from: the copy built into this
@@ -385,14 +389,28 @@ impl Session<'_, '_> {
         &mut self,
         version: &Version,
         pattern: &GraphPattern,
+        tree: Option<&Parsed>,
         dataset: Option<&QueryDataset>,
         scope: Scope,
         base: Option<&str>,
     ) -> R<Rows> {
         let base = base.map(str::to_owned);
         let equality = equality(&version.data.texts)?;
-        let request =
-            Planner::new(base).request(pattern, dataset, scope.union, scope.stated, equality)?;
+        let planned = match tree {
+            Some(tree) => match self.call("plan", vec![tree.value()])? {
+                Value::Record(mut answer) => answer.remove("node"),
+                _ => return Err("plan returned no record".into()),
+            },
+            None => None,
+        };
+        let request = Planner::new(base).request(
+            pattern,
+            planned,
+            dataset,
+            scope.union,
+            scope.stated,
+            equality,
+        )?;
         let store = self.store(version);
         let Value::Record(mut answer) = self.call("answer", vec![store, request])? else {
             return Err("answer returned no record".into());

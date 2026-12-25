@@ -8,6 +8,7 @@ mod decode;
 pub mod term;
 
 use algebra::{GraphPattern, GraphTarget, QueryDataset};
+use ebo_runtime::program::Value;
 use oxiri::Iri;
 use oxrdf::NamedNode;
 use term::{GraphName, GroundQuad, GroundQuadPattern, Quad, QuadPattern, TriplePattern};
@@ -17,22 +18,30 @@ pub enum Query {
     Select {
         dataset: Option<QueryDataset>,
         pattern: GraphPattern,
+        /// The pattern as parsed, with its IRIs resolved.
+        tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
     Construct {
         template: Vec<TriplePattern>,
         dataset: Option<QueryDataset>,
         pattern: GraphPattern,
+        /// The pattern as parsed, with its IRIs resolved.
+        tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
     Describe {
         dataset: Option<QueryDataset>,
         pattern: GraphPattern,
+        /// The pattern as parsed, with its IRIs resolved.
+        tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
     Ask {
         dataset: Option<QueryDataset>,
         pattern: GraphPattern,
+        /// The pattern as parsed, with its IRIs resolved.
+        tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
 }
@@ -74,6 +83,25 @@ pub enum GraphUpdateOperation {
         silent: bool,
         graph: GraphTarget,
     },
+}
+
+/// A parsed pattern as lists and atoms, which threads can hand on.
+#[derive(Debug)]
+pub enum Parsed {
+    Text(String),
+    Number(i64),
+    Flag(bool),
+    List(Vec<Parsed>),
+}
+impl Parsed {
+    pub fn value(&self) -> Value {
+        match self {
+            Self::Text(s) => Value::String(s.as_str().into()),
+            Self::Number(n) => Value::Integer(*n),
+            Self::Flag(b) => Value::Bool(*b),
+            Self::List(items) => Value::List(items.iter().map(Self::value).collect()),
+        }
+    }
 }
 
 /// Reads queries and updates.
