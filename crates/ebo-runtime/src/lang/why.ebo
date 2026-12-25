@@ -1,0 +1,269 @@
+# Why a fact is in a graph of `ebo-db`. No proofs are stored: the rules run
+# backwards from the fact until every branch ends in stated facts. A fact is
+# the numbers of its subject, predicate, object and graph.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, finish, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+range(n) = [i for i in arange(0, n, 1)].
+present(map, key) = get(map, key)::tag == "Some".
+found(map, key) = get(map, key)::value.
+key(fact) = toJson(fact).
+
+# How many derived facts a search looks into.
+GOALS = 100000.
+# In place of a rule: the fact is another name for its premise.
+RENAMED = -1.
+# In place of a rule: the two are members of one group.
+GROUPED = -2.
+
+holds(s, fact) = present(s::stated, key(fact)) | present(s::proofs, key(fact)).
+# The graphs that a premise of a conclusion in `graph` may be in, that one
+# first.
+graphs(s, within) = if(within in s::q::shared, s::q::shared, concat([within], s::q::shared)).
+spot(p, g) = [p[0], p[1], p[2], g].
+
+# The state of a search: what is stated, the ways that each derived fact was
+# concluded in the order asked, the facts that are other names, and proofs.
+search(q, stated, ways, renamed, proofs, asked, frontier) = (
+    q: q,
+    stated: stated,
+    ways: ways,
+    renamed: renamed,
+    proofs: proofs,
+    asked: asked,
+    frontier: frontier
+).
+
+# Prove what the facts that hold so far allow. A fact is proved from facts that
+# held before it, so no proof goes in a circle.
+proved(s, proofs, fact, rule, premises) = search(
+    s::q,
+    s::stated,
+    s::ways,
+    s::renamed,
+    put(proofs, key(fact), (rule: rule, premises: premises)),
+    s::asked,
+    s::frontier
+).
+# The copy of a premise that holds, or null.
+copy(s, p, within) = {
+    facts = [spot(p, g) for g in graphs(s, within)].
+    held = [f for f in facts if holds(s, f)].
+    if(count(held) == 0, null(), held[0])
+}.
+conclude(s, way) = if(holds(s, way::goal), s, {
+    premises = [copy(s, p, way::goal[3]) for p in way::premises].
+    if {
+        count([p for p in premises if isNull(p)]) > 0 => s;
+        # A within that is not shared concludes with a fact of its own.
+        !(way::goal[3] in s::q::shared)
+            & count([p for p in premises if p[3] == way::goal[3]]) == 0 => s;
+        else => proved(s, s::proofs, way::goal, way::rule, premises)
+    }
+}).
+rename(s, r) = if(
+    !holds(s, r::goal) & holds(s, r::original),
+    proved(s, s::proofs, r::goal, RENAMED, [r::original]),
+    s
+).
+settle(s) = {
+    way(at, i) = conclude(at, at::ways[i]).
+    name(at, i) = rename(at, at::renamed[i]).
+    concluded = iterate(s, count(s::ways), way).
+    next = iterate(concluded, count(concluded::renamed), name).
+    if(count(entries(next::proofs)) == count(entries(s::proofs)), next, settle(next))
+}.
+
+pub start(q) = ask("kinds", [q::target], q, targeted).
+targeted(q, kinds) = {
+    stated = kinds[0][0].
+    derived = kinds[0][1].
+    first = search(q, emptyMap(), [], [], emptyMap(), put(emptyMap(), key(q::target), true), [q::target]).
+    if {
+        stated => report(search(
+            q, put(emptyMap(), key(q::target), true), [], [], emptyMap(), emptyMap(), []
+        ));
+        # A fact can also be shown under names that no layer has.
+        q::reasoning => expand((s: first, derived: derived));
+        else => finish(null())
+    }
+}.
+
+# Ask for the ways of more and more facts, the nearest first, until the target
+# is proved or there is nothing left to ask.
+expand(e) = if(
+    count(e::s::frontier) == 0,
+    if(
+        e::derived,
+        fail("this fact is derived, but no proof of it was found"),
+        finish(null())
+    ),
+    ask("originals", e::s::frontier, e, originals)
+).
+originals(e, equal) = {
+    s = e::s.
+    # What groups of equal things give, before the rules.
+    group(at, i) = {
+        goal = at::frontier[i].
+        if(
+            equal::same[i] & !holds(at, goal),
+            proved(at, at::proofs, goal, GROUPED, []),
+            at
+        )
+    }.
+    grouped = iterate(s, count(s::frontier), group).
+    copy1(at, i) = {
+        c = equal::copies[i].
+        original = c::fact.
+        seen = present(at::acc::asked, key(original)).
+        fresh = !c::stated & !seen.
+        renamed = concat(at::acc::renamed, [(goal: s::frontier[c::goal], original: original)]).
+        (
+            acc: search(
+                s::q,
+                if(c::stated, put(at::acc::stated, key(original), true), at::acc::stated),
+                at::acc::ways,
+                renamed,
+                at::acc::proofs,
+                if(fresh, put(at::acc::asked, key(original), true), at::acc::asked),
+                at::acc::frontier
+            ),
+            others: if(fresh, concat(at::others, [original]), at::others)
+        )
+    }.
+    copied = iterate((acc: grouped, others: []), count(equal::copies), copy1).
+    settled = settle(copied::acc).
+    if(
+        present(settled::proofs, key(s::q::target)),
+        report(settled),
+        ask("ways", s::frontier, (s: settled, derived: e::derived, others: copied::others), ways)
+    )
+}.
+ways(e, found) = {
+    s = e::s.
+    added = [
+        (goal: spot(w::head, w::within), rule: w::rule, premises: w::premises)
+        for w in found
+    ].
+    all = [spot(p, g) for w in found for p in w::premises for g in graphs(s, w::within)].
+    unique = uniqueKeys([key(f) for f in all]).
+    facts = [parseJson(k) for k in unique].
+    wider = search(
+        s::q, s::stated, concat(s::ways, added), s::renamed, s::proofs, s::asked, s::frontier
+    ).
+    ask("kinds", facts, (s: wider, derived: e::derived, others: e::others, facts: facts), kinded)
+}.
+kinded(e, kinds) = {
+    fact1(at, i) = {
+        fact = e::facts[i].
+        k = key(fact).
+        stated = kinds[i][0].
+        more = !stated & kinds[i][1] & !present(at::asked, k).
+        (
+            stated: if(stated, put(at::stated, k, true), at::stated),
+            asked: if(more, put(at::asked, k, true), at::asked),
+            frontier: if(more, concat(at::frontier, [fact]), at::frontier)
+        )
+    }.
+    s = e::s.
+    sorted = iterate(
+        (stated: s::stated, asked: s::asked, frontier: e::others),
+        count(e::facts),
+        fact1
+    ).
+    next = search(
+        s::q, sorted::stated, s::ways, s::renamed, s::proofs, sorted::asked, sorted::frontier
+    ).
+    if(
+        count(entries(sorted::asked)) > GOALS,
+        fail("the proof is too large to search"),
+        {
+            settled = settle(next).
+            if(
+                present(settled::proofs, key(s::q::target)),
+                report(settled),
+                expand((s: settled, derived: e::derived))
+            )
+        }
+    )
+}.
+
+# The terms of every fact that a proof may show, then the lines.
+report(s) = {
+    proved = [p::value for p in entries(s::proofs)].
+    facts = concat(
+        [s::q::target],
+        concat(
+            [f for p in proved for f in p::premises],
+            [parseJson(p::key) for p in entries(s::proofs)]
+        )
+    ).
+    ids = uniqueKeys([toJson(id) for f in facts for id in f]).
+    ask("names", [parseJson(id) for id in ids], (s: s, ids: ids), named)
+}.
+named(n, names) = {
+    put1(map, i) = put(map, n::ids[i], names[i]).
+    terms = iterate(emptyMap(), count(names), put1).
+    p = (s: n::s, terms: terms).
+    out = fact(p, n::s::q::target, 0, (shown: emptyMap(), lines: [])).
+    finish(join([concat(line, "\n") for line in out::lines], ""))
+}.
+
+term(p, id) = found(p::terms, toJson(id)).
+indent(depth) = join(["  " for i in range(depth)], "").
+# The premises of a proof as a reader sees them: what a list holds is replaced
+# by the facts that say so.
+visible(p, premises, into) = {
+    add(into, i) = {
+        premise = premises[i].
+        k = key(premise).
+        helper = premise[1] in p::s::q::helping & present(p::s::proofs, k).
+        if {
+            helper => visible(p, found(p::s::proofs, k)::premises, into);
+            key(premise) in [key(f) for f in into] => into;
+            else => concat(into, [premise])
+        }
+    }.
+    iterate(into, count(premises), add)
+}.
+say(out, shown, line) = (shown: shown, lines: concat(out::lines, [line])).
+fact(p, f, depth, out) = {
+    k = key(f).
+    within = if(f[3] == p::s::q::none, "the default graph", term(p, f[3])).
+    line = join([indent(depth), term(p, f[0]), " ", term(p, f[1]), " ", term(p, f[2])], "").
+    if {
+        !present(p::s::proofs, k) => say(out, out::shown, join([line, "    stated in ", within], ""));
+        present(out::shown, k) => say(out, out::shown, join([line, "    in ", within, ", as above"], ""));
+        else => derived(p, f, depth, out, found(p::s::proofs, k), line, within)
+    }
+}.
+derived(p, f, depth, out, proof, line, within) = {
+    shown = put(out::shown, key(f), true).
+    if(
+        proof::rule == GROUPED,
+        say(out, shown, join([line, "    in ", within, ", one group"], "")),
+        {
+            rule = if(proof::rule == RENAMED, "owl:sameAs", p::s::q::names[proof::rule]).
+            head = say(out, shown, join([line, "    in ", within, ", by ", rule], "")).
+            premises = visible(p, proof::premises, []).
+            below(out, i) = fact(p, premises[i], depth + 1, out).
+            body = iterate(head, count(premises), below).
+            if(proof::rule != RENAMED, body, {
+                differ = [i for i in range(3) if premises[0][i] != f[i]].
+                renaming(out, j) = {
+                    i = differ[j].
+                    say(out, out::shown, join([
+                        indent(depth + 1), term(p, premises[0][i]), " <", p::s::q::same,
+                        "> ", term(p, f[i]), "    one group"
+                    ], ""))
+                }.
+                iterate(body, count(differ), renaming)
+            })
+        }
+    )
+}.
