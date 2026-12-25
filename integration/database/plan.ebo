@@ -57,48 +57,100 @@ ordered(texts) = {
     [once[i] for i in sortOrder(once)]
 }.
 
-# The operators without the fields that depend on where they are.
-record(op, id, vars, sure) = (op: op, id: id, vars: vars, seen: [], sure: sure).
+# A translated node: the variables it mentions and always binds, and its record.
+# `at` names its place in the tree, which keeps the names made for it apart.
+made(vars, sure, record) = (ok: true, vars: vars, sure: sure, node: record).
 
-bgp(triples, id) = if(
+union(a, b) = ordered(concat(a, b)).
+both(a, b) = [x for x in a if x in b].
+
+bgp(triples, at) = if(
     count([t for triple in triples for t in triple if !handled(t)]) > 0,
     no,
     {
         vars = ordered([nameOf(t) for triple in triples for t in triple if named(t)]).
-        (
-            ok: true,
-            next: id + 1,
-            vars: vars,
-            node: (
-                op: "Bgp", id: id, vars: vars, seen: [], sure: [],
-                patterns: [
-                    (s: term(triple[0]), p: term(triple[1]), o: term(triple[2]), g: (kind: "default"))
-                    for triple in triples
-                ]
-            )
-        )
+        made(vars, vars, (
+            op: "Bgp", id: at, vars: vars, seen: [], sure: [],
+            patterns: [
+                (s: term(triple[0]), p: term(triple[1]), o: term(triple[2]), g: (kind: "default"))
+                for triple in triples
+            ]
+        ))
     }
 ).
 
-# A SELECT of a basic graph pattern.
-pub plan(tree) = if(
-    tree[0] != "Project" | tree[1][0] != "Bgp",
-    no,
-    {
-        inner = bgp(tree[1][1], 1).
-        if(
-            !inner::ok,
-            no,
-            {
-                names = [v[1] for v in tree[2]].
-                (
-                    ok: true,
-                    node: (
-                        op: "Project", id: inner::next, vars: ordered(names), seen: [],
-                        sure: inner::vars, names: names, inner: inner::node
-                    )
-                )
-            }
-        )
+# Operators of two operands read the right one's variables.
+joined(at, a, b) = {
+    vars = union(a::vars, b::vars).
+    made(vars, union(a::sure, b::sure), (
+        op: "Join", id: at, vars: vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node
+    ))
+}.
+either(at, a, b) = {
+    vars = union(a::vars, b::vars).
+    made(vars, both(a::sure, b::sure), (
+        op: "Union", id: at, vars: vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node
+    ))
+}.
+minus(at, a, b) = made(a::vars, a::sure, (
+    op: "Minus", id: at, vars: a::vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node, shared: ""
+)).
+two(tree, at) = {
+    a = node(tree[1], format(at, ".1")).
+    b = node(tree[2], format(at, ".2")).
+    if {
+        !a::ok | !b::ok => no;
+        tree[0] == "Join" => joined(at, a, b);
+        tree[0] == "Union" => either(at, a, b);
+        else => minus(at, a, b)
     }
-).
+}.
+
+selected(tree, at) = {
+    inner = node(tree[1], format(at, ".1")).
+    if(
+        !inner::ok,
+        no,
+        {
+            names = [v[1] for v in tree[2]].
+            vars = ordered(names).
+            sure = [x for x in inner::sure if x in names].
+            made(vars, sure, (
+                op: "Project", id: at, vars: vars, seen: [], sure: inner::sure, names: names, inner: inner::node
+            ))
+        }
+    )
+}.
+
+distinct(tree, at) = {
+    inner = node(tree[1], format(at, ".1")).
+    if(!inner::ok, no, made(inner::vars, inner::sure, (
+        op: "Distinct", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node
+    )))
+}.
+
+# OFFSET and LIMIT are lists with the number as written, or empty.
+numberOr(written, missing) = if(count(written) == 0, missing, parseInt(written[0])).
+# Too large a number is left to plan.rs, which says so.
+fits(written) = count(written) == 0 | matchesRegex(written[0], "^[0-9]{1,18}$").
+slice(tree, at) = {
+    inner = node(tree[1], format(at, ".1")).
+    if(!inner::ok | !fits(tree[2]) | !fits(tree[3]), no, made(inner::vars, inner::sure, (
+        op: "Slice", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node,
+        low: numberOr(tree[2], 0), count: numberOr(tree[3], 0 - 1)
+    )))
+}.
+
+node(tree, at) = if {
+    tree[0] == "Bgp" => bgp(tree[1], at);
+    tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(tree, at);
+    tree[0] == "Project" => selected(tree, at);
+    tree[0] == "Distinct" | tree[0] == "Reduced" => distinct(tree, at);
+    tree[0] == "Slice" => slice(tree, at);
+    else => no
+}.
+
+pub plan(tree) = {
+    found = node(tree, "n").
+    if(found::ok, (ok: true, node: found::node), no)
+}.

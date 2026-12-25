@@ -345,7 +345,7 @@ impl Planner {
                     _ => "",
                 };
                 self.both("Minus", left, right, graph)?
-                    .with("graph", text(shared))
+                    .with("shared", text(shared))
             }
             G::LeftJoin {
                 left,

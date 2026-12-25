@@ -44,7 +44,7 @@ optional(ctx, node, a) = {
 }.
 minus(ctx, node, a) = {
     b = solve(ctx, node::right, start(a)).
-    hit = table::marked(table::pairs(a, b, node::graph)::touching, a::size).
+    hit = table::marked(table::pairs(a, b, node::shared)::touching, a::size).
     table::keep(table::carry(a, b), store::negate(hit))
 }.
 extended(ctx, node, t) = {
