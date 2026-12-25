@@ -345,6 +345,32 @@ def member (w : Weights) : String → Reply
   | "scales" => .value (.tensor w.scales)
   | _ => .ask
 
+/-- The cells of a floating point tensor, converted to Float32. -/
+def singles (v : Value) : Reply ⊕ (Tensor.Shape × List Num) := match v with
+  | .tensor ⟨_, s, cells⟩ => bif size s == 0 then .inl .ask else match cells with
+    | .whole _ => .inl (.fails "expected a floating point tensor")
+    | .real _ xs => match every (Num.to Float.binary32) xs with
+      | some ys => .inr (s, ys)
+      | none => .inl .ask
+  | v => .inl <| bif v.inert then .fails "expected a floating point tensor" else .ask
+
+/-- Rows of `n` cells of `xs`, each followed by a row of `m` cells of `ys`. -/
+def interleave {α : Type} (n m : Nat) : Nat → List α → List α → List α
+  | 0, _, _ => []
+  | rows + 1, xs, ys => xs.take n ++ ys.take m ++ interleave n m rows (xs.drop n) (ys.drop m)
+
+/-- `concatLast`: two tensors joined along the last axis, as Float32. -/
+def concatLast (a b : Value) : Reply := match singles a with
+  | .inl r => r
+  | .inr (s, xs) => match singles b with
+    | .inl r => r
+    | .inr (t, ys) => match s.reverse, t.reverse with
+      | n :: front, m :: back => bif front != back then .fails "incompatible leading dimensions"
+        else bif decide (size (front.reverse ++ [n + m]) > 536870912) then .ask
+        else .value (.tensor ⟨.float .float32, front.reverse ++ [n + m],
+          .real .float32 (interleave n m (size front.reverse) xs ys)⟩)
+      | _, _ => .fails "expected a feature axis"
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -361,7 +387,8 @@ def names : List String :=
     "urn:ebo:std:tensor#shapeOf", "urn:ebo:std:tensor#toList", "urn:ebo:std:tensor#reshape",
     "urn:ebo:std:tensor#transpose", "urn:ebo:std:tensor#matmul", "urn:ebo:std:tensor#tensor",
     "urn:ebo:std:nn#toFloat32", "urn:ebo:std:nn#quantize", "urn:ebo:std:nn#dequantize",
-    "urn:ebo:std:nn#arange", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:nn#arange",
+    "urn:ebo:std:nn#concatLast", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -400,6 +427,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
       else quantize p n k xs name
     | _, _ => .fails "expected a Float32 or Float64 matrix"
   | "urn:ebo:std:nn#dequantize", [.weights w] => dequantize w
+  | "urn:ebo:std:nn#concatLast", [a, b] => concatLast a b
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v

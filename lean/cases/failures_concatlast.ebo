@@ -1,0 +1,9 @@
+# Tensors joined along the last axis.
+...std::nn.
+...std::tensor.
+# ---
+concatLast(tensor("Float32", [[1, 2]]), tensor("Float32", [[5], [6]])).
+# ---
+concatLast(tensor("Int64", [1]), tensor("Int64", [2])).
+# ---
+concatLast([1], [2]).
