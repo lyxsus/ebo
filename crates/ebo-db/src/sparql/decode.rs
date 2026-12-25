@@ -1,5 +1,4 @@
-//! The answer of `sparql.ebo` as types. The IRIs it leaves as written are
-//! unescaped and resolved here.
+//! The answer of `sparql.ebo` as types. Its IRIs are resolved here.
 use super::{
     GraphUpdateOperation, Query, Update,
     algebra::{
@@ -64,30 +63,6 @@ fn node(v: &Value) -> R<(&str, &[Value])> {
     Ok((word(at(items, 0)?)?, items))
 }
 
-/// Replace the `\uXXXX` and `\UXXXXXXXX` of an IRI.
-fn unescape(mut input: &str) -> R<String> {
-    let mut out = String::with_capacity(input.len());
-    while let Some((before, after)) = input.split_once('\\') {
-        out.push_str(before);
-        let mut chars = after.chars();
-        let size = match chars.next() {
-            Some('u') => 4,
-            Some('U') => 8,
-            _ => return Err("unknown escape sequence".into()),
-        };
-        let rest = chars.as_str();
-        out.push(
-            rest.get(..size)
-                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                .and_then(char::from_u32)
-                .ok_or("\\u escape sequence should be followed by hexadecimal digits")?,
-        );
-        input = &rest[size..];
-    }
-    out.push_str(input);
-    Ok(out)
-}
-
 pub struct Decoder<'a> {
     body: &'a Value,
     base: Option<Iri<String>>,
@@ -136,12 +111,10 @@ impl<'a> Decoder<'a> {
     }
 
     /// An IRI written between angle brackets.
-    fn resolve(&self, raw: &str, base: i64) -> R<Iri<String>> {
-        let inner = raw.get(1..raw.len() - 1).ok_or_else(bad)?;
-        let text = unescape(inner)?;
+    fn resolve(&self, text: &str, base: i64) -> R<Iri<String>> {
         match self.base(base) {
-            Some(base) => base.resolve(&text),
-            None => Iri::parse(text),
+            Some(base) => base.resolve(text),
+            None => Iri::parse(text.to_owned()),
         }
         .map_err(|e| format!("IRI parsing failed: {e}"))
     }
@@ -156,8 +129,7 @@ impl<'a> Decoder<'a> {
             "P" => {
                 let prefix = usize::try_from(number(at(items, 1)?)?).map_err(|_| bad())?;
                 let mut iri = self.prefixes.get(prefix).ok_or_else(bad)?.clone();
-                let (_, local) = word(at(items, 2)?)?.split_once(':').ok_or_else(bad)?;
-                iri.extend(local.split('\\'));
+                iri.push_str(word(at(items, 2)?)?);
                 let iri = Iri::parse(iri).map_err(|e| format!("IRI parsing failed: {e}"))?;
                 Ok(NamedNode::new_unchecked(iri.into_inner()))
             }

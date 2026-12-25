@@ -6,8 +6,8 @@
 # refused, as SPARQL requires.
 #
 # Algebra nodes are lists that start with their kind. IRIs, strings and numbers
-# stay as written: the host resolves and unescapes them. Strings are the value,
-# without quotes or escapes.
+# stay as written. Strings and IRIs are their values, without quotes, brackets or
+# escapes; the host resolves IRIs.
 #
 #   terms     ["V", name] ["I", text, base] ["P", prefix, text] ["B", label]
 #             ["A", key] ["S", text] ["L", text, tag] ["D", text, iri]
@@ -106,6 +106,55 @@ context(source) = {
     )
 }.
 
+# The value of a quoted string.
+hexValue(digits) = iterate(
+    0,
+    count(codepoints(digits)),
+    { step(sum, i) = { c = codepoints(digits)[i]. sum * 16 + if(c >= 97, c - 87, if(c >= 65, c - 55, c - 48)) }. step }
+).
+HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"].
+digit(n, place) = HEX[floor(n / place) - 16 * floor(n / (place * 16))].
+jsonUnit(n) = join(["\\u", digit(n, 4096), digit(n, 256), digit(n, 16), digit(n, 1)], "").
+# The character with this code point, read as JSON, which pairs surrogates.
+character(n) = parseJson(join([
+    "\"",
+    if(
+        n < 65536,
+        jsonUnit(n),
+        join([jsonUnit(55296 + floor((n - 65536) / 1024)), jsonUnit(56320 + n - 65536 - 1024 * floor((n - 65536) / 1024))], "")
+    ),
+    "\""
+], "")).
+unescaped(piece) = if {
+    !matchesRegex(piece, "^\\\\") => piece;
+    matchesRegex(piece, "^\\\\[uU]") => character(hexValue(replaceRegex(piece, "^..", "")));
+    piece == "\\t" => "\t";
+    piece == "\\n" => "\n";
+    piece == "\\r" => "\r";
+    piece == "\\b" => character(8);
+    piece == "\\f" => character(12);
+    else => replaceRegex(piece, "^.", "")
+}.
+stringValue(raw) = {
+    ends = if(matchesRegex(raw, "^(\"\"\"|''')"), "^(\"\"\"|''')|(\"\"\"|''')$", "^.|.$").
+    inner = replaceRegex(raw, ends, "").
+    if(
+        !matchesRegex(inner, "\\\\"),
+        inner,
+        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\[\\s\\S]|[^\\\\]+")], "")
+    )
+}.
+
+# What an IRI says between its angle brackets.
+iriValue(raw) = {
+    inner = replaceRegex(raw, "^<|>$", "").
+    if(
+        !matchesRegex(inner, "\\\\"),
+        inner,
+        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|[^\\\\]+")], "")
+    )
+}.
+
 # ---- Positions and failures ----
 
 messages = [
@@ -182,7 +231,7 @@ addBase(c, raw) = (
     t: c::t,
     s: c::s,
     n: c::n,
-    bases: concat(c::bases, [[raw, count(c::bases) - 1]]),
+    bases: concat(c::bases, [[iriValue(raw), count(c::bases) - 1]]),
     names: c::names,
     iris: c::iris
 ).
@@ -194,7 +243,7 @@ addPrefix(c, name, raw) = (
     n: c::n,
     bases: c::bases,
     names: concat(c::names, [name]),
-    iris: concat(c::iris, [[raw, count(c::bases) - 1]])
+    iris: concat(c::iris, [[iriValue(raw), count(c::bases) - 1]])
 ).
 
 prefixName(t) = split(t, ":")[0].
@@ -245,10 +294,10 @@ isIri(c, i) = kind(c, i) == "iri" | kind(c, i) == "pname".
 iri(c, i) = {
     k = kind(c, i).
     if {
-        k == "iri" => [["I", c::t[i], count(c::bases) - 1], i + 1];
+        k == "iri" => [["I", iriValue(c::t[i]), count(c::bases) - 1], i + 1];
         k == "pname" => {
             found = lookup(c, prefixName(c::t[i]), count(c::names) - 1).
-            if(found < 0, bad(c, i, 10), [["P", found, c::t[i]], i + 1])
+            if(found < 0, bad(c, i, 10), [["P", found, replaceRegex(c::t[i], "^[^:]*:|\\\\", "")], i + 1])
         };
         else => bad(c, i, 2)
     }
@@ -265,45 +314,6 @@ blankNode(c, i) = if {
     at(c, i, "bnode") => [["B", label(c::t[i])], i + 1];
     at(c, i, "[") & at(c, i + 1, "]") => [["A", i], i + 2];
     else => bad(c, i, 0)
-}.
-
-# The value of a quoted string.
-hexValue(digits) = iterate(
-    0,
-    count(codepoints(digits)),
-    { step(sum, i) = { c = codepoints(digits)[i]. sum * 16 + if(c >= 97, c - 87, if(c >= 65, c - 55, c - 48)) }. step }
-).
-HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"].
-digit(n, place) = HEX[floor(n / place) - 16 * floor(n / (place * 16))].
-jsonUnit(n) = join(["\\u", digit(n, 4096), digit(n, 256), digit(n, 16), digit(n, 1)], "").
-# The character with this code point, read as JSON, which pairs surrogates.
-character(n) = parseJson(join([
-    "\"",
-    if(
-        n < 65536,
-        jsonUnit(n),
-        join([jsonUnit(55296 + floor((n - 65536) / 1024)), jsonUnit(56320 + n - 65536 - 1024 * floor((n - 65536) / 1024))], "")
-    ),
-    "\""
-], "")).
-unescaped(piece) = if {
-    !matchesRegex(piece, "^\\\\") => piece;
-    matchesRegex(piece, "^\\\\[uU]") => character(hexValue(replaceRegex(piece, "^..", "")));
-    piece == "\\t" => "\t";
-    piece == "\\n" => "\n";
-    piece == "\\r" => "\r";
-    piece == "\\b" => character(8);
-    piece == "\\f" => character(12);
-    else => replaceRegex(piece, "^.", "")
-}.
-stringValue(raw) = {
-    ends = if(matchesRegex(raw, "^(\"\"\"|''')"), "^(\"\"\"|''')|(\"\"\"|''')$", "^.|.$").
-    inner = replaceRegex(raw, ends, "").
-    if(
-        !matchesRegex(inner, "\\\\"),
-        inner,
-        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\[\\s\\S]|[^\\\\]+")], "")
-    )
 }.
 
 # A literal that starts with a string.
