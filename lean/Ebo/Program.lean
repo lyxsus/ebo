@@ -860,7 +860,7 @@ def atKey (es : List (Value × Value)) (k : Value) : Option Value :=
 def entry (k v : Value) : Value := .record [("key", k), ("value", v)]
 
 /-- The value of an RDF term, for the terms that have a plain one. -/
-def plain : Rdf.Term → Option Value
+def plainTerm : Rdf.Term → Option Value
   | .iri s => some (.iri s)
   | _ => none
 
@@ -868,11 +868,22 @@ def plain : Rdf.Term → Option Value
 are turned into values here. -/
 def rowRecords (r : Rdf.Rows) : Reply :=
   let names : List String := r.columns.map fun c => ⟨c.data.dropWhile (· == '?')⟩
-  match r.keys.mapM fun k => (k.mapM plain).map fun vs =>
+  match r.keys.mapM fun k => (k.mapM plainTerm).map fun vs =>
       Value.record [("fields", .record (names.zip vs)),
         ("witnesses", .int (r.bag.filter fun j => decide (j = k)).length)] with
   | some out => .value (.list out)
   | none => .ask
+
+/-- `variant(schema, tag, value)`: the value must have the type of its tag. -/
+def variant (schema : Value) (tag : String) (v : Value) : Reply :=
+  match schema with
+  | .record types => match field types tag with
+    | none => .fails "unknown variant tag"
+    | some t => match hasType 64 t v with
+      | some true => .value (.record [("tag", .str tag), ("value", v)])
+      | some false => .fails "wrong type"
+      | none => .ask
+  | _ => .ask
 
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
@@ -1016,17 +1027,6 @@ def total : List Value → Value → Reply
     | .value sum => total rest sum
     | r => r
 
-/-- `variant(schema, tag, value)`: the value must have the type of its tag. -/
-def variant (schema : Value) (tag : String) (v : Value) : Reply :=
-  match schema with
-  | .record types => match field types tag with
-    | none => .fails "unknown variant tag"
-    | some t => match hasType 64 t v with
-      | some true => .value (.record [("tag", .str tag), ("value", v)])
-      | some false => .fails "wrong type"
-      | none => .ask
-  | _ => .ask
-
 /-- Whether the handlers have the labels of the schema and no others. -/
 def covers (schema : Value) (handlers : List (String × Value)) : Bool :=
   match schema with
@@ -1056,8 +1056,9 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     match item.lookup "tag", item.lookup "value" with
     | some (.str tag), some payload => match variant schema tag payload with
       | .value _ => match handlers.lookup tag with
-        | some handler => bif covers schema handlers then f handler [payload]
-            else .failed "handlers do not match the schema"
+        | some handler => match covers schema handlers with
+          | true => f handler [payload]
+          | false => .failed "handlers do not match the schema"
         | none => .failed "handlers do not match the schema"
       | r => Reply.outcome h iri args r
     | _, _ => Reply.outcome h iri args .ask
