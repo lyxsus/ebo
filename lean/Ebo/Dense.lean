@@ -411,6 +411,47 @@ def chunk (t : Tensor) (count : Int) : Reply :=
         .tensor ⟨t.dtype, front.reverse ++ [n / k],
           Cells.map (part (n / k) k i (size front.reverse)) t.cells⟩))
 
+/-- Positions to read: whole numbers from zero on. -/
+def positions : List Value → Reply ⊕ List Nat
+  | [] => .inr []
+  | .int (.ofNat n) :: rest => match positions rest with
+    | .inl r => .inl r
+    | .inr ns => .inr (n :: ns)
+  | .int _ :: _ => .inl (.fails "expected a nonnegative integer")
+  | _ => .inl .ask
+
+/-- The blocks at `ids` of each of the first `rows` groups of `n` blocks. -/
+def picked {α : Type} (block n : Nat) (ids : List Nat) : Nat → List α → List α
+  | 0, _ => []
+  | rows + 1, xs =>
+    ids.flatMap (fun i => (xs.drop (i * block)).take block) ++
+      picked block n ids rows (xs.drop (n * block))
+
+/-- `gather` from a tensor: the entries at `indices` along an axis, in that order. Above
+65,536 cells Lean does not compute it. -/
+def gather (t : Tensor) (indices : List Value) (axis : Int) : Reply :=
+  match positions indices with
+  | .inl r => r
+  | .inr ids => bif decide (axis < 0) then .fails "expected a nonnegative integer"
+    else bif size t.shape == 0 || ids.isEmpty then .ask
+    else match t.shape[axis.toNat]? with
+      | none => .fails "gather axis out of bounds"
+      | some n => bif ids.any (fun i => decide (i ≥ n)) then .fails "gather index out of bounds"
+        else
+          let rows := size (t.shape.take axis.toNat)
+          let block := size (t.shape.drop (axis.toNat + 1))
+          bif decide (rows * ids.length * block > 65536) then .ask
+          else .value (.tensor ⟨t.dtype, t.shape.set axis.toNat ids.length,
+            Cells.map (picked block n ids rows) t.cells⟩)
+
+/-- `gather` from a list of plain values. -/
+def choose (items indices : List Value) : Reply := match positions indices with
+  | .inl r => r
+  | .inr ids => bif ids.any (fun i => decide (i ≥ items.length)) then
+      .fails "gather index out of bounds"
+    else bif decide (ids.length > 4096) || !items.all Value.simple then .ask
+    else .value (.list (ids.filterMap (items[·]?)))
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -430,7 +471,7 @@ def names : List String :=
     "urn:ebo:std:nn#arange",
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
-    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:tensor#gather", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -472,6 +513,9 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#concatLast", [a, b] => concatLast a b
   | "urn:ebo:std:nn#repeatAxis", [.tensor t, .int count, .int axis] => repeatAxis t count axis
   | "urn:ebo:std:nn#chunk", [.tensor t, .int count] => chunk t count
+  | "urn:ebo:std:tensor#gather", [.tensor t, .list ids] => gather t ids 0
+  | "urn:ebo:std:tensor#gather", [.tensor t, .list ids, .int axis] => gather t ids axis
+  | "urn:ebo:std:tensor#gather", [.list items, .list ids] => choose items ids
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v

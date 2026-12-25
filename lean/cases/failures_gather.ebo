@@ -1,0 +1,8 @@
+# Entries read by position.
+...std::tensor.
+# ---
+gather([10, 20], [2]).
+# ---
+gather(tensor("Int64", [1, 2]), [0], 1).
+# ---
+gather(tensor("Int64", [1, 2]), [-1]).
