@@ -2971,7 +2971,281 @@ article .example-card h3 a:hover:after {
 .scale figcaption {
   margin-top: 24px;
 }
+/* Figures that change a copy of Ebo's grammar. */
+.grammar {
+  margin: 38px 0;
+  padding: clamp(16px, 2.6vw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--paper);
+  font-size: 16px;
+}
+/* Operators are the subject here, so none may merge into another sign. */
+.post :is(code, pre),
+.post .grammar :is(b, button, input, output, select, text, textarea) {
+  font-variant-ligatures: none;
+}
+.grammar .columns {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(22px, 3.6vw, 44px);
+}
+.grammar figcaption {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.grammar .hint,
+.grammar label,
+.grammar p > span {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.grammar button {
+  font: inherit;
+  cursor: pointer;
+}
+.grammar button:hover {
+  text-decoration: none;
+}
+.grammar ol {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.grammar li {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr) auto 34px 34px;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  cursor: grab;
+  user-select: none;
+}
+.grammar li.held {
+  position: relative;
+  z-index: 1;
+  cursor: grabbing;
+  box-shadow: 0 8px 24px #2c253d33;
+}
+.grammar li.moved {
+  border-color: var(--accent);
+}
+.grammar li.moved code {
+  color: var(--accent);
+  font-weight: 650;
+}
+.grammar .grip {
+  margin: -8px;
+  padding: 8px;
+  touch-action: none;
+  color: var(--muted);
+}
+.grammar li b {
+  font: 600 17px/1.2 var(--mono);
+  white-space: pre;
+  color: var(--ink);
+}
+.grammar li code {
+  padding: 0;
+  background: none;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.grammar li button {
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--accent);
+}
+.grammar :is(li button, .reset):disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.grammar .reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--accent);
+}
+.grammar :is(input, textarea, select) {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--bg);
+  font: 16px/1.5 var(--mono);
+}
+.grammar textarea {
+  height: auto;
+  margin-bottom: 18px;
+  resize: vertical;
+}
+.grammar .broken {
+  white-space: pre-wrap;
+}
+.grammar .fields {
+  display: grid;
+  grid-template-columns: 5.6em minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.grammar .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.grammar .chips button,
+.grammar .explicit {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--ink);
+  font: 14px/1.5 var(--mono);
+}
+.grammar .chips button:hover {
+  border-color: var(--accent);
+}
+.grammar .explicit {
+  margin-top: 16px;
+  padding: 9px 18px;
+  border: 0;
+  font: 600 15px/1.5 DMSans, sans-serif;
+  color: var(--bg);
+  background: var(--accent);
+}
+.grammar .tree {
+  display: grid;
+  place-items: center;
+  min-height: 236px;
+  margin: 14px 0;
+}
+.grammar .tree svg {
+  max-width: 100%;
+  height: auto;
+}
+.tree path {
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.tree rect {
+  fill: var(--soft);
+  stroke: var(--line);
+}
+.tree .op rect {
+  fill: var(--lavender);
+  stroke: none;
+}
+.tree text {
+  text-anchor: middle;
+  font: 600 16px var(--mono);
+  fill: var(--ink);
+}
+.tree .op text {
+  fill: #312944;
+}
+.grammar .reads,
+.grammar .answer {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  align-items: baseline;
+  margin: 10px 0 0;
+}
+.grammar .reads code {
+  padding: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+.grammar output {
+  font: 600 clamp(24px, 3vw, 34px)/1.2 var(--mono);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.grammar.failed output {
+  font: 16px/1.5 DMSans, sans-serif;
+  color: var(--tint);
+}
+.grammar pre {
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  max-height: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  overflow-x: auto;
+  font: 14px/1.6 var(--mono);
+}
+.grammar pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+}
+.grammar .added {
+  border-left: 3px solid var(--series-4);
+}
+.grammar .becomes {
+  min-height: 5.6em;
+  margin-bottom: 14px;
+}
+.light {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  min-height: 116px;
+  --glow: var(--series-4);
+}
+.light[data-state='different'] {
+  --glow: #d99a1c;
+}
+.light[data-state='broken'] {
+  --glow: #cf3f3f;
+}
+.light i {
+  flex: none;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--glow);
+  box-shadow: 0 0 34px var(--glow);
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.light b {
+  font: 500 28px/1.15 var(--serif);
+  color: var(--ink);
+}
+.light p {
+  margin: 4px 0 0;
+}
+.grammar :is(.tree, .reads code, output, .becomes, .light i) {
+  transition: opacity 0.2s 0.15s;
+}
+.grammar.busy :is(.tree, .reads code, output, .becomes, .light i) {
+  opacity: 0.45;
+}
 @media (max-width: 820px) {
+  .grammar .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .overture {
     --row: minmax(0, 1.75fr) 1.8em minmax(0, 1fr);
   }

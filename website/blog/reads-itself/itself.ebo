@@ -1,0 +1,25 @@
+# Let the parser beside this file read its own source.
+...std::prelude.
+...std::collections.
+...std::text.
+{ parse } = src::parser.
+{ grouped, written } = src::write.
+
+source = "x = 1.".
+
+p = parse(source, "Program").
+
+shape(n) = join([n::node, "(", join(map(shape, n::kids), ""), ")"], "").
+
+errors = [
+    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics if p::raw[d::token] < count(p::tokens)
+].
+reading = (
+    tokens: count(p::tokens),
+    count: count(p::diagnostics),
+    errors: errors,
+    shape: shape(p::root)
+).
+
+# The same source with every group written out.
+explicit = written(p, grouped, true, p::root).

@@ -1,0 +1,38 @@
+# Write a parsed text back. `each` says how to write an operator between two
+# sides, and everything else keeps the words and spaces of its source. `bare`
+# is for writing every group out. It drops the parentheses that `grouped` adds
+# itself and puts some around a sign such as - or !.
+...std::prelude.
+...std::collections.
+...std::text.
+
+pub word(p, n) = p::tokens[p::raw[n::at]]::text.
+
+pub written(p, each, bare, n) = {
+    start(x) = if(x::node == "", p::raw[x::at], start(x::kids[0])).
+    end(x) = if(x::node == "", p::raw[x::at] + 1, end(x::kids[count(x::kids) - 1])).
+    between(a, b) = join(
+        [p::tokens[i]::text for i in std::nn::arange(end(a), start(b), 1)],
+        ""
+    ).
+    write(x) = if {
+        x::node == "" => word(p, x);
+        count(x::kids) == 0 => "";
+        bare & x::node == "Group" & count(x::kids) == 3 & x::kids[1]::node == "Binary" =>
+            write(x::kids[1]);
+        bare & x::node == "Unary" => join(["(", write(x::kids[0]), write(x::kids[1]), ")"], "");
+        x::node == "Binary" => each(word(p, x::kids[1]), write(x::kids[0]), write(x::kids[2]));
+        else => {
+            kids = [k for k in x::kids if k::node == "" | count(k::kids) > 0].
+            piece(i) = join(
+                [if(i == 0, "", between(kids[i - 1], kids[i])), write(kids[i])],
+                ""
+            ).
+            join([piece(i) for i in std::nn::arange(0, count(kids), 1)], "")
+        }
+    }.
+    write(n)
+}.
+
+# Parentheses around every operator leave nothing for a rank to decide.
+pub grouped(op, left, right) = join(["(", left, " ", op, " ", right, ")"], "").

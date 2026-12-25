@@ -1,0 +1,28 @@
+# Read a program that uses a new operator and write it as ordinary Ebo.
+...std::prelude.
+...std::collections.
+...std::text.
+{ parse } = src::parser.
+{ written } = src::write.
+
+symbol = "|>".
+
+meaning(left, right) = join([right, "(", left, ")"], "").
+
+source = "[1, 2, 3] |> sum.".
+
+each(op, left, right) = if(
+    op == symbol,
+    meaning(left, right),
+    join([left, " ", op, " ", right], "")
+).
+
+p = parse(source, "Program").
+errors = [
+    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics if p::raw[d::token] < count(p::tokens)
+].
+result = (
+    count: count(p::diagnostics),
+    errors: errors,
+    text: if(count(p::diagnostics) > 0, "", written(p, each, false, p::root))
+).

@@ -2,6 +2,8 @@ import { version } from './assets.mjs'
 import { builtins } from './builtins.mjs'
 import { find } from './search.mjs'
 import { chart, figures, graph, posts, readPost } from './blog.mjs'
+import { job, meanings, move, operator, plain, ranked, ranks, selfMoves, starts } from './grammar.mjs'
+import { calculate, files as grammarFiles, run } from './grammar-build.mjs'
 import { scenes } from './visual-programs.mjs'
 import { tryEdit } from './example-edits.mjs'
 import { expectedError } from './tours.mjs'
@@ -92,6 +94,37 @@ assert.match(graph('digraph { a -> b }').drawing, /^<svg[\s\S]*class="edge"/)
 await assert.rejects(figures('test', '```chart\n{}\n```'), /write a caption/)
 await assert.rejects(figures('test', '```graph Arrows\ndigraph { a -> }\n```'), /graph "Arrows"/)
 console.log('Blog headers, drafts and figures checked')
+
+// The figures that change copies of Ebo's lexer and parser.
+{
+  const base = ranks(grammarFiles['parser.ebo'])
+  assert.equal(ranked(grammarFiles['parser.ebo'], base), grammarFiles['parser.ebo'])
+  const read = async (parser, source, select = 'reading') =>
+    (await run(job({ ...grammarFiles, 'parser.ebo': parser }, 'itself.ebo', { source: JSON.stringify(source) }, select))).value
+  const original = grammarFiles['parser.ebo']
+  const same = (await read(original, original)).shape
+  const explicit = await read(original, original, 'explicit')
+  const written = (await read(original, explicit)).shape
+  const states = []
+  for (const [, kind, below] of selfMoves) {
+    const at = (rows, k) => rows.findIndex((r) => r.kind === k)
+    const parser = ranked(original, move(base, at(base, kind), at(base.filter((r) => r.kind !== kind), below), base))
+    const now = await read(parser, parser)
+    states.push(now.count ? 'broken' : now.shape === same ? 'same' : 'different')
+    assert.equal((await read(parser, explicit)).shape, written, kind)
+  }
+  assert.deepEqual(states, ['same', 'broken', 'different'])
+  const star = ranked(original, move(base, 5, 4, base))
+  const { value } = await run(job({ ...grammarFiles, 'parser.ebo': star }, 'tree.ebo', { source: '"2 + 3 * 4"' }))
+  assert.equal(await calculate(value.text), '20')
+  for (const [key, answer] of Object.entries({ apply: '12', remainder: '3', max: '7', both: '[1, 2, 3, 4]' })) {
+    const { symbol, rank, source } = starts[key]
+    const values = { symbol: JSON.stringify(symbol), meaning: meanings[key].ebo, source: JSON.stringify(source) }
+    const { value } = await run(job(operator(grammarFiles, symbol, rank).files, 'dialect.ebo', values))
+    assert.equal((await run(plain(value.text))).output, answer, key)
+  }
+  console.log('Changed copies of the parser checked')
+}
 
 for (const name of Object.keys(scenes))
   assert(read('visuals.html').includes('data-scene="' + name + '"'))

@@ -24,6 +24,7 @@ import { pictures } from './diagrams.mjs'
 import { scenes } from './visual-programs.mjs'
 import { esc, library } from './library.mjs'
 import { posts, figures, isFigure, listing } from './blog.mjs'
+import { grammar } from './grammar-build.mjs'
 const read = (p) => readFileSync(p, 'utf8')
 const out = (p, s) => writeFileSync('dist/' + p, s)
 const github = 'https://github.com/lyxsus/ebo'
@@ -119,6 +120,7 @@ function resolveLinks(html, path) {
 }
 function shell(key, title, body, description) {
   const hasViz = body.includes('data-scene=')
+  const hasGrammar = body.includes('data-grammar=')
   const hasEditors = body.includes('data-program=') || key === 'playground'
   const nav = (url, label, show) =>
     `<a class="nav-${url}" href="${url}.html"${show ? ' aria-current="page"' : ''}>${label}</a>`
@@ -135,6 +137,7 @@ function shell(key, title, body, description) {
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="visuals.css">
 ${hasViz ? '<script defer src="visual-data.js"></script>' : ''}
 <script defer src="app.js"></script>
+${hasGrammar ? '<script defer src="grammar.js"></script>' : ''}
 ${analytics}
 ${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground' ? '<script defer src="lessons.js"></script>' : '') + '<script defer src="play.js"></script>' : ''}
 </head>
@@ -319,8 +322,13 @@ Build the CLI`,
   out(key + '.html', shell(key, title, article, description))
 }
 for (const page of book) render(page)
-for (const post of blog)
+for (const post of blog) {
+  for (const [mark, kind] of post.markdown.matchAll(/<!--grammar:(\w+)-->/g)) {
+    const figure = await grammar(kind)
+    post.markdown = post.markdown.replace(mark, () => figure)
+  }
   render({ key: post.key, label: post.title, shelf: 'Blog', post, figure: await figures(post.key, post.markdown) })
+}
 if (blog.length) {
   index.push(['blog', 'Blog', [['main', 'Blog', blog.map((p) => p.title + '. ' + p.summary).join(' ')]], 'Blog'])
   out('blog.html', shell('blog', 'Blog', listing(blog), 'Articles about Ebo, with programs you can run on the page.'))
@@ -372,7 +380,8 @@ out(
   ),
 )
 buildSync({
-  entryPoints: ['app.js', 'worker.js', 'lsp-worker.js', 'play.js'],
+  entryPoints: ['app.js', 'worker.js', 'lsp-worker.js', 'play.js', 'grammar.js'],
+  loader: { '.ebo': 'text' },
   bundle: true,
   minify: true,
   outdir: 'dist',

@@ -1,0 +1,30 @@
+# Read an expression with the parser beside this file and show how it is grouped.
+...std::prelude.
+...std::collections.
+{ parse } = src::parser.
+{ grouped, word, written } = src::write.
+
+source = "2 + 3 * 4".
+
+p = parse(source, "Expression").
+
+tree(n) = if {
+    n::node == "Binary" => (
+        op: word(p, n::kids[1]),
+        sides: [tree(n::kids[0]), tree(n::kids[2])]
+    );
+    (n::node == "Root" | n::node == "Group") & count(n::kids) == 1 => tree(n::kids[0]);
+    n::node == "Group" & count(n::kids) == 3 => tree(n::kids[1]);
+    else => (op: written(p, grouped, true, n), sides: [])
+}.
+
+errors = [d::message for d in p::diagnostics].
+result = if(
+    count(errors) > 0,
+    (errors: errors, text: "", tree: (op: "", sides: [])),
+    (
+        errors: errors,
+        text: written(p, grouped, true, p::root),
+        tree: tree(p::root)
+    )
+).

@@ -44,6 +44,11 @@ leave them out. Give a graph node or edge `class="strong"` to stress it.
 Text, code and figures share one column. Give an HTML element the class
 `breakout` to let it use the full width of the page.
 
+`<!--grammar:rank-->`, `<!--grammar:operator-->` and `<!--grammar:self-->` place the
+figures of `ebo-reads-itself.md`, in which a reader changes a copy of Ebo's
+parser. Their code is in `grammar.mjs` and `grammar.js`, and the Ebo programs that
+they run are in `blog/reads-itself/`.
+
 A chart can read a file next to the post with `"data": {"url": "results.csv"}`.
 Images work the same way. Put `plot.png` in this folder and write
 `![What it shows](blog/plot.png)`. HTML and the

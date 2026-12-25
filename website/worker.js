@@ -24,12 +24,19 @@ async function evaluate(module, data) {
   return report
 }
 
+// A worker that answers more than once compiles Ebo only the first time.
+let compiled
+async function load() {
+  const res = await fetch('ebo.wasm' + self.location.search)
+  if (!res.ok) throw Error('Could not load Ebo (' + res.status + ')')
+  return WebAssembly.compile(await res.arrayBuffer())
+}
+
 self.onmessage = async ({ data }) => {
   let running = false
   try {
-    const res = await fetch('ebo.wasm' + self.location.search)
-    if (!res.ok) throw Error('Could not load Ebo (' + res.status + ')')
-    const module = await WebAssembly.compile(await res.arrayBuffer())
+    compiled ??= load()
+    const module = await compiled
     running = true
     self.postMessage({ started: true })
     let report = await evaluate(module, data)
@@ -40,6 +47,7 @@ self.onmessage = async ({ data }) => {
     }
     self.postMessage(report)
   } catch (e) {
+    if (!running) compiled = undefined
     self.postMessage({ error: running ? e.message : 'Could not initialize Ebo: ' + e.message })
   }
 }
