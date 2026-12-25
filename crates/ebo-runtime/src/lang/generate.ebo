@@ -14,6 +14,7 @@ pub resume(step, ok, answer) = follow(step, ok, answer).
 MOST = 9223372036854775807.
 CHUNK = 64.
 CONSTRAINTS = ["--choices", "--record"].
+DEVICES = ["cpu", "auto", "metal"].
 NO_CONSTRAINT = (flag: "", text: "").
 
 # Ask for a number as the option's type reads it, or null.
@@ -141,11 +142,11 @@ flagValue(s, flag, value) = if {
         fail("--choices and --record exclude each other"),
         keep(s, "constraint", (flag: flag, text: value))
     );
-    flag == "--device" => if {
-        value == "metal" => keep(s, "metal", true);
-        value == "cpu" => keep(s, "metal", false);
-        else => fail("expected cpu or metal")
-    };
+    flag == "--device" => if(
+        value in DEVICES,
+        keep(s, "device", value),
+        fail("expected cpu, auto or metal")
+    );
     flag == "--temperature" => number("f32", value, s, temperatureRead);
     flag == "--top-p" => number("f32", value, s, topPRead);
     flag == "--top-k" => number("i64", value, s, topKRead);
@@ -194,7 +195,7 @@ defaulted(s, one) = {
                 fusion: !given(s::o, "--no-fusion"),
                 cached: given(s::o, "--kv-cache"),
                 chunk: option(s::o, "chunk", null()),
-                metal: option(s::o, "metal", false),
+                requested: option(s::o, "device", "auto"),
                 sample: given(s::o, "sample"),
                 constraint: option(s::o, "constraint", NO_CONSTRAINT),
                 temp: temp,
@@ -204,13 +205,19 @@ defaulted(s, one) = {
                 trace: trace,
                 output: if(count(rest) == 0, null(), rest[1])
             ).
-            if(
-                s::prompt,
-                ask("encode", s::input, o, tokens),
-                try("tokenIds", s::input, o, tokens, badIds)
-            )
+            ask("selectDevice", o::requested, o, deviceChosen)
         }
     }
+}.
+
+# Only the choice of a device may fall back, before anything runs on it.
+deviceChosen(o, found) = {
+    chosen = (...o, metal: found[0] == "metal", fallback: found[1]).
+    if(
+        chosen::prompt,
+        ask("encode", chosen::input, chosen, tokens),
+        try("tokenIds", chosen::input, chosen, tokens, badIds)
+    )
 }.
 
 badIds(o, message) = fail(concat("expected JSON token IDs: ", message)).
@@ -530,10 +537,12 @@ reported(d, text) = {
     report = object([
         ["choice", if(record, "", answer)],
         ["device", toJson(if(o::metal, "metal", "cpu"))],
+        ["fallback", toJson(o::fallback)],
         ["generated", toJson(d::generated)],
         ["plan", plan],
         ["precision", toJson("Float32")],
         ["record", if(record, answer, "")],
+        ["requestedDevice", toJson(o::requested)],
         ["sampling", if(o::sample, sampling, "")],
         ["text", if(isNull(text), "", toJson(text))],
         ["tokens", toJson(d::tokens)]
@@ -637,11 +646,11 @@ chatValue(c, flag, value) = if {
         chatKeep(c, "constraint", (flag: flag, text: value))
     );
     flag == "--system" => chatKeep(c, "system", value);
-    flag == "--device" => if {
-        value == "metal" => chatKeep(c, "metal", true);
-        value == "cpu" => chatKeep(c, "metal", false);
-        else => fail("expected cpu or metal")
-    };
+    flag == "--device" => if(
+        value in DEVICES,
+        chatKeep(c, "device", value),
+        fail("expected cpu, auto or metal")
+    );
     flag == "--max-tokens" => number("usize", value, (c: c, flag: flag, name: "maxTokens"), chatNumber);
     flag == "--context" => number("usize", value, (c: c, flag: flag, name: "context"), chatNumber);
     flag == "--top-k" => number("i64", value, (c: c, flag: flag, name: "k"), chatNumber);
@@ -686,7 +695,7 @@ chatChecked(c) = {
                 config: s::config,
                 defaults: s::defaults,
                 program: option(o, "program", null()),
-                metal: option(o, "metal", null()),
+                device: option(o, "device", "auto"),
                 system: option(o, "system", null()),
                 think: think,
                 stats: given(o, "stats"),
@@ -818,15 +827,30 @@ terminal(c, found) = {
         need: c::need,
         # The context option bounds the positions that the model has.
         limit: if(c::limit > c::o::context, c::o::context, c::limit),
-        terminal: found[0],
-        mac: found[1]
+        terminal: found
     ).
+    ask("selectDevice", c::o::device, d, chatDevice)
+}.
+
+chatDevice(d, found) = {
+    chosen = (...d, metal: found[0] == "metal").
     if(
-        found[0],
-        ask("warn", concat("Loading ", c::o::root), d, chatLoad),
-        chatLoad(d, null())
+        isNull(found[1]),
+        announced(chosen, null()),
+        ask(
+            "warn",
+            concat("Device auto → CPU · fallback: ", found[1]),
+            chosen,
+            announced
+        )
     )
 }.
+
+announced(d, nothing) = if(
+    d::terminal,
+    ask("warn", concat("Loading ", d::o::root), d, chatLoad),
+    chatLoad(d, null())
+).
 chatLoad(d, nothing) = ask("checkpoint", d::o::root, d, chatLoaded).
 
 opening(o) = if(
@@ -1000,7 +1024,7 @@ run(r, tokens, predict, next) = {
                 seed: if(seed > MOST, seed - MOST - 1, seed)
             ),
             allowed: if(isNull(r::cursor), null(), choices::allowed(d::ch, r::cursor)),
-            metal: if(isNull(o::metal), d::mac, o::metal),
+            metal: d::metal,
             name: if {
                 predict => "eboNextId";
                 d::hidden => "hidden";
@@ -1234,7 +1258,8 @@ timed(g, now) = ask(
         steps: g::steps,
         time: now - g::begin,
         context: count(g::r::fed),
-        limit: g::r::t::d::limit
+        limit: g::r::t::d::limit,
+        device: if(g::r::t::d::metal, "Metal", "Cpu")
     ),
     g,
     remembered

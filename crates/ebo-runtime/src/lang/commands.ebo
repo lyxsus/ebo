@@ -64,7 +64,7 @@ COMMANDS = [
             ["--offline", "Use only local files and the package cache"],
             ["--allow-network", "Allow supported network dependencies"],
             ["--allow-net", "Let the program make HTTP requests"],
-            ["--device cpu|auto|metal", "Choose where arrays are computed"],
+            ["--device cpu|auto|metal", "Choose where arrays are computed (default auto)"],
             ["--model FILE", "Supply a scorer"],
             ["--live-ranker FILE", "Rank eligible cards with a model"],
             ["--allow-backward ROUTE", "Allow gradients for one route, with --model"],
@@ -140,7 +140,7 @@ COMMANDS = [
     ),
     (
         path: "chat",
-        usage: "CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--choices JSON|@FILE | --record JSON|@FILE] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]",
+        usage: "CHECKPOINT [--program FILE] [--device cpu|auto|metal] [--system TEXT] [--think] [--choices JSON|@FILE | --record JSON|@FILE] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]",
         about: "Talk to a local model",
         options: []
     ),
@@ -506,7 +506,7 @@ COMMANDS = [
     ),
     (
         path: "model generate",
-        usage: "PROGRAM CHECKPOINT JSON_IDS|--prompt TEXT --steps N [--choices JSON|@FILE | --record JSON|@FILE] [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]",
+        usage: "PROGRAM CHECKPOINT JSON_IDS|--prompt TEXT --steps N [--choices JSON|@FILE | --record JSON|@FILE] [--device cpu|auto|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]",
         about: "Generate text from a local checkpoint",
         options: []
     ),

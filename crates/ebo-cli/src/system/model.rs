@@ -11,6 +11,7 @@ use crate::{
 };
 use ebo_binary::{Archive, Bytes, Tensor};
 use ebo_modules::{Program, Source};
+use ebo_runtime::neural::device::Device;
 use ebo_runtime::{
     lang::{Host, Tool},
     program::{Engine, KvCache, Value, weights::ModelCache},
@@ -617,11 +618,24 @@ impl Host for Model {
             }
             "micros" => Value::Integer(self.started.elapsed().as_micros() as i64),
             "terminal" => {
-                let both = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+                Value::Bool(std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
+            }
+            // The chosen device and, after a fallback, why.
+            "selectDevice" => {
+                let requested = crate::modules::device(word(&value)?)?;
+                let (selected, fallback) =
+                    crate::modules::select_device(requested, ebo_runtime::program::probe_metal)?;
+                let selected = if selected == Device::Metal {
+                    "metal"
+                } else {
+                    "cpu"
+                };
                 list(
-                    [both, cfg!(target_os = "macos")]
-                        .into_iter()
-                        .map(Value::Bool),
+                    [
+                        Value::String(selected.into()),
+                        fallback.map_or(Value::Null, |why| Value::String(why.into())),
+                    ]
+                    .into_iter(),
                 )
             }
             "writeError" => {
@@ -635,8 +649,11 @@ impl Host for Model {
                 let first = first? as f64 / 1e6;
                 let rate = steps? as f64 / (time? as f64 / 1e6).max(1e-9);
                 eprintln!(
-                    "[{} tokens, first after {first:.2} s, then {rate:.1} tokens/s, context {}/{}]",
-                    tokens?, context?, limit?
+                    "[{} tokens, first after {first:.2} s, then {rate:.1} tokens/s, context {}/{}, device {}]",
+                    tokens?,
+                    context?,
+                    limit?,
+                    word(field(&value, "device")?)?
                 );
                 Value::Null
             }

@@ -260,6 +260,10 @@ impl Engine<'_> {
         Ok(())
     }
 }
+/// Whether matrix products can run on Metal, and why not.
+pub fn probe_metal() -> std::result::Result<(), String> {
+    dense(&[1.], &[1.], &mut [0.], 1, false).map(|_| ())
+}
 fn matmul(a: &Array, b: &Array, metal: bool) -> Result<Array> {
     #[cfg(feature = "decoder-profile")]
     let _matmul = crate::decoder_profile::span("matmul", 0);

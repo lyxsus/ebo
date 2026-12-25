@@ -141,6 +141,8 @@ q = quantizedWeight(w::"proj.weight", w::"proj.scales",
     offsets: w::"proj.biases", groupSize: 32).
 ```
 
+Native `ebo model generate` and `ebo chat` default to Auto: they use Metal where available or report a CPU fallback. Pin `--device cpu` for comparable benchmarks.
+
 ## Talk to a local model
 
 `ebo chat` keeps a model loaded and prints each reply as it is written. Set `QWEN` to a Qwen3 checkpoint directory on your computer.

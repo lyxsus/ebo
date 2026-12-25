@@ -108,7 +108,7 @@ mod tensor;
 pub mod training;
 mod transformer;
 pub mod weights;
-pub use transformer::{KvCache, quantize_rows};
+pub use transformer::{KvCache, probe_metal, quantize_rows};
 mod typing;
 
 use crate::{
