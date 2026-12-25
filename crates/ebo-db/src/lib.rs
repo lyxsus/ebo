@@ -22,6 +22,7 @@ mod plan;
 mod reason;
 mod server;
 mod sparql;
+mod values;
 mod why;
 
 #[doc(hidden)]

@@ -1,10 +1,16 @@
-//! The SPARQL 1.1 protocol over HTTP, at /sparql.
+//! The server's side of the SPARQL protocol: sockets, threads and the engine.
+//! `handle` of `lang/database.ebo` says what each request gets.
 use crate::sparql::{Query, algebra::QueryDataset};
 use crate::{
     R,
     disk::Disk,
     engine::{Code, Engine},
     exec,
+    values::{field, flag, list, record, text, word, words},
+};
+use ebo_runtime::{
+    lang::{Host, Tool},
+    program::Value,
 };
 use oxrdfio::RdfFormat;
 use sparesults::QueryResultsFormat;
@@ -14,7 +20,7 @@ use std::{
     sync::{Arc, mpsc::Sender},
     time::Instant,
 };
-use tiny_http::{Header, Method, Request, Response, Server};
+use tiny_http::{Header, Request, Response, Server};
 
 pub struct Options {
     pub port: u16,
@@ -49,13 +55,18 @@ pub fn serve(code: &Code, dir: &Path, options: Options) -> R<()> {
         .map(|_| {
             let (server, engine, options) = (server.clone(), engine.clone(), options.clone());
             let upkeep = upkeep.clone();
-            std::thread::spawn(move || {
-                while let Ok(request) = server.recv() {
-                    handle(request, &engine, &upkeep, &options, address.port());
-                }
-            })
+            // The program of a request may recurse deeper than a thread's
+            // usual stack.
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn(move || {
+                    let tool = Tool::named("database");
+                    while let Ok(request) = server.recv() {
+                        handle(request, &tool, &engine, &upkeep, &options, address.port());
+                    }
+                })
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     for t in threads {
         let _ = t.join();
     }
@@ -67,17 +78,118 @@ pub fn summary(engine: &Engine) -> R<serde_json::Value> {
     engine.run(move |session| session.summary(&version))
 }
 
-struct Reply {
-    status: u16,
-    media: &'static str,
+/// One request while the program decides about it.
+struct Exchange<'a> {
+    request: &'a mut Request,
+    engine: &'a Engine,
+    upkeep: &'a Sender<()>,
+    options: &'a Options,
+    base: Option<String>,
+    query: Option<Query>,
+    dataset: Option<QueryDataset>,
+    /// What answers a query.
     body: Vec<u8>,
 }
-fn error(status: u16, message: impl ToString) -> Reply {
-    Reply {
-        status,
-        media: "text/plain; charset=utf-8",
-        body: format!("{}\n", message.to_string()).into_bytes(),
+
+impl Exchange<'_> {
+    fn run(&mut self, primitive: &str, value: &Value) -> R<Value> {
+        Ok(match primitive {
+            // Other programs may have committed since the last request.
+            "refresh" => {
+                if self.engine.refresh()? {
+                    let _ = self.upkeep.send(());
+                }
+                Value::Null
+            }
+            "served" => text(summary(self.engine)?.to_string()),
+            "form" => list(
+                url::form_urlencoded::parse(word(value)?.as_bytes())
+                    .map(|(k, v)| list([text(k), text(v)].into_iter())),
+            ),
+            // Null for a body that is too long or not UTF-8.
+            "body" => {
+                let mut body = String::new();
+                let read = self
+                    .request
+                    .as_reader()
+                    .take(LIMIT + 1)
+                    .read_to_string(&mut body);
+                if read.is_err() || body.len() as u64 > LIMIT {
+                    Value::Null
+                } else {
+                    text(body)
+                }
+            }
+            "prepare" => {
+                let base = word(field(value, "base")?)?;
+                self.query = Some(exec::parse(word(field(value, "text")?)?, Some(base))?);
+                self.base = Some(base.to_owned());
+                Value::Null
+            }
+            "dataset" => {
+                self.dataset = dataset(
+                    &words(field(value, "default")?)?,
+                    &words(field(value, "named")?)?,
+                )?;
+                Value::Null
+            }
+            "update" => {
+                let chosen = dataset(
+                    &words(field(value, "default")?)?,
+                    &words(field(value, "named")?)?,
+                )?;
+                exec::update(
+                    self.engine,
+                    word(field(value, "text")?)?,
+                    Some(word(field(value, "base")?)?),
+                    chosen,
+                    self.options.union,
+                )?;
+                let _ = self.upkeep.send(());
+                Value::Null
+            }
+            "answer" => {
+                let wanted = wanted(
+                    &words(field(value, "rows")?)?,
+                    &words(field(value, "graphs")?)?,
+                );
+                let query = self.query.take().ok_or("no query")?;
+                let dataset = self.dataset.take();
+                let scope = exec::Scope {
+                    union: self.options.union,
+                    stated: flag(value, "stated")?,
+                };
+                let version = self.engine.version();
+                let (media, body) = self.engine.run(move |session| {
+                    exec::query(session, &version, &query, dataset, scope, wanted)
+                })?;
+                self.body = body;
+                record([("media", text(media)), ("body", Value::Null)])
+            }
+            _ => return Err(format!("unknown primitive {primitive}").into()),
+        })
     }
+}
+
+impl Host for Exchange<'_> {
+    fn perform(&mut self, primitive: &str, value: Value) -> Result<Value, String> {
+        self.run(primitive, &value).map_err(|e| e.to_string())
+    }
+}
+
+/// The first type of each kind that can be written.
+fn wanted(rows: &[String], graphs: &[String]) -> exec::Wanted {
+    let mut wanted = exec::Wanted::default();
+    if let Some(f) = rows
+        .iter()
+        .find_map(|t| QueryResultsFormat::from_media_type(t))
+    {
+        wanted.rows = f;
+    }
+    if let Some(f) = graphs.iter().find_map(|t| RdfFormat::from_media_type(t)) {
+        wanted.graph = f;
+    }
+    wanted
 }
 
 fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -88,34 +200,71 @@ fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
         .map(|h| h.value.as_str())
 }
 
-/// The first type the client lists that can be written.
-fn wanted(accept: &str) -> exec::Wanted {
-    let mut wanted = exec::Wanted::default();
-    let types = || accept.split(',').filter_map(|t| t.split(';').next());
-    if let Some(f) = types().find_map(|t| QueryResultsFormat::from_media_type(t.trim())) {
-        wanted.rows = f;
-    }
-    if let Some(f) = types().find_map(|t| {
-        let t = t.trim();
-        // Generic types name a results format, not a graph format.
-        (!["application/json", "application/xml", "text/plain"].contains(&t))
-            .then(|| RdfFormat::from_media_type(t))
-            .flatten()
-    }) {
-        wanted.graph = f;
-    }
-    wanted
+struct Reply {
+    status: u16,
+    media: String,
+    body: Vec<u8>,
+}
+
+fn respond(
+    request: &mut Request,
+    tool: &Tool,
+    engine: &Engine,
+    upkeep: &Sender<()>,
+    options: &Options,
+    port: u16,
+) -> R<Reply> {
+    let said = |name| header(request, name).map_or(Value::Null, text);
+    let asked = record([
+        ("method", text(request.method().to_string())),
+        ("url", text(request.url())),
+        ("host", said("Host")),
+        ("content", said("Content-Type")),
+        ("accept", said("Accept")),
+        ("origin", Value::Bool(header(request, "Origin").is_some())),
+    ]);
+    let chosen = record([
+        ("port", Value::Integer(port.into())),
+        ("writable", Value::Bool(options.writable)),
+    ]);
+    let mut exchange = Exchange {
+        request,
+        engine,
+        upkeep,
+        options,
+        base: None,
+        query: None,
+        dataset: None,
+        body: vec![],
+    };
+    let reply = tool.run("handle", vec![asked, chosen], &mut exchange)?;
+    Ok(Reply {
+        status: u16::try_from(crate::values::number(field(&reply, "status")?)?)?,
+        media: word(field(&reply, "media")?)?.to_owned(),
+        body: match field(&reply, "body")? {
+            Value::Null => exchange.body,
+            body => word(body)?.as_bytes().to_vec(),
+        },
+    })
 }
 
 fn handle(
     mut request: Request,
+    tool: &Tool,
     engine: &Engine,
     upkeep: &Sender<()>,
     options: &Options,
     port: u16,
 ) {
     let start = Instant::now();
-    let reply = respond(&mut request, engine, upkeep, options, port);
+    let reply = respond(&mut request, tool, engine, upkeep, options, port).unwrap_or_else(|e| {
+        eprintln!("ebo-db: {e}");
+        Reply {
+            status: 500,
+            media: "text/plain; charset=utf-8".into(),
+            body: format!("{e}\n").into_bytes(),
+        }
+    });
     eprintln!(
         "{} {} {} bytes {:.1} ms",
         request.method(),
@@ -124,144 +273,19 @@ fn handle(
         start.elapsed().as_secs_f64() * 1000.0
     );
     let response = Response::from_data(reply.body).with_status_code(reply.status);
-    let response = match Header::from_bytes("Content-Type", reply.media) {
+    let response = match Header::from_bytes("Content-Type", reply.media.as_bytes()) {
         Ok(h) => response.with_header(h),
         Err(()) => response,
     };
     let _ = request.respond(response);
 }
 
-fn respond(
-    request: &mut Request,
-    engine: &Engine,
-    upkeep: &Sender<()>,
-    options: &Options,
-    port: u16,
-) -> Reply {
-    // A web page that reaches this server under another name is refused.
-    let host = header(request, "Host").unwrap_or("");
-    if ![format!("127.0.0.1:{port}"), format!("localhost:{port}")].contains(&host.to_owned()) {
-        return error(403, "unexpected Host header");
-    }
-    // Other programs may have committed since the last request.
-    match engine.refresh() {
-        Ok(true) => drop(upkeep.send(())),
-        Ok(false) => {}
-        Err(e) => return error(500, e),
-    }
-    let url = request.url().to_owned();
-    let (path, search) = url.split_once('?').unwrap_or((&url, ""));
-    if path == "/" && *request.method() == Method::Get {
-        return match summary(engine) {
-            Ok(found) => Reply {
-                status: 200,
-                media: "application/json",
-                body: format!("{found}\n").into_bytes(),
-            },
-            Err(e) => error(500, e),
-        };
-    }
-    // The endpoint is the base of a request that names none.
-    let base = format!("http://{host}{path}");
-    if path != "/sparql" {
-        return error(404, "the endpoint is /sparql");
-    }
-    let content = header(request, "Content-Type")
-        .and_then(|h| h.split(';').next())
-        .unwrap_or("")
-        .trim()
-        .to_owned();
-    let wanted = wanted(header(request, "Accept").unwrap_or(""));
-    let origin = header(request, "Origin").is_some();
-    let mut params: Vec<(String, String)> = url::form_urlencoded::parse(search.as_bytes())
-        .into_owned()
-        .collect();
-    let mut body = String::new();
-    if *request.method() == Method::Post {
-        let read = request
-            .as_reader()
-            .take(LIMIT + 1)
-            .read_to_string(&mut body);
-        if read.is_err() || body.len() as u64 > LIMIT {
-            return error(400, "expected at most 16 MiB of UTF-8");
-        }
-        match content.as_str() {
-            "application/sparql-query" => params.push(("query".into(), body)),
-            "application/sparql-update" => params.push(("update".into(), body)),
-            "application/x-www-form-urlencoded" => {
-                params.extend(url::form_urlencoded::parse(body.as_bytes()).into_owned());
-            }
-            _ => return error(415, "unsupported content type"),
-        }
-    } else if *request.method() != Method::Get {
-        return error(405, "use GET or POST");
-    }
-    let value = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v);
-    let asked = |(k, _): &&(String, String)| k == "query" || k == "update";
-    if params.iter().filter(asked).count() > 1 {
-        return error(400, "expected one query or one update");
-    }
-    if let Some(text) = value("update") {
-        if !options.writable {
-            return error(403, "start the server with --writable to allow updates");
-        }
-        if origin || *request.method() != Method::Post {
-            return error(403, "updates are not accepted from web pages");
-        }
-        let chosen = match dataset(&params, "using-graph-uri", "using-named-graph-uri") {
-            Ok(d) => d,
-            Err(e) => return error(400, e),
-        };
-        return match exec::update(engine, text, Some(&base), chosen, options.union) {
-            Ok(()) => {
-                let _ = upkeep.send(());
-                Reply {
-                    status: 204,
-                    media: "text/plain",
-                    body: vec![],
-                }
-            }
-            Err(e) => error(400, e),
-        };
-    }
-    let Some(text) = value("query") else {
-        return error(400, "expected a query");
-    };
-    let query: Query = match exec::parse(text, Some(&base)) {
-        Ok(q) => q,
-        Err(e) => return error(400, e),
-    };
-    let dataset = match dataset(&params, "default-graph-uri", "named-graph-uri") {
-        Ok(d) => d,
-        Err(e) => return error(400, e),
-    };
-    let version = engine.version();
-    let scope = exec::Scope {
-        union: options.union,
-        stated: match value("inference").map(String::as_str) {
-            None | Some("true") => false,
-            Some("false") => true,
-            Some(_) => return error(400, "inference is true or false"),
-        },
-    };
-    match engine.run(move |session| exec::query(session, &version, &query, dataset, scope, wanted))
-    {
-        Ok((media, body)) => Reply {
-            status: 200,
-            media,
-            body,
-        },
-        Err(e) => error(400, e),
-    }
-}
-
 /// The dataset that protocol parameters choose, which replaces the query's own.
-fn dataset(params: &[(String, String)], default: &str, named: &str) -> R<Option<QueryDataset>> {
-    let graphs = |name: &str| {
-        params
+fn dataset(default: &[String], named: &[String]) -> R<Option<QueryDataset>> {
+    let graphs = |names: &[String]| {
+        names
             .iter()
-            .filter(|(k, _)| k == name)
-            .map(|(_, v)| oxrdf::NamedNode::new(v.as_str()))
+            .map(|v| oxrdf::NamedNode::new(v.as_str()))
             .collect::<Result<Vec<_>, _>>()
     };
     let (default, named) = (graphs(default)?, graphs(named)?);
