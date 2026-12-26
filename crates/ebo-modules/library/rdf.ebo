@@ -96,7 +96,7 @@ ebo:: = <urn:ebo:doc:>.
     dcterms::isPartOf <urn:ebo:std:rdf>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
     ebo::signature "graphEntries(data) → List";
-    ebo::example <urn:ebo:example:data/sources>
+    ebo::example <urn:ebo:example:reasoning/terms>
 }.
 
 <urn:ebo:std:rdf#termComponents>: ebo::Function {
@@ -105,7 +105,7 @@ ebo:: = <urn:ebo:doc:>.
     dcterms::isPartOf <urn:ebo:std:rdf>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
     ebo::signature "termComponents(term) → Record";
-    ebo::example <urn:ebo:example:data/sources>
+    ebo::example <urn:ebo:example:reasoning/terms>
 }.
 
 <urn:ebo:std:rdf#termInfo>: ebo::Function {
