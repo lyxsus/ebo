@@ -3,6 +3,7 @@ A bijection applies across an entire dataset. Simple entailment instead
 checks selected views and may assign one term to several blanks.
 -/
 import Ebo.Inventory
+import Ebo.Order
 import Ebo.Value
 
 namespace Ebo.Rdf
@@ -190,7 +191,7 @@ def entails (data query : Graph) : Option Bool := do
   let leaves := widths.foldl (fun n w => min 1048577 (n * max 1 w)) 1
   guard (widths.sum + leaves * choices.length ≤ 1048576)
   if !(query.all fun t => !ground t || decide (t ∈ data)) then return false
-  match solve (choices.mergeSort fun a b => decide (a.2.length ≤ b.2.length)) [] with
+  match solve (sortBy (fun a b => decide (a.2.length ≤ b.2.length)) choices) [] with
   | none => return false
   | some a =>
     guard (supports data query a)

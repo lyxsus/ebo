@@ -18,6 +18,7 @@ Ebo also stops a program that uses too much memory, too many steps or numbers
 that are too large. Those limits are not part of this file.
 -/
 import Ebo.Infer
+import Ebo.Order
 import Ebo.WatchCalls
 import Ebo.Dense
 import Ebo.Packed
@@ -548,15 +549,6 @@ def orderedPrefix (v : Value) (count : Option Nat) : Reply :=
     let size := min vs.length (count.getD vs.length)
     if size ≤ 1048576 then .value (.list (vs.take size)) else .ask
   | none => .ask
-
-/-- Put `x` before the first item that is not below it. Sorting by these insertions
-keeps the order of equal items, and the kernel can run it. -/
-def insertBy {α : Type} (le : α → α → Bool) (x : α) : List α → List α
-  | [] => [x]
-  | y :: rest => bif le x y then x :: y :: rest else y :: insertBy le x rest
-
-def sortBy {α : Type} (le : α → α → Bool) (items : List α) : List α :=
-  items.foldr (insertBy le) []
 
 def Rdf.ClosedPath.ordered (p : Rdf.ClosedPath) : List Rdf.Term :=
   sortBy Rdf.Term.before p.keys

@@ -3,6 +3,7 @@ Positive evidence for graph-scoped types. Missing evidence is not a
 refutation. Only a successful check can discharge an annotation here.
 -/
 import Ebo.Lexical
+import Ebo.Order
 import Ebo.Shapes
 
 namespace Ebo
@@ -92,7 +93,7 @@ def record (parts : List Expr) : Option GraphType := do
   guard (!parts.isEmpty && decide (parts.length ≤ 256))
   let fields ← parts.mapM GraphField.read
   guard ((fields.map GraphField.predicate).eraseDups.length = fields.length)
-  return .fields (fields.mergeSort fun a b => decide (a.predicate ≤ b.predicate))
+  return .fields (sortBy (fun a b => decide (a.predicate ≤ b.predicate)) fields)
 
 def size : GraphType → Nat
   | .atom _ => 1

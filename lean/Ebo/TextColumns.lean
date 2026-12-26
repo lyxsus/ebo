@@ -5,6 +5,7 @@ With these bounds no prefix can meet SHARED and each posting gap fits one byte.
 Records supplied by other expressions must reproduce all their named tensors.
 -/
 import Ebo.Packed
+import Ebo.Order
 
 namespace Ebo.TextColumns
 
@@ -79,7 +80,7 @@ private def body (xs : List String) : Fields :=
    ("starts", short (offsets 0 entries))]
 
 private def record (fields : Fields) : Value :=
-  let ordered := fields.mergeSort fun a b => decide (a.1 ≤ b.1)
+  let ordered := sortBy (fun a b => decide (a.1 ≤ b.1)) fields
   .record (ordered.map fun f => (f.1, .tensor f.2))
 
 def pack (xs : List String) : Option Value :=
@@ -92,8 +93,8 @@ private def increasing : List String → Bool
 /-- Ties retain their original row order. A store already strictly ascending
 does not carry order and place columns. -/
 private def permutation (xs : List String) : List Nat :=
-  let sorted := xs.zipIdx.mergeSort fun a b =>
-    bif a.1 == b.1 then decide (a.2 ≤ b.2) else decide (a.1 < b.1)
+  let sorted := sortBy (fun a b =>
+    bif a.1 == b.1 then decide (a.2 ≤ b.2) else decide (a.1 < b.1)) xs.zipIdx
   sorted.map (·.2)
 
 private def grams : List Nat → List Nat
@@ -111,7 +112,7 @@ private def indexFields (xs : List String) : Fields :=
   let windows := xs.map fun x => match literal x with
     | none => []
     | some (s, _) => grams (bytes s)
-  let keys := windows.flatten.eraseDups.mergeSort (fun a b => decide (a ≤ b))
+  let keys := sortBy (fun a b => decide (a ≤ b)) windows.flatten.eraseDups
   let postings := keys.map fun key =>
     let rows := windows.zipIdx.filter fun r => r.1.contains key
     gaps 0 (rows.map (·.2))
@@ -219,7 +220,7 @@ private def ranks (ss : List Store) (rows : List Int) : Option (List Int) := do
     return vals.map fun r => (r.map fun x => Int.ofNat x.place).getD (-1)
   -- An absent row contributes the empty key to the ordering, but gets -1.
   let keys := vals.map fun r => (r.map fun x => readable x.key).getD ("", "")
-  let ordered := keys.eraseDups.mergeSort keyLE
+  let ordered := sortBy keyLE keys.eraseDups
   return vals.map fun
     | none => -1
     | some r => Int.ofNat (ordered.idxOf (readable r.key))
