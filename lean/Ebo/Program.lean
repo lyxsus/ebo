@@ -787,7 +787,7 @@ def checkedRule (body : List (Part × Part × Part)) (head : Part × Part × Par
   else bif !((Clause.parts head).all (fun p => !p.isVar || parts.contains p)) then
     .fails "unbound head variable"
   else bif parts.any (fun
-    | .var s => !(s.startsWith "?") || decide (s.utf8ByteSize < 2)
+    | .var s => s.data.head? != some '?' || decide (s.utf8ByteSize < 2)
     | .name _ => false) then .fails "invalid variable name"
   else .value (.clause ⟨body, head⟩)
 
@@ -2594,7 +2594,8 @@ def recordOperation (env : Env) (text : String) : String → List Expr → Optio
     -- A captured logical variable is not a fresh pattern slot.
     some ([arg], fun
       | [.variable _] => .fails "capture requires an RDF term"
-      | [v] => bif v.asTerm.isSome then .value v else .ask
+      | [v] => bif v.asTerm.isSome then .value v
+          else bif v.inert then .fails "capture requires an RDF term" else .ask
       | _ => .ask)
   | "ReflectRules", [.int (.ofNat site), arg] =>
     if Env.once env then some ([arg], Reflection.reflect site) else none

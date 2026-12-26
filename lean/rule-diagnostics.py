@@ -9,7 +9,6 @@ from programs import CASES, ROOT, cases, translate
 
 PROBES = """
 -- Reduce the guards independently to reveal an opaque or stuck term.
-set_option pp.maxDepth 20
 #reduce ("?x".startsWith "?")
 #reduce decide ("?x".utf8ByteSize < 2)
 #reduce ([Ebo.Part.var "?x", Ebo.Part.name "urn:x:p"].contains (.var "?x"))

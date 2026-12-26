@@ -8,8 +8,6 @@ g = graph { a p b. b p c. }.
 # --- An unknown function in an argument is not a failure and not an answer.
 std::text::matchesRegex("ab", "^a").
 # ---
-1.5 + 1.
-# ---
 count(std::text::matchesRegex("ab", "^a")).
 # --- An error beside an unknown result stays unknown, as Ebo may fail first.
 [std::text::matchesRegex("a", "a"), 1 / 0].
@@ -20,8 +18,6 @@ match(g, pattern(?x: K) { ?x p ?y. }).
 # --- A graph built anew by each call has blank nodes of its own.
 f(n) = graph { a { p { q 1 } }. }.
 f(1) == f(1).
-# --- The triples of a graph as records.
-triples(g).
 # --- A blank node cannot stand in a pattern.
 match(g, pattern(?x) { ?x p _:b. }).
 # --- Equality of functions, which Ebo decides for some of them.
@@ -60,12 +56,6 @@ quantize(Float32[[1, 2]], "Int4", groupSize: 32).
 ...std::math.
 ...std::nn.
 sum([Float32[1], Float32[2]]).
-# --- The sign of a decimal zero.
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
--0.0.
 # --- An unsupported part leaves the others settled.
 ...std::types.
 ...std::tensor.

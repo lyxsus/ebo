@@ -1,0 +1,16 @@
+# Previously unsupported expressions now certified and compared end to end.
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a p b. b p c. }.
+# ---
+1.5 + 1.
+# --- The triples of a graph as records.
+triples(g).
+# --- The sign of a decimal zero.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+-0.0.
