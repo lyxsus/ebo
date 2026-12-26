@@ -417,7 +417,7 @@ def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
     let sub := f :: args.map (·.2)
     if !few ["Spread"] (args.map (·.1)) then
       match head.link, head.member, args.map (·.2) with
-      | .node i, "", [.other "Spread" _ [source]] => match lookup c.definitions i with
+      | .node i, "", [Expr.other "Spread" _ [source]] => match lookup c.definitions i with
         | some (p :: ps) => .spreadCall f (p :: ps) source
         | _ => other sub n
       | _, _, _ => other sub n
