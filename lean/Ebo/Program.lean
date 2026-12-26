@@ -290,6 +290,15 @@ def calculate (op : Op) (x y : Value) : Reply :=
     else .ask
   | _, _ => .ask
 
+/-- A comparison's Boolean reply is unchanged by decimal result handling.
+Prove this with abstract operands so the bound checks are not reduced. -/
+private theorem calculate_bool {op : Op} {x y : Value} {a b : Int × Int} {answer : Bool}
+    (left : parts x = some a) (right : parts y = some b)
+    (fitsLeft : small a = true) (fitsRight : small b = true)
+    (result : fractions op a b = .value (.bool answer)) :
+    calculate op x y = .value (.bool answer) := by
+  simp [calculate, left, right, fitsLeft, fitsRight, result]
+
 private def decimalValue : Value → Bool
   | .decimal .. | .negativeZero => true
   | _ => false
@@ -325,7 +334,9 @@ theorem zeros_compare :
       signbit .negativeZero = .value (.bool true) ∧
       signbit (.decimal 0 1) = .value (.bool false) := by
   refine ⟨?_, rfl, rfl⟩
-  simp only [calculate, parts, small_zero_one, cond_true, fractions, order] <;> rfl
+  exact calculate_bool (a := (0, 1)) (b := (0, 1))
+    (x := .negativeZero) (y := .decimal 0 1) (op := .eq)
+    (answer := true) rfl rfl small_zero_one small_zero_one rfl
 
 theorem sign_of_product_zero (a b : Bool) :
     zeroSign .mul a b = true ↔ a ≠ b := by
