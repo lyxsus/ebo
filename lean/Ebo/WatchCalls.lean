@@ -99,7 +99,7 @@ private def withScope (defs : List (Nat × Expr)) (targets : List Nat) :
   | "urn:ebo:std:rdf#watch(by)", [source, query, names] => do
     construction defs source query (← byNames names)
   | "urn:ebo:std:rdf#advance", [.name prior, .name id] => do
-    guard (id ∈ targets)
+    guard (targets.contains id)
     let (parent, add, delta) ← (defs.lookup id).bind edit
     return (.revision parent (some id) add delta, [.name prior, .name id])
   | "urn:ebo:std:rdf#advance", [.name prior, destination] => do

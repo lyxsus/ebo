@@ -330,7 +330,7 @@ def reference (c : Context) (n : Node) (sub : List Expr) : Expr :=
   | .standard s => members (.std s) n.member
   -- The module instance stays opaque. Its explicitly public definitions
   -- already have entries in the program's global declaration table.
-  | .node i => if n.kind = "Lookup" ∧ n.member = "" ∧ i ∉ c.files ∧
+  | .node i => if n.kind = "Lookup" ∧ n.member = "" ∧ c.files.contains i = false ∧
         n.children.all (·.kind != "Literal") ∧ sub.length = 1 then
       .other "Computed" "" (.name i :: sub)
     else if n.member = "" then
