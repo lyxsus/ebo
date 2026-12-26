@@ -163,70 +163,161 @@ fn number(data: &[u8]) -> u64 {
 }
 
 impl BlockBytes {
-    /// Encode independently, preserving the exact logical byte sequence.
-    /// Return None if the full directory+payload cannot improve raw storage.
-    /// width is the logical element width, or 1 for a byte heap.
-    pub fn encode(raw: &[u8], width: usize, policy: BlockPolicy) -> Result<Option<Bytes>> {
+    /// Stream independently encoded blocks into an empty seekable spool.
+    ///
+    /// The spool must support random-access reading and writing and be empty
+    /// on entry. Append-mode destinations are rejected during finalization.
+    /// Peak working memory is bounded by one raw block, the retained best
+    /// candidate, one in-flight codec output, codec workspace, and fixed-size
+    /// directory/checksum buffers. Caller-owned input and spool storage are
+    /// excluded. A successful result means exactly `logical_len` input bytes
+    /// were validated and a complete stream was rewound to offset zero.
+    /// `false` means raw, below threshold, or no storage improvement. The
+    /// spool must be discarded and input may have been partially consumed.
+    /// Errors also require discarding the spool and propagating the error.
+    pub fn encode_to<R, S>(
+        input: &mut R,
+        logical_len: usize,
+        width: usize,
+        policy: BlockPolicy,
+        spool: &mut S,
+    ) -> Result<bool>
+    where
+        R: std::io::Read,
+        S: std::io::Read + std::io::Write + std::io::Seek,
+    {
+        use std::io::SeekFrom;
         let policy = policy.validate()?;
-        if !matches!(width, 1 | 2 | 4 | 8) || !raw.len().is_multiple_of(width) {
+        if !matches!(width, 1 | 2 | 4 | 8) || !logical_len.is_multiple_of(width) {
             return Err("compressed block input has an invalid element width".into());
         }
-        if policy.codec == BlockCodec::Raw || raw.len() < policy.min_bytes || raw.is_empty() {
-            return Ok(None);
+        if policy.codec == BlockCodec::Raw || logical_len < policy.min_bytes || logical_len == 0 {
+            return Ok(false);
+        }
+        spool.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        if spool.seek(SeekFrom::End(0)).map_err(|e| e.to_string())? != 0 {
+            return Err("compressed block spool must be empty".into());
         }
         let block = policy.block_bytes;
-        let n = raw.len().div_ceil(block);
-        let rows = n
+        let count = logical_len.div_ceil(block);
+        let directory_len = count
             .checked_mul(ENTRY)
             .and_then(|n| n.checked_add(HEADER + HASH))
             .ok_or_else(bad)?;
-        // Even all-zero blocks cannot cover directory overhead.
-        if rows >= raw.len() {
-            return Ok(None);
+        if directory_len >= logical_len {
+            return Ok(false);
         }
-        let mut result = vec![0; rows];
-        result[..8].copy_from_slice(MAGIC);
-        result[8..16].copy_from_slice(&(raw.len() as u64).to_le_bytes());
-        result[16..20].copy_from_slice(&(block as u32).to_le_bytes());
-        result[20] = width as u8;
-        for (i, data) in raw.chunks(block).enumerate() {
-            let mut codec = 0;
+        let mut header = [0u8; HEADER];
+        header[..8].copy_from_slice(MAGIC);
+        header[8..16].copy_from_slice(&(logical_len as u64).to_le_bytes());
+        header[16..20].copy_from_slice(&(block as u32).to_le_bytes());
+        header[20] = width as u8;
+        spool.write_all(&header).map_err(|e| e.to_string())?;
+        let zeroes = [0u8; 8192];
+        let mut left = count * ENTRY + HASH;
+        while left != 0 {
+            let amount = left.min(zeroes.len());
+            spool
+                .write_all(&zeroes[..amount])
+                .map_err(|e| e.to_string())?;
+            left -= amount;
+        }
+
+        let payload_start = directory_len;
+        let mut position = payload_start;
+        for i in 0..count {
+            let raw_len = (logical_len - i * block).min(block);
+            let mut raw = vec![0u8; raw_len];
+            input.read_exact(&mut raw).map_err(|e| e.to_string())?;
+            let mut codec = 0u8;
             let mut encoded = Vec::new();
             let mut choose = |kind: u8, candidate: Vec<u8>| {
-                if candidate.len() < data.len() && (codec == 0 || candidate.len() < encoded.len()) {
+                if candidate.len() < raw.len() && (codec == 0 || candidate.len() < encoded.len()) {
                     codec = kind;
                     encoded = candidate;
                 }
             };
             if matches!(policy.codec, BlockCodec::Lz4 | BlockCodec::Auto) {
-                choose(1, lz4_flex::block::compress(data));
+                choose(1, lz4_flex::block::compress(&raw));
             }
             if matches!(policy.codec, BlockCodec::Zstd | BlockCodec::Auto) {
                 #[cfg(not(target_family = "wasm"))]
-                choose(2, zstd::bulk::compress(data, 3).map_err(|e| e.to_string())?);
+                choose(2, zstd::bulk::compress(&raw, 3).map_err(|e| e.to_string())?);
                 #[cfg(target_family = "wasm")]
                 if policy.codec == BlockCodec::Zstd {
                     return Err("Zstd compression is not enabled on this target".into());
                 }
             }
-            let bytes = if codec == 0 { data } else { encoded.as_slice() };
-            let offset = result.len();
-            let at = HEADER + i * ENTRY;
-            result[at..at + 8].copy_from_slice(&(offset as u64).to_le_bytes());
-            result[at + 8..at + 12].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
-            result[at + 12..at + 16].copy_from_slice(&(data.len() as u32).to_le_bytes());
-            result[at + 16] = codec;
-            result[at + 17..at + 49].copy_from_slice(&Sha256::digest(data));
-            // The first value is a cheap restart fence for sorted columns.
-            result[at + 49..at + 57].copy_from_slice(&number(&data[..width]).to_le_bytes());
-            result.extend_from_slice(bytes);
-            if result.len() >= raw.len() {
-                return Ok(None);
+            let bytes = if codec == 0 {
+                raw.as_slice()
+            } else {
+                encoded.as_slice()
+            };
+            let mut entry = [0u8; ENTRY];
+            entry[..8].copy_from_slice(&(position as u64).to_le_bytes());
+            entry[8..12].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            entry[12..16].copy_from_slice(&(raw_len as u32).to_le_bytes());
+            entry[16] = codec;
+            entry[17..49].copy_from_slice(&Sha256::digest(&raw));
+            entry[49..57].copy_from_slice(&number(&raw[..width]).to_le_bytes());
+            spool
+                .seek(SeekFrom::Start((HEADER + i * ENTRY) as u64))
+                .map_err(|e| e.to_string())?;
+            spool.write_all(&entry).map_err(|e| e.to_string())?;
+            spool
+                .seek(SeekFrom::Start(position as u64))
+                .map_err(|e| e.to_string())?;
+            spool.write_all(bytes).map_err(|e| e.to_string())?;
+            position = position.checked_add(bytes.len()).ok_or_else(bad)?;
+            if position >= logical_len {
+                return Ok(false);
             }
         }
-        let digest = Sha256::digest(&result[..rows - HASH]);
-        result[rows - HASH..rows].copy_from_slice(&digest);
-        Ok(Some(result.into()))
+        let mut extra = [0u8; 1];
+        if input.read(&mut extra).map_err(|e| e.to_string())? != 0 {
+            return Err("compressed block input exceeds its declared length".into());
+        }
+
+        // The format authenticates the directory, not payload bytes. Hash it
+        // in bounded chunks after all directory entries have been patched.
+        spool.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut remaining = directory_len - HASH;
+        let mut chunk = [0u8; 8192];
+        while remaining != 0 {
+            let amount = remaining.min(chunk.len());
+            spool
+                .read_exact(&mut chunk[..amount])
+                .map_err(|e| e.to_string())?;
+            hasher.update(&chunk[..amount]);
+            remaining -= amount;
+        }
+        spool
+            .seek(SeekFrom::Start((directory_len - HASH) as u64))
+            .map_err(|e| e.to_string())?;
+        spool
+            .write_all(&hasher.finalize())
+            .map_err(|e| e.to_string())?;
+        spool.flush().map_err(|e| e.to_string())?;
+        let final_len = spool.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        if final_len != position as u64 {
+            return Err("compressed block spool does not support random-access writes".into());
+        }
+        if spool.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())? != 0 {
+            return Err("compressed block spool did not rewind to its start".into());
+        }
+        Ok(true)
+    }
+
+    /// In-memory compatibility wrapper around [`BlockBytes::encode_to`].
+    /// Callers with large inputs should provide their own disk-backed spool.
+    pub fn encode(raw: &[u8], width: usize, policy: BlockPolicy) -> Result<Option<Bytes>> {
+        use std::io::Cursor;
+        let mut spool = Cursor::new(Vec::new());
+        if !Self::encode_to(&mut &raw[..], raw.len(), width, policy, &mut spool)? {
+            return Ok(None);
+        }
+        Ok(Some(spool.into_inner().into()))
     }
 
     pub fn read(source: Bytes) -> Result<Self> {
@@ -710,6 +801,223 @@ impl BlockBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn reference_encode(raw: &[u8], width: usize, policy: BlockPolicy) -> Vec<u8> {
+        let count = raw.len().div_ceil(policy.block_bytes);
+        let rows = count * ENTRY + HEADER + HASH;
+        let mut result = vec![0; rows];
+        result[..8].copy_from_slice(MAGIC);
+        result[8..16].copy_from_slice(&(raw.len() as u64).to_le_bytes());
+        result[16..20].copy_from_slice(&(policy.block_bytes as u32).to_le_bytes());
+        result[20] = width as u8;
+        for (i, data) in raw.chunks(policy.block_bytes).enumerate() {
+            let mut codec = 0;
+            let mut encoded = Vec::new();
+            if matches!(policy.codec, BlockCodec::Lz4 | BlockCodec::Auto) {
+                let next = lz4_flex::block::compress(data);
+                if next.len() < data.len() {
+                    codec = 1;
+                    encoded = next;
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            if matches!(policy.codec, BlockCodec::Zstd | BlockCodec::Auto) {
+                let next = zstd::bulk::compress(data, 3).unwrap();
+                if next.len() < data.len() && (codec == 0 || next.len() < encoded.len()) {
+                    codec = 2;
+                    encoded = next;
+                }
+            }
+            let bytes = if codec == 0 { data } else { &encoded };
+            let offset = result.len();
+            let at = HEADER + i * ENTRY;
+            result[at..at + 8].copy_from_slice(&(offset as u64).to_le_bytes());
+            result[at + 8..at + 12].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            result[at + 12..at + 16].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            result[at + 16] = codec;
+            result[at + 17..at + 49].copy_from_slice(&Sha256::digest(data));
+            result[at + 49..at + 57].copy_from_slice(&number(&data[..width]).to_le_bytes());
+            result.extend_from_slice(bytes);
+        }
+        let digest = Sha256::digest(&result[..rows - HASH]);
+        result[rows - HASH..rows].copy_from_slice(&digest);
+        result
+    }
+
+    #[test]
+    fn streaming_bytes_match_independent_format_oracle_and_decode() {
+        let policy = BlockPolicy {
+            codec: BlockCodec::Auto,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let mut raw = vec![0; 4096];
+        let mut state = 0x7d13_5a91u32;
+        raw.extend((0..4096).map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        }));
+        raw.extend((0..4096).map(|i| (i % 251) as u8));
+        let mut spool = std::io::Cursor::new(Vec::new());
+        assert!(BlockBytes::encode_to(&mut &raw[..], raw.len(), 1, policy, &mut spool).unwrap());
+        let actual = spool.into_inner();
+        assert_eq!(actual, reference_encode(&raw, 1, policy));
+        let decoded = BlockBytes::read(actual.into()).unwrap();
+        decoded.verify().unwrap();
+        assert_eq!(decoded.range(0..raw.len()).unwrap().as_slice(), raw);
+        let codecs = (0..decoded.block_count())
+            .map(|i| decoded.block_info(i).unwrap().codec)
+            .collect::<Vec<_>>();
+        assert!(codecs.iter().any(|codec| *codec != BlockCodec::Raw));
+        assert!(codecs.iter().any(|codec| *codec == BlockCodec::Raw));
+    }
+
+    #[test]
+    fn streaming_rejects_short_and_excess_input_and_nonempty_spool() {
+        let policy = BlockPolicy {
+            codec: BlockCodec::Lz4,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let mut spool = std::io::Cursor::new(Vec::new());
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4095][..], 4096, 1, policy, &mut spool).is_err()
+        );
+        let mut spool = std::io::Cursor::new(Vec::new());
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4097][..], 4096, 1, policy, &mut spool).is_err()
+        );
+        let mut spool = std::io::Cursor::new(vec![1]);
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4096][..], 4096, 1, policy, &mut spool).is_err()
+        );
+    }
+
+    struct FailingSpool {
+        inner: std::io::Cursor<Vec<u8>>,
+        written: usize,
+        limit: usize,
+        fail_flush: bool,
+    }
+    impl std::io::Read for FailingSpool {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::io::Read::read(&mut self.inner, buf)
+        }
+    }
+    impl std::io::Write for FailingSpool {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.written >= self.limit {
+                return Err(std::io::Error::other("injected spool failure"));
+            }
+            let amount = buf.len().min(self.limit - self.written).min(7);
+            let written = std::io::Write::write(&mut self.inner, &buf[..amount])?;
+            self.written += written;
+            Ok(written)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.fail_flush {
+                return Err(std::io::Error::other("injected finalization failure"));
+            }
+            std::io::Write::flush(&mut self.inner)
+        }
+    }
+    impl std::io::Seek for FailingSpool {
+        fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+            std::io::Seek::seek(&mut self.inner, position)
+        }
+    }
+
+    #[test]
+    fn streaming_propagates_partial_spool_write_failure() {
+        let policy = BlockPolicy {
+            codec: BlockCodec::Lz4,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let mut spool = FailingSpool {
+            inner: std::io::Cursor::new(Vec::new()),
+            written: 0,
+            limit: 170,
+            fail_flush: false,
+        };
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4096][..], 4096, 1, policy, &mut spool).is_err()
+        );
+    }
+
+    #[test]
+    fn streaming_propagates_finalization_failure() {
+        let policy = BlockPolicy {
+            codec: BlockCodec::Lz4,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let mut spool = FailingSpool {
+            inner: std::io::Cursor::new(Vec::new()),
+            written: 0,
+            limit: usize::MAX,
+            fail_flush: true,
+        };
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4096][..], 4096, 1, policy, &mut spool).is_err()
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn streaming_rejects_append_mode_file_spool() {
+        use std::fs::OpenOptions;
+        let named = tempfile::NamedTempFile::new().unwrap();
+        let mut spool = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(named.path())
+            .unwrap();
+        let policy = BlockPolicy {
+            codec: BlockCodec::Lz4,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        assert!(
+            BlockBytes::encode_to(&mut &vec![0; 4096][..], 4096, 1, policy, &mut spool).is_err()
+        );
+    }
+
+    #[test]
+    fn streaming_incompressible_and_small_inputs_fall_back() {
+        let policy = BlockPolicy {
+            codec: BlockCodec::Lz4,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let mut state = 0x24a9_0f31u32;
+        let raw = (0..8192)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect::<Vec<_>>();
+        let mut spool = std::io::Cursor::new(Vec::new());
+        assert!(!BlockBytes::encode_to(&mut &raw[..], raw.len(), 1, policy, &mut spool).unwrap());
+        let mut spool = std::io::Cursor::new(Vec::new());
+        assert!(
+            !BlockBytes::encode_to(
+                &mut &raw[..],
+                raw.len(),
+                1,
+                BlockPolicy {
+                    min_bytes: raw.len() + 1,
+                    ..policy
+                },
+                &mut spool
+            )
+            .unwrap()
+        );
+    }
+
     #[test]
     fn blocks_seek_and_reject_corruption() {
         let raw = (0..32768).map(|i| (i / 32) as u8).collect::<Vec<_>>();
