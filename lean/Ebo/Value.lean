@@ -379,7 +379,9 @@ def Value.scalarFits : Value → Bool
 theorem exactPartFits_iff (n : Nat) :
     exactPartFits n = true ↔ n < 2 ^ 16384 := by
   by_cases h : n < 2 ^ 64
-  · have limit : n < 2 ^ 16384 := Nat.lt_trans h (by decide)
+  · have bound : (2 : Nat) ^ 64 < 2 ^ 16384 :=
+      Nat.pow_lt_pow_of_lt (by decide) (by decide)
+    have limit : n < 2 ^ 16384 := Nat.lt_trans h bound
     simp [exactPartFits, h, limit]
   · simp [exactPartFits, h]
 

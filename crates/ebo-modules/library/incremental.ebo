@@ -11,14 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:incremental#replay>: ebo::Function {
     rdfs::label "replay";
-    rdfs::comment
-        "Declare topologically ordered node records with unique id, input, pure, deps and initial value for inputs. \
-            The pure source-defined evaluator takes a node record and its ordered dependency values. Supply each \
-            revision as a list of index/value input edits. Receipts contain the revision number, evaluated positions, \
-            visited edges and changed positions with their full new values. Equality includes every field of evidence \
-            records. Only concrete immutable data is accepted. This bounded finite replay provides no durable or \
-            distributed subscription.";
+    rdfs::comment "Replay pure dependency edits and retain proof-sensitive changes";
     dcterms::isPartOf <urn:ebo:std:incremental>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
-    ebo::signature "replay(nodes, version, batches, evaluate) → Record"
+    ebo::signature "replay(nodes, version, batches, evaluate) → Record";
+    ebo::example <urn:ebo:example:ui/incremental>
 }.

@@ -1,0 +1,23 @@
+# Recompute just the dependent value after an input changes.
+...std::prelude.
+
+nodes = [
+    (id: "measurement", input: true, pure: true, deps: [], value: 4),
+    (id: "doubled", input: false, pure: true, deps: [0])
+].
+
+evaluate(node, values) = values[0] * 2.
+
+run = std::incremental::replay(
+    nodes,
+    "scaling-v1",
+    [
+        [(index: 0, value: 7)],
+        [(index: 0, value: 7)]
+    ],
+    evaluate
+).
+
+pub original = run::receipts[0]::changes[1]::value.
+pub answer = run::receipts[1]::changes[1]::value.
+pub unchanged = run::receipts[2]::changes.

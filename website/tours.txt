@@ -1540,3 +1540,10 @@ The original graph remains immutable. The byte offsets target the multiplication
 The original function computes 42, the revised one computes 63, and calling the original again still computes 42.
 Change the input to seven. The original returns 14 and the revised function returns 21, without editing either graph.
 > input = 21 ~~ input = 7 ~~ answer = 14
+
+## ui/incremental Recompute only when evidence changes
+The dependency graph and evaluator version are declared once. Each revision supplies only edits to input nodes.
+The first revision changes the measurement from four to seven and evaluates the dependent node; the second is a no-op.
+The original value remains eight, the new answer is fourteen, and the unchanged receipt contains no changed positions.
+Change the initial measurement from four to five. The original becomes ten; the later answer remains fourteen and the duplicate edit remains a no-op.
+> value: 4 ~~ value: 5 ~~ original = 10
