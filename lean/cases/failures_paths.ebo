@@ -1,0 +1,9 @@
+# A path with two ends or none.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo { tag "a", "b" }. }.
+# --- Two.
+unique(g[::bo]::tag).
+# --- None.
+unique(g[::bo]::age).

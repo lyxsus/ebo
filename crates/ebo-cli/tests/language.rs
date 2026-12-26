@@ -102,6 +102,19 @@ fn an_unknown_name_is_an_error_with_a_suggestion() {
     );
     let out = invoke(dir.path(), &file, &["check"]);
     assert!(!out.status.success());
+    // A file without explicit names reads a loose name as a term, but a term
+    // cannot be called.
+    for source in ["x = foo(1).", "f(a) = foo(a). f(2)."] {
+        let file = put(dir.path(), "loose.ebo", source);
+        let out = invoke(dir.path(), &file, &["check"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("[M003] unknown function foo")
+                || String::from_utf8_lossy(&out.stdout).contains("[M003] unknown function foo")
+        );
+    }
+    let file = put(dir.path(), "loose.ebo", "f(foo) = foo(1). f(a => a + 1).");
+    assert!(invoke(dir.path(), &file, &["check"]).status.success());
     // Facts and annotations still read bare names as terms.
     let v = values(
         dir.path(),

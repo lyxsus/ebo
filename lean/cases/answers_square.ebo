@@ -1,0 +1,7 @@
+# Squares, ones and zeros of Float32 tensors.
+...std::prelude.
+...std::math.
+...std::tensor.
+...std::types.
+# --- Cells.
+[square(Float32[1.5, -2]), onesLike(Float32[1.5, -2]), zerosLike(Float32[[1.5], [-2]])].
