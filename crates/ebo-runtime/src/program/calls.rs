@@ -52,6 +52,7 @@ pub(crate) fn builtin_signature(
         "watch" => (2, &["by"]),
         "subscribe" | "start" => (3, &[]),
         "live::map" => (2, &[]),
+        "incremental::replay" => (4, &[]),
         "cards" if positional == 2 => (2, &[]),
         "advance" => (2, &[]),
         "current" | "verifyWatch" => (1, &[]),
@@ -578,6 +579,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if name == "incremental::replay" {
+            return self.dependency_builtin(env, node, args);
+        }
         if matches!(name, "subscribe" | "start" | "live::map") {
             return self.live_builtin(env, node, name, args);
         }

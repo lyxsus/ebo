@@ -18,6 +18,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("discovery", include_str!("../library/discovery.ebo")),
     ("encoding", include_str!("../library/encoding.ebo")),
     ("http", include_str!("../library/http.ebo")),
+    ("incremental", include_str!("../library/incremental.ebo")),
     ("json", include_str!("../library/json.ebo")),
     ("live", include_str!("../library/live.ebo")),
     ("logic", include_str!("../library/logic.ebo")),

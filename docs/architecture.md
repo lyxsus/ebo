@@ -593,3 +593,43 @@ a change to evaluation of arbitrary Ebo language expressions, a distributed
 scheduler, an external revision serialization or a persistent result catalogue.
 A consumer may combine the scheduler's changed positions with the evidence of
 RDF watches or a subscription, using its own transaction/publication boundary.
+
+### Finite replay from Ebo
+
+`std::incremental::replay(nodes, version, batches, evaluate)` exposes the same
+native scheduler without a host-language callback. Its source-defined
+function receives a node's declaration record and the ordered dependency
+values. For example:
+
+```ebo
+pub scale(node, values) = values[0] * 2.
+
+nodes = [
+    (id: "measurement", input: true, pure: true, deps: [], value: 4),
+    (id: "doubled", input: false, pure: true, deps: [0])
+].
+
+run = std::incremental::replay(
+    nodes,
+    "scaling-v1",
+    [[(index: 0, value: 7)], [(index: 0, value: 7)]],
+    scale
+).
+```
+
+The first receipt includes every value; subsequent receipts contain only
+changed positions, their IDs and complete new values. The last no-op receipt
+has no evaluated nodes, changed values or reverse-edge visits. Receipts also
+expose the ordinal revision and actual evaluated positions. This is a finite
+transaction sequence, not a serializable runtime snapshot handle. The host
+must validate an external journal's cursors and refuse gaps before replay.
+
+The binding bounds the definition to 4,096 nodes and the sequence to 256
+batches, imposes a cumulative data/transfer budget, and evaluates callbacks
+under the existing metered graph-program capability allowlist. Data must be
+concrete, recursively comparable values (exact numbers, booleans, strings,
+IRI/RDF terms, lists, tuples and records), not live handles or functions.
+This rejects directly or indirectly invoked disallowed native capabilities;
+it is not a static proof that a source-defined function's captures are pure.
+The caller declares deterministic immutable dependencies and versions, as in
+the embedding API. Changes to a definition or its evaluator require rebuild.

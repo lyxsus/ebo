@@ -24,6 +24,7 @@ const HOMES: &[(&str, &[&str])] = &[
     ("encoding", &["digest", "fromUtf8", "sha256", "toUtf8"]),
     ("http", &["httpRequest"]),
     ("live", &["live::map", "start", "subscribe"]),
+    ("incremental", &["incremental::replay"]),
     (
         "text",
         &[

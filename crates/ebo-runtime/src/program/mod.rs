@@ -59,6 +59,7 @@ mod tree;
 pub use packed::{Packed, Short};
 pub use texts::{Store, Stores, date, moment, pack_texts};
 mod computation;
+mod dependency;
 mod discovery;
 mod fuse;
 mod integers;

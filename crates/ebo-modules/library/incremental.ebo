@@ -1,0 +1,24 @@
+# Documentation for finite, pure dependency replay.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:incremental>: ebo::Module {
+    rdfs::label "std::incremental";
+    rdfs::comment "Replay bounded pure dependency revisions and return sparse observable deltas"
+}.
+
+<urn:ebo:std:incremental#replay>: ebo::Function {
+    rdfs::label "replay";
+    rdfs::comment
+        "Declare topologically ordered node records with unique id, input, pure, deps and initial value for inputs. \
+            The pure source-defined evaluator takes a node record and its ordered dependency values. Supply each \
+            revision as a list of index/value input edits. Receipts contain the revision number, evaluated positions, \
+            visited edges and changed positions with their full new values. Equality includes every field of evidence \
+            records. Only concrete immutable data is accepted. This bounded finite replay provides no durable or \
+            distributed subscription.";
+    dcterms::isPartOf <urn:ebo:std:incremental>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "replay(nodes, version, batches, evaluate) → Record"
+}.

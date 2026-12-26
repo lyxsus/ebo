@@ -397,3 +397,82 @@ fn generated_dags_match_a_full_reference_over_batched_edits() {
         }
     }
 }
+
+#[test]
+fn native_replay_emits_data_deltas_and_refuses_effects() {
+    use ebo_runtime::program::Engine;
+    const PREFIX: &str = r#"
+        ...std::prelude.
+        ...std::collections.
+        nodes = [
+            (id:"a", input:true, pure:true, deps:[], value:true),
+            (id:"b", input:true, pure:true, deps:[], value:true),
+            (id:"proof", input:false, pure:true, deps:[0,1])
+        ].
+        evaluate(node, values) = (
+            answer: values[0] | values[1],
+            witnesses: concat(if(values[0], [0], []), if(values[1], [1], []))
+        ).
+    "#;
+    fn yes(code: &str) -> Value {
+        let program = Program::link(
+            Source::new("dependency.ebo", format!("{PREFIX}{code}")),
+            |_, _| panic!(),
+        )
+        .unwrap();
+        Engine::new(&program, &mut |_, _| panic!())
+            .select("result")
+            .unwrap()
+    }
+    assert!(matches!(
+        yes(r#"
+        run = std::incremental::replay(nodes, "v1", [
+            [(index:0,value:false)],
+            [(index:0,value:false)],
+            [(index:1,value:false)]
+        ], evaluate).
+        first = run::receipts[1].
+        idle = run::receipts[2].
+        last = run::receipts[3].
+        result = first::evaluated == [2] & first::edgesVisited == 1 & count(first::changes) == 2
+            & first::changes[1]::value == (answer:true,witnesses:[1])
+            & idle::evaluated == [] & idle::changes == [] & idle::edgesVisited == 0
+            & last::changes[1]::value == (answer:false,witnesses:[]).
+    "#),
+        Value::Bool(true)
+    ));
+    for (code, expected) in [
+        (
+            r#"result = std::incremental::replay(nodes,"v1",[[(index:0,value:false),(index:0,value:true)]],evaluate)."#,
+            "multiple edits",
+        ),
+        (
+            r#"result = std::incremental::replay(nodes,"v1",[[(index:2,value:0)]],evaluate)."#,
+            "cannot edit derived",
+        ),
+        (
+            r#"result = std::incremental::replay([(id:"x",input:false,pure:false,deps:[])],"v1",[],evaluate)."#,
+            "not pure",
+        ),
+        (
+            r#"effect(node, values) = std::rdf::load("never-read.ttl"). result = std::incremental::replay(nodes,"v1",[],effect)."#,
+            "capability denied",
+        ),
+        (
+            r#"escape(node, values) = evaluate. result = std::incremental::replay(nodes,"v1",[],escape)."#,
+            "cannot compare",
+        ),
+    ] {
+        let program = Program::link(
+            Source::new("dependency.ebo", format!("{PREFIX}{code}")),
+            |_, _| panic!(),
+        )
+        .unwrap();
+        let Err(problem) =
+            Engine::new(&program, &mut |_, _| panic!("unexpected read")).select("result")
+        else {
+            panic!("invalid replay accepted")
+        };
+        assert!(problem.to_string().contains(expected), "{problem}");
+    }
+}
