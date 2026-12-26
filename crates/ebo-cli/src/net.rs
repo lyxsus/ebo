@@ -1,9 +1,26 @@
 //! Requests of programs run with `--allow-net`.
 use ebo_runtime::program::network::{Request, Response};
+use std::collections::HashSet;
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const MOST: u64 = 64 << 20;
+
+/// The host explicitly authorizes this transport for the life of the
+/// process. Reuse idle connections, not requests or response state.
+/// ureq is built without cookies; each request still starts with its own
+/// headers and body. Its existing timeout and redirect policy are unchanged.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(30))
+            .max_idle_connections(16)
+            .max_idle_connections_per_host(2)
+            .build()
+    })
+}
 
 pub fn send(request: &Request) -> Result<Response, String> {
     let url = &request.url;
@@ -11,8 +28,7 @@ pub fn send(request: &Request) -> Result<Response, String> {
         return Err(format!("httpRequest takes an http or https URL, got {url}"));
     }
     let failed = |e: &dyn std::fmt::Display| format!("request to {url} failed: {e}");
-    let builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(30));
-    let mut call = builder.build().request(&request.method, url);
+    let mut call = agent().request(&request.method, url);
     for (name, value) in &request.headers {
         call = call.set(name, value);
     }
@@ -27,7 +43,14 @@ pub fn send(request: &Request) -> Result<Response, String> {
     };
     let status = answer.status();
     let mut headers = vec![];
+    let mut seen = HashSet::new();
     for name in answer.headers_names() {
+        // headers_names lists each occurrence, while all(name) lists the
+        // whole group. Visit each name once, retaining all values, including
+        // genuinely identical repeated fields.
+        if !seen.insert(name.clone()) {
+            continue;
+        }
         for value in answer.all(&name) {
             headers.push((name.clone(), value.to_string()));
         }

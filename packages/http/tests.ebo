@@ -1,0 +1,131 @@
+...std::prelude.
+{ toUtf8, fromUtf8 } = std::encoding.
+{ fromHex, toHex, byteLength } = std::binary.
+http = src::"./lib.ebo".
+
+pub test_get() = {
+    r = http::get("https://example.org/items").
+    r::method == "GET" & r::url == "https://example.org/items" & count(r::headers) == 0 & byteLength(r::body) == 0
+}.
+
+pub test_method_url() = {
+    r = http::request("PATCH", "http://localhost:8080/a%2Fb?x=1").
+    r::method == "PATCH" & http::validUrl(r::url)
+}.
+
+pub test_addresses() = [
+    http::validUrl("https://example.org"),
+    http::validUrl("http://localhost:8080/"),
+    http::validUrl("http://127.0.0.1:1"),
+    http::validUrl("http://[::1]:65535/path"),
+    http::validUrl("https://example.org/a%2Fz?x=hello%20world"),
+    http::validUrl("https://example.org/"),
+    !http::validUrl("ftp://example.org"),
+    !http::validUrl("https://"),
+    !http::validUrl("https://a:b@example.org"),
+    !http::validUrl("https://example.org:0"),
+    !http::validUrl("https://example.org:65536"),
+    !http::validUrl("https://example.org/path#fragment"),
+    !http::validUrl("https://example.org/hello world"),
+    !http::validUrl("https://example.org/a%2"),
+    !http::validUrl("https://example.org/a%GG"),
+    !http::validUrl("https://example.org/a\n"),
+    !http::validUrl("https://bad--.example.org"),
+    !http::validUrl("https://example.org/path\\backslash")
+] == [true for i in std::nn::arange(18)].
+
+pub test_header_contract() = [
+    http::validHeader((name: "Accept", value: "application/json")),
+    http::validHeader((name: "X-Custom_1", value: "a\tb")),
+    http::validHeader((name: "X-Empty", value: "")),
+    !http::validHeader((name: "", value: "value")),
+    !http::validHeader((name: "X Bad", value: "value")),
+    !http::validHeader((name: "X-Bad", value: "line\r\nInjected: yes")),
+    !http::validHeader((name: "X-Bad", value: "bad\u0000")),
+    !http::validHeader((name: "Host", value: "example.com")),
+    !http::validHeader((name: "Content-Length", value: "100")),
+    !http::validHeader((name: "Transfer-Encoding", value: "chunked"))
+] == [true for i in std::nn::arange(10)].
+
+pub test_immutable_headers() = {
+    a = http::withHeaders(
+        http::post("https://example.org"),
+        [
+            (name: "Accept", value: "application/json"),
+            (name: "X-Research", value: "old")
+        ]
+    ).
+    b = http::withHeader(a, "x-RESEARCH", "new").
+    a::headers == [
+        (name: "accept", value: "application/json"),
+        (name: "x-research", value: "old")
+    ] & b::headers == [
+        (name: "accept", value: "application/json"),
+        (name: "x-research", value: "new")
+    ]
+}.
+
+pub test_query_encoding() = {
+    a = http::get("https://example.org/items?sort=old%20value").
+    b = http::withQuery(
+        a,
+        [["filter", "a b&世界~"], ["tag", "a=b"], ["tag", ""], ["x/y", "+%"]]
+    ).
+    b::url == "https://example.org/items?sort=old%20value&filter=a%20b%26%E4%B8%96%E7%95%8C~&tag=a%3Db&tag=&x%2Fy=%2B%25"
+        & a::url == "https://example.org/items?sort=old%20value" & http::withQuery(a, []) == a
+}.
+
+pub test_query_separator() = [
+    http::withQuery(http::get("https://example.org/path&"), [["a", "b"]])::url,
+    http::withQuery(http::get("https://example.org/path?"), [["a", "b"]])::url,
+    http::withQuery(http::get("https://example.org/path?a=old&"), [["a", "b"]])::url
+] == [
+    "https://example.org/path&?a=b",
+    "https://example.org/path?a=b",
+    "https://example.org/path?a=old&a=b"
+].
+
+pub test_encode() = [
+    http::encodeComponent("AZaz09-._~"),
+    http::encodeComponent(""),
+    http::encodeComponent("é😀"),
+    http::encodeComponent("a/b:c@d?q=1#f")
+] == [
+    "AZaz09-._~",
+    "",
+    "%C3%A9%F0%9F%98%80",
+    "a%2Fb%3Ac%40d%3Fq%3D1%23f"
+].
+
+pub test_body_json() = {
+    a = http::withHeader(http::post("https://example.org/items"), "Content-Type", "old").
+    b = http::withJson(a, (name: "tea", count: 2)).
+    response: http::Response = (status: 201, headers: [], body: b::body).
+    b::headers == [(name: "content-type", value: "application/json")] & http::json(response) == (name: "tea", count: 2)
+        & http::ok(response) & byteLength(a::body) == 0
+}.
+
+pub test_binary() = {
+    bytes = fromHex("000aff80ff00").
+    r = http::withBody(http::post("http://localhost"), bytes).
+    toHex(r::body) == "000aff80ff00" & count(r::headers) == 0
+}.
+
+pub test_text() = {
+    r = http::withText(http::post("https://example.org"), "Привет").
+    r::headers == [(name: "content-type", value: "text/plain; charset=utf-8")] & fromUtf8(r::body) == "Привет"
+}.
+
+pub test_response() = {
+    r: http::Response = (
+        status: 404,
+        headers: [
+            (name: "Set-Cookie", value: "a=1"),
+            (name: "set-cookie", value: "b=2"),
+            (name: "content-type", value: "application/json; charset=utf-8")
+        ],
+        body: toUtf8("{\"error\":\"missing\"}")
+    ).
+    !http::ok(r) & http::headerValues(r, "SET-COOKIE") == ["a=1", "b=2"] & http::headerValues(r, "missing") == []
+        & http::json(r) == (error: "missing") & http::text(r) == "{\"error\":\"missing\"}"
+}.

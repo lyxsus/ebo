@@ -1,0 +1,144 @@
+{
+  "comparison": "Standalone native transport harness, same actual Request/Response types and ureq rlib, not Ebo CLI",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "runtimeRlib": "libebo_runtime-b3333cab0281b9cb.rlib",
+  "ureqRlib": "libureq-a85ab4e1fd9391ff.rlib",
+  "baselineNetSHA256": "40c2cb805ea2cbdb5a7ffb311c8f7cb19ed4cabdb2954e8aa3ff203fa89edef1",
+  "currentNetSHA256": "1289b9372e4aedbba8c434528a7389d452714f9417a1782b176466f53885b53f",
+  "controls": {
+    "exactStatusBody": true,
+    "perRequestHeadersIsolated": true,
+    "duplicateHeaderResults": {
+      "baseline": [
+        "first",
+        "second",
+        "first",
+        "first",
+        "second",
+        "first",
+        "first",
+        "second",
+        "first"
+      ],
+      "candidate": [
+        "first",
+        "second",
+        "first"
+      ]
+    }
+  },
+  "stats": {
+    "baseline": {
+      "runs": 8,
+      "physicalConnectionsPerRun": 24,
+      "medianMs": 8.551,
+      "minMs": 6.771,
+      "maxMs": 10.035
+    },
+    "current": {
+      "runs": 8,
+      "physicalConnectionsPerRun": 1,
+      "medianMs": 4.695,
+      "minMs": 4.145,
+      "maxMs": 8.428
+    }
+  },
+  "rows": [
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 10.035
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 6.205
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 8.428
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 7.575
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 7.481
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 4.42
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 4.353
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 6.771
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 7.992
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 5.691
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 4.145
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 9.115
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 9.243
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 4.225
+    },
+    {
+      "arm": "current",
+      "connections": 1,
+      "requests": 24,
+      "elapsedMs": 4.97
+    },
+    {
+      "arm": "baseline",
+      "connections": 24,
+      "requests": 24,
+      "elapsedMs": 9.11
+    }
+  ]
+}

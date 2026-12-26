@@ -1,0 +1,29 @@
+#[path = @TRANSPORT@]
+mod net;
+
+use ebo_runtime::program::network::Request;
+use std::time::Instant;
+
+fn main() {
+    let base = std::env::args().nth(1).expect("loopback address");
+    let started = Instant::now();
+    for i in 0..24 {
+        let req = Request {
+            method: "GET".into(),
+            url: format!("{base}/count?i={i}"),
+            headers: vec![("X-Mark".into(), i.to_string())],
+            body: Vec::new(),
+        };
+        let response = net::send(&req).expect("request");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"ok");
+        let values = response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("x-multi"))
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(values, @EXPECTED_HEADERS@);
+    }
+    println!("elapsed_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
+}

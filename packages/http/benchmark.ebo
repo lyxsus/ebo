@@ -1,0 +1,41 @@
+...std::prelude.
+{ byteLength } = std::binary.
+{ format, codepoints } = std::text.
+http = src::"./lib.ebo".
+
+# Portable projection prevents materializing or printing the native body.
+pub build(shop: String, filter: String) = {
+    base = http::post("https://example.org/api/items").
+    query = http::withQuery(base, [["shop", shop], ["filter", filter]]).
+    prepared = http::withHeader(query, "accept", "application/json").
+    request = http::withJson(prepared, (quantity: 3, active: true)).
+    (
+        url: request::url,
+        headers: request::headers,
+        bodyBytes: byteLength(request::body)
+    )
+}.
+
+pub encode(value: String) = http::encodeComponent(value).
+
+pub identity(value: String): String = value.
+
+# Run distinct request descriptions inside one evaluator, instead of
+# repeatedly creating a fresh evaluator around one tiny operation.
+pub batchBuild(n: Int): Int = {
+    step(total, i) = {
+        made = build("new york", format("café & tea ", i)).
+        total + count(codepoints(made::url)) + made::bodyBytes
+    }.
+    iterate(0, n, step)
+}.
+
+# A deliberately hand-preencoded control for this one fixed workload.
+# It does not implement general validation or request construction.
+pub batchDirect(n: Int): Int = {
+    step(total, i) = {
+        address = format("https://example.org/api/items?shop=new%20york&filter=caf%C3%A9%20%26%20tea%20", i).
+        total + count(codepoints(address)) + 28
+    }.
+    iterate(0, n, step)
+}.
