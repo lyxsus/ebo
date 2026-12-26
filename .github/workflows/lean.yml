@@ -24,16 +24,18 @@ on:
 permissions:
   contents: read
 
+env:
+  LEAN: lean-4.19.0-linux
+  LEAN_SHA256: 6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe
+
 jobs:
-  verify:
+  proofs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      LEAN: lean-4.19.0-linux
-      LEAN_SHA256: 6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install Lean
         run: |
@@ -42,14 +44,148 @@ jobs:
           echo "$LEAN_SHA256  $LEAN.tar.zst" | sha256sum --check
           tar --zstd -xf "$LEAN.tar.zst"
           echo "$RUNNER_TEMP/$LEAN/bin" >> "$GITHUB_PATH"
+      # Only trusted main jobs read/write compiled proof caches. Lake verifies
+      # source and transitive dependency hashes before reusing a module.
+      - name: Restore Lean build cache
+        id: lean-cache
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: lean/.lake/build
+          key: lake-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.LEAN_SHA256 }}-${{ hashFiles('lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/lean-toolchain') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: |
+            lake-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.LEAN_SHA256 }}-${{ hashFiles('lean/lakefile.toml', 'lean/lake-manifest.json', 'lean/lean-toolchain') }}-
+      # The expensive Program target is independently kernel-checked. Save its
+      # completed modules before the full build, even if a later audit fails.
+      # Nothing from Audit is cached, and the full build always runs.
+      - name: Build reusable proof modules
+        run: lake build +Ebo.Program ebo-lean-check
+        working-directory: lean
+      - name: Save completed proof module cache
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.lean-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: lean/.lake/build
+          key: ${{ steps.lean-cache.outputs.cache-primary-key }}
       - name: Check the proofs
+        id: proofs
         run: lake build
         working-directory: lean
-      - name: Compare Rust and Lean
+      - name: Explain an axiom audit failure
+        if: failure() && steps.proofs.outcome == 'failure'
+        run: |
+          if test -f .lake/build/lib/lean/Ebo/Example/Identities.olean &&
+             test -f .lake/build/lib/lean/Ebo/Translation.olean; then
+            lake env lean axiom-dependencies.lean
+          fi
+        working-directory: lean
+      - name: Recheck the axiom audit
+        run: lake env lean Ebo/Audit.lean
+        working-directory: lean
+      - name: Package checked Lean modules
+        run: tar -cf "$RUNNER_TEMP/lean-build.tar" lean/.lake/build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lean-build.tar
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Identify Rust toolchain
+        id: rust
+        run: |
+          fingerprint="$( { rustc -Vv; cargo -Vv; } | sha256sum | cut -d ' ' -f 1 )"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      # Cargo validates source and dependency fingerprints on every build.
+      # Keep dependency and compiled-object caches, not incremental sessions.
+      - name: Restore Rust build cache
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', '.cargo/**') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', '.cargo/**') }}-
+      - name: Build Rust parity executables
         run: |
           cargo build --locked -p ebo-cli --bins
           cargo build --locked -p ebo-runtime --example kernel_cases
-          python3 lean/check.py
+      - name: Package Rust parity executables
+        run: |
+          tar -cf "$RUNNER_TEMP/rust-build.tar" \
+            target/debug/ebo target/debug/ebo-reflect target/debug/ebo-verify \
+            target/debug/examples/kernel_cases
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-build.tar
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: [proofs, rust]
+    # A skipped prerequisite must fail the final required check, not skip it.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Require both builds
+        env:
+          PROOFS_RESULT: ${{ needs.proofs.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+        run: |
+          test "$PROOFS_RESULT" = success
+          test "$RUST_RESULT" = success
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Lean
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "https://github.com/leanprover/lean4/releases/download/v4.19.0/$LEAN.tar.zst"
+          echo "$LEAN_SHA256  $LEAN.tar.zst" | sha256sum --check
+          tar --zstd -xf "$LEAN.tar.zst"
+          echo "$RUNNER_TEMP/$LEAN/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lean-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rust-artifact
+      - name: Restore artifacts from this run
+        run: |
+          tar -xf "$RUNNER_TEMP/lean-artifact/lean-build.tar"
+          tar -xf "$RUNNER_TEMP/rust-artifact/rust-build.tar"
+          test -x lean/.lake/build/bin/ebo-lean-check
+          test -x target/debug/ebo
+          test -x target/debug/ebo-reflect
+          test -x target/debug/ebo-verify
+          test -x target/debug/examples/kernel_cases
+      - name: Compare Rust and Lean
+        run: python3 lean/check.py
       - name: Compare the cases with Ebo
         run: python3 lean/programs.py --only cases
       - name: Compare random programs with Ebo
