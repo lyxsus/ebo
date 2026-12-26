@@ -265,6 +265,18 @@ def zeroSign (op : Op) (a b : Bool) : Bool := match op with
 private def small (a : Int × Int) : Bool :=
   decide (a.1.natAbs < 2 ^ 256 ∧ 0 < a.2 ∧ a.2 < 2 ^ 256)
 
+/-- Prove the zero case from power monotonicity, without reducing 2^256. -/
+private theorem small_zero_one : small (0, 1) = true := by
+  have positive : (0 : Nat) < 2 ^ 256 := Nat.two_pow_pos _
+  have more : (2 : Nat) ^ 0 < 2 ^ 256 :=
+    Nat.pow_lt_pow_of_lt (by decide) (by decide)
+  have oneBound : (1 : Nat) < 2 ^ 256 := by
+    simpa only [Nat.pow_zero] using more
+  have signed : (1 : Int) < ((2 ^ 256 : Nat) : Int) := Int.ofNat_lt.mpr oneBound
+  rw [Int.natCast_pow] at signed
+  change decide ((0 : Nat) < 2 ^ 256 ∧ (0 : Int) < 1 ∧ (1 : Int) < 2 ^ 256) = true
+  exact decide_eq_true ⟨positive, by decide, signed⟩
+
 def calculate (op : Op) (x y : Value) : Reply :=
   match parts x, parts y with
   | some a, some b =>
@@ -306,14 +318,14 @@ def power (x y : Value) : Reply :=
 
 theorem zero_nonpositive {e : Int} (nonpos : e ≤ 0) (within : e.natAbs ≤ 64) :
     power (.int 0) (.int e) = .fails "zero raised to a nonpositive power" := by
-  have fits : small (0, 1) = true := by decide
-  simp [power, parts, Value.number, fits, within, nonpos]
+  simp [power, parts, Value.number, small_zero_one, within, nonpos]
 
 theorem zeros_compare :
     calculate .eq .negativeZero (.decimal 0 1) = .value (.bool true) ∧
       signbit .negativeZero = .value (.bool true) ∧
-      signbit (.decimal 0 1) = .value (.bool false) :=
-  ⟨rfl, rfl, rfl⟩
+      signbit (.decimal 0 1) = .value (.bool false) := by
+  refine ⟨?_, rfl, rfl⟩
+  simp only [calculate, parts, small_zero_one, cond_true, fractions, order] <;> rfl
 
 theorem sign_of_product_zero (a b : Bool) :
     zeroSign .mul a b = true ↔ a ≠ b := by
@@ -1460,7 +1472,9 @@ theorem singleton_open_unique (p : AccessPath) (fresh : p.request = none)
 theorem empty_open_unique (p : AccessPath) (fresh : p.request = none)
     (open_ : p.complete = false) (empty : p.view.path.bag = []) :
     accessSingle p = .value (.access { p with request := some .unique }) := by
-  simp [accessSingle, fresh, open_, Rdf.ClosedPath.keys, empty]
+  have noKeys : p.view.path.keys = [] := by
+    rw [Rdf.ClosedPath.keys, empty] <;> rfl
+  simp [accessSingle, fresh, open_, noKeys]
 
 
 def observeDefault (h : Host) (v : Value) (fallback : Unit → Outcome) : Outcome :=
@@ -1530,6 +1544,7 @@ theorem replayCompact_target {base source target actual : Rdf.Graph}
   split at ok
   · rename_i eq
     have h := Rdf.Graph.same_iff.mp eq
+    dsimp only at ok
     split at ok
     · cases ok
       exact ⟨h, Rdf.Graph.replay_same h⟩
@@ -1602,15 +1617,15 @@ theorem pendingRows_all_witnesses {g : Rdf.Graph} {c : Rdf.Coverage} {p : Rdf.Pl
     r.bag = (p.rows g).bag := by
   simp only [promisedRows] at ok
   split at ok
-  · contradiction
+  · cases ok
   split at ok
-  · contradiction
+  · exact nomatch (Reply.value.inj ok)
   split at ok
-  · contradiction
+  · cases ok
   split at ok
   · cases ok
     rfl
-  · contradiction
+  · cases ok
 
 /-! ### Enumerating triples and inspecting RDF terms
 
@@ -3015,9 +3030,14 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     | some f => cases f with
       | value => exact .refl _
       | code e scope =>
-        cases strictCycle id e scope
-        · exact le _ _
-        · exact .refl _
+        change (bif strictCycle id e scope then Outcome.failed "strict initialization cycle"
+          else ev scope e).le
+          (bif strictCycle id e scope then Outcome.failed "strict initialization cycle"
+            else ev' scope e)
+        cases cycle : strictCycle id e scope
+        · simpa only [cycle, cond_false] using le scope e
+        · simp only [cycle, cond_true]
+          exact .refl _
   case member | step =>
     split
     · exact le _ _
