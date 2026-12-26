@@ -11,7 +11,7 @@ proof but need not change the answer.
 Run the independent qualification with an existing debug CLI:
 
 ```sh
-python3 examples/incremental/qualify.py
+python3 research/incremental/qualify.py
 ```
 
 Six sequential revisions matched a Python full rebuild: 7 derived
