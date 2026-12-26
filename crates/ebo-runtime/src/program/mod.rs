@@ -57,7 +57,7 @@ mod segments;
 pub mod text;
 mod texts;
 mod tree;
-pub use packed::{Packed, Short, pack as pack_column};
+pub use packed::{Packed, Short, compress_packed, pack as pack_column};
 pub use segments::validate_segments;
 pub use texts::{Store, Stores, compress_text_store, date, moment, pack_texts};
 mod computation;
