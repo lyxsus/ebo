@@ -1,0 +1,92 @@
+{
+  "steps": 6,
+  "full_derived_evaluations": 30,
+  "incremental_derived_evaluations": 7,
+  "refusal_controls": 5,
+  "receipts": [
+    {
+      "evaluated": [
+        "2",
+        "3",
+        "4",
+        "9"
+      ],
+      "changed": [
+        "0",
+        "2",
+        "3",
+        "4",
+        "7",
+        "9"
+      ],
+      "proof": {
+        "answer": true,
+        "witnesses": [
+          1
+        ]
+      }
+    },
+    {
+      "evaluated": [
+        "6"
+      ],
+      "changed": [
+        "5"
+      ],
+      "proof": {
+        "answer": true,
+        "witnesses": [
+          1
+        ]
+      }
+    },
+    {
+      "evaluated": [],
+      "changed": [],
+      "proof": {
+        "answer": true,
+        "witnesses": [
+          1
+        ]
+      }
+    },
+    {
+      "evaluated": [
+        "9"
+      ],
+      "changed": [
+        "8",
+        "9"
+      ],
+      "proof": {
+        "answer": false,
+        "witnesses": []
+      }
+    },
+    {
+      "evaluated": [
+        "9"
+      ],
+      "changed": [
+        "7",
+        "9"
+      ],
+      "proof": {
+        "answer": true,
+        "witnesses": [
+          0
+        ]
+      }
+    },
+    {
+      "evaluated": [],
+      "changed": [],
+      "proof": {
+        "answer": true,
+        "witnesses": [
+          0
+        ]
+      }
+    }
+  ]
+}

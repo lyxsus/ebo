@@ -1,0 +1,21 @@
+...std::prelude.
+...std::collections.
+...std::math.
+increment = src::dependencies.
+
+evaluate(node, values) = if {
+    node::op == "add" => sum(values);
+    node::op == "multiply" => values[0] * values[1];
+    node::op == "positive" => values[0] > 0;
+    # A proof-bearing value changes when its witnesses change even if the
+    # answer is the same. Scope is deliberately not inferred from label.
+    node::op == "proof" => (
+        answer: count([v for v in values if v]) > 0,
+        witnesses: [i for i in std::nn::arange(count(values)) if values[i]]
+    );
+    else => require(false, 0, message: "unsupported pure operation")
+}.
+
+pub initial(q) = increment::rebuild(q::nodes, q::version, evaluate).
+
+pub revise(q) = increment::revise(q::nodes, q::version, q::prior, q::changes, evaluate).

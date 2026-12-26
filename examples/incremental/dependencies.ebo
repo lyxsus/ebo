@@ -1,0 +1,83 @@
+# Bounded pure, topologically ordered incremental computation prototype.
+# Values include any provenance/contract data the consumer needs to compare.
+...std::prelude.
+...std::collections.
+...std::math.
+
+indices(n) = [i for i in std::nn::arange(n)].
+
+valid(nodes) = count(uniqueKeys([n::id for n in nodes])) == count(nodes) & count(
+    [
+        i for i in indices(count(nodes)) if !nodes[i]::pure | count([j for j in nodes[i]::deps if j < 0 | j >= i]) > 0
+            | nodes[i]::input & count(nodes[i]::deps) > 0
+    ]
+) == 0.
+
+# The evaluator is a supplied pure function of the node and dependency values.
+pub rebuild(nodes, version, evaluate) = require(
+    valid(nodes) & version != "",
+    {
+        step(state, i) = {
+            node = nodes[i].
+            value = if(
+                node::input,
+                node::value,
+                evaluate(node, [state::values[j] for j in node::deps])
+            ).
+            (
+                values: concat(state::values, [value]),
+                evaluated: concat(state::evaluated, if(node::input, [], [node::id]))
+            )
+        }.
+        result = iterate((values: [], evaluated: []), count(nodes), step).
+        (
+            definition: nodes,
+            version: version,
+            values: result::values,
+            evaluated: result::evaluated
+        )
+    },
+    message: "graph must be pure, unique and topologically ordered"
+).
+
+# Changes supply complete new input values including source revisions/witnesses.
+# On a changed dependency, re-evaluate; stop propagation if the resulting
+# observable value is equal, including provenance when present.
+pub revise(nodes, version, prior, changes, evaluate) = require(
+    valid(nodes) & version == prior::version & nodes == prior::definition & count(prior::values) == count(nodes)
+        & count(uniqueKeys([c::index for c in changes])) == count(changes) & count(
+            [
+                c for c in changes if c::index < 0 | c::index >= count(nodes)
+            ]
+        ) == 0 & count([c for c in changes if !nodes[c::index]::input]) == 0,
+    {
+        step(state, i) = {
+            node = nodes[i].
+            changesHere = [c::value for c in changes if c::index == i].
+            dirty = count([j for j in node::deps if state::values[j] != prior::values[j]]) > 0.
+            value = if(
+                node::input,
+                if(count(changesHere) == 0, prior::values[i], changesHere[0]),
+                if(
+                    dirty,
+                    evaluate(node, [state::values[j] for j in node::deps]),
+                    prior::values[i]
+                )
+            ).
+            (
+                values: concat(state::values, [value]),
+                evaluated: concat(state::evaluated, if(!node::input & dirty, [node::id], [])),
+                changed: concat(state::changed, if(value != prior::values[i], [node::id], []))
+            )
+        }.
+        result = iterate((values: [], evaluated: [], changed: []), count(nodes), step).
+        (
+            definition: nodes,
+            version: version,
+            values: result::values,
+            evaluated: result::evaluated,
+            changed: result::changed
+        )
+    },
+    message: "invalid graph or input changes"
+).
