@@ -1,4 +1,4 @@
-/-!
+/-
 Diagnostic only: trace unexpected axiom dependencies after an audit failure.
 This does not confer authority on an axiom or modify any guarded expectation.
 -/
