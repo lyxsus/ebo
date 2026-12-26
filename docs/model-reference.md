@@ -200,6 +200,7 @@ Import a name with `{ name } = std::module.`
 
 - `choose(mask, yes, no) → Tensor` Take each cell from yes where the mask is nonzero and from no elsewhere.
 - `columnAt(parts, rows, other) → Tensor` The values at some rows of a column kept in several parts, one after another.
+- `columnSum(values) → Number` The total of an Int64 or Float64 column in row order, without building the prefix vector. Intermediate integer overflow and nonfinite scalar results are errors.
 - `columnValues(column) → Tensor` The distinct values of a sorted packed column.
 - `combine(op, left, right) → Tensor` Apply + - * / min max or a comparison cell by cell.
 - `equalRange(sorted, wanted, low, high) → Record` For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column.

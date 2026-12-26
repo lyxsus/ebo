@@ -99,6 +99,17 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:binary/columns>
 }.
 
+<urn:ebo:std:columns#columnSum>: ebo::Function {
+    rdfs::label "columnSum";
+    rdfs::comment
+        "The total of an Int64 or Float64 column in row order, without building the prefix vector. Intermediate \
+            integer overflow and nonfinite scalar results are errors.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "columnSum(values) → Number";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
 <urn:ebo:std:columns#packColumn>: ebo::Function {
     rdfs::label "packColumn";
     rdfs::comment "Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange reads it like a plain column.";

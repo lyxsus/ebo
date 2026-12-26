@@ -98,6 +98,7 @@ const HOMES: &[(&str, &[&str])] = &[
         &[
             "choose",
             "columnAt",
+            "columnSum",
             "columnValues",
             "combine",
             "equalRange",

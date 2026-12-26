@@ -7,15 +7,17 @@ use super::{Value, binary::integer, binary::scalar};
 use crate::memory;
 use ebo_binary::{Bytes, DType, Scalar, Tensor};
 use rayon::prelude::*;
-use std::cmp::Ordering;
+use std::{cmp::Ordering, mem::size_of};
 
 type Checked<T> = std::result::Result<T, String>;
 /// Below this many rows a second thread costs more than it saves.
 const PARALLEL: usize = 1 << 15;
+/// Limit how much work runs before returning to the evaluator's allowance.
+const BLOCKS: usize = 16;
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
-        "series" | "whereTrue" | "sortIndex" | "runningSum" => (1, &[]),
+        "series" | "whereTrue" | "sortIndex" | "runningSum" | "columnSum" => (1, &[]),
         "repeated" | "expandRanges" | "rangeSums" => (2, &[]),
         "packColumn" | "columnValues" => (1, &[]),
         "readColumn" | "columnAt" => (3, &[]),
@@ -397,20 +399,165 @@ fn expand_ranges(from: &Value, to: &Value) -> Checked<Value> {
             .ok_or("a range ends before it starts")?;
         total = total.checked_add(size).ok_or("too many positions")?;
     }
-    room(total.saturating_mul(2))?;
-    let (mut parent, mut at) = (Vec::with_capacity(total), Vec::with_capacity(total));
-    for (row, (a, b)) in from.iter().zip(to).enumerate() {
-        let (a, b) = (int(a), int(b));
-        parent.extend(std::iter::repeat_n(
-            (row as i64).to_le_bytes(),
-            (b - a) as usize,
-        ));
-        at.extend((a..b).map(i64::to_le_bytes));
+    // Apart from the two outputs, keep one starting position per output
+    // block, not a prefix vector proportional to the number of input ranges.
+    // A single very long range can use every worker too.
+    let parallel = total >= PARALLEL;
+    let blocks = if parallel {
+        total.div_ceil(PARALLEL)
+    } else {
+        0
+    };
+    let bytes = total
+        .checked_mul(2 * size_of::<[u8; 8]>())
+        .and_then(|bytes| bytes.checked_add(blocks.checked_mul(size_of::<(usize, usize)>())?))
+        .filter(|&bytes| bytes <= isize::MAX as usize)
+        .ok_or("too many positions")?;
+    memory::lacks(bytes).map_or(Ok(()), Err)?;
+    let mut parent = Vec::new();
+    let mut at = Vec::new();
+    parent
+        .try_reserve_exact(total)
+        .map_err(|_| "too many positions")?;
+    at.try_reserve_exact(total)
+        .map_err(|_| "too many positions")?;
+    if parallel {
+        let mut starts = Vec::new();
+        starts
+            .try_reserve_exact(blocks)
+            .map_err(|_| "too many positions")?;
+        let (mut written, mut next) = (0usize, 0usize);
+        for (row, (a, b)) in from.iter().zip(to).enumerate() {
+            let end = written + (int(b) - int(a)) as usize;
+            while next < end {
+                starts.push((row, next - written));
+                next += PARALLEL;
+            }
+            written = end;
+        }
+        parent.resize(total, [0; 8]);
+        at.resize(total, [0; 8]);
+        // The outputs are disjoint slices of the same allocation. Join
+        // each wave before checking the caller's memory/deadline again.
+        for (wave, (parents, positions)) in parent
+            .chunks_mut(PARALLEL * BLOCKS)
+            .zip(at.chunks_mut(PARALLEL * BLOCKS))
+            .enumerate()
+        {
+            room(0)?;
+            let begin = wave * BLOCKS;
+            let end = (begin + BLOCKS).min(starts.len());
+            parents
+                .par_chunks_mut(PARALLEL)
+                .zip(positions.par_chunks_mut(PARALLEL))
+                .zip(starts[begin..end].par_iter())
+                .for_each(|((parent, at), &start)| expand_block(from, to, start, parent, at));
+        }
+    } else {
+        for (row, (a, b)) in from.iter().zip(to).enumerate() {
+            let (a, b) = (int(a), int(b));
+            parent.extend(std::iter::repeat_n(
+                (row as i64).to_le_bytes(),
+                (b - a) as usize,
+            ));
+            at.extend((a..b).map(i64::to_le_bytes));
+        }
     }
+    room(0)?;
     Ok(record([
         ("parent", pack("Int64", parent)?),
         ("at", pack("Int64", at)?),
     ]))
+}
+
+/// Fill a contiguous output block using a verified input row and offset.
+fn expand_block(
+    from: &[[u8; 8]],
+    to: &[[u8; 8]],
+    (mut row, mut offset): (usize, usize),
+    parent: &mut [[u8; 8]],
+    at: &mut [[u8; 8]],
+) {
+    let mut written = 0;
+    while written < parent.len() {
+        let first = int(&from[row]);
+        let length = (int(&to[row]) - first) as usize;
+        let take = (length - offset).min(parent.len() - written);
+        let end = written + take;
+        parent[written..end].fill((row as i64).to_le_bytes());
+        let start = first + offset as i64;
+        for (i, position) in at[written..end].iter_mut().enumerate() {
+            *position = (start + i as i64).to_le_bytes();
+        }
+        written = end;
+        row += 1;
+        offset = 0;
+    }
+}
+
+/// The scalar equivalent of the last running sum, without an output prefix
+/// vector. Intermediate overflow is still an error, even when later cells
+/// would bring the total back into range.
+fn column_sum(v: &Value) -> Checked<Value> {
+    match column(v)? {
+        Column::Ints(c) => {
+            let cells = c.raw();
+            if cells.len() < PARALLEL {
+                room(0)?;
+                let total = cells
+                    .iter()
+                    .try_fold(0i64, |sum, cell| sum.checked_add(int(cell)))
+                    .ok_or("integer column overflow")?;
+                return Ok(Value::Integer(total));
+            }
+            memory::lacks(BLOCKS * size_of::<(i128, i128, i128)>()).map_or(Ok(()), Err)?;
+            let mut total = 0i128;
+            // Each block records its exact total and extrema of all its
+            // prefixes. Offsetting these extrema by the preceding total
+            // detects precisely the overflow of the ordered Int64 fold.
+            let summarize = |cells: &[[u8; 8]]| {
+                let (mut sum, mut low, mut high) = (0i128, 0i128, 0i128);
+                for cell in cells {
+                    sum += i128::from(int(cell));
+                    low = low.min(sum);
+                    high = high.max(sum);
+                }
+                (sum, low, high)
+            };
+            let mut add = |(sum, low, high): (i128, i128, i128)| -> Checked<()> {
+                if total + low < i128::from(i64::MIN) || total + high > i128::from(i64::MAX) {
+                    return Err("integer column overflow".into());
+                }
+                total += sum;
+                Ok(())
+            };
+            for wave in cells.chunks(PARALLEL * BLOCKS) {
+                room(0)?;
+                if wave.len() < PARALLEL {
+                    add(summarize(wave))?;
+                } else {
+                    let parts: Vec<_> = wave.par_chunks(PARALLEL).map(summarize).collect();
+                    for part in parts {
+                        add(part)?;
+                    }
+                }
+            }
+            room(0)?;
+            Ok(Value::Integer(total as i64))
+        }
+        Column::Floats(c) => {
+            // Never reassociate floating addition; agree with runningSum.
+            let mut total = 0.0;
+            for block in c.raw().chunks(PARALLEL) {
+                room(0)?;
+                for cell in block {
+                    total += float(cell);
+                }
+            }
+            room(0)?;
+            super::binary::scalar_value("Float64".parse()?, Scalar::Float(total))
+        }
+    }
 }
 
 fn running_sum(v: &Value) -> Checked<Value> {
@@ -443,13 +590,48 @@ fn running_sum(v: &Value) -> Checked<Value> {
 /// Add up each stretch of rows between two neighbouring bounds.
 fn range_sums(v: &Value, bounds: &Value) -> Checked<Value> {
     let bounds = ints(bounds)?;
-    let parts = bounds.raw().windows(2).map(|w| (int(&w[0]), int(&w[1])));
-    fn part(cells: &[[u8; 8]], (a, b): (i64, i64)) -> Checked<&[[u8; 8]]> {
+    type CellResult = Result<[u8; 8], &'static str>;
+    fn part(cells: &[[u8; 8]], (a, b): (i64, i64)) -> Result<&[[u8; 8]], &'static str> {
         usize::try_from(a)
             .ok()
             .zip(usize::try_from(b).ok())
             .and_then(|(a, b)| cells.get(a..b))
-            .ok_or_else(|| "range outside the column".into())
+            .ok_or("range outside the column")
+    }
+    fn groups(
+        bounds: &[[u8; 8]],
+        values: usize,
+        add: impl Fn((i64, i64)) -> CellResult + Sync + Send,
+    ) -> Checked<Vec<[u8; 8]>> {
+        let n = bounds.len().saturating_sub(1);
+        let parallel = n >= PARALLEL / 8 || (n >= 64 && values >= PARALLEL);
+        // Preserve the first error in logical group order. An ordered batch
+        // of small results avoids nondeterministic parallel error selection.
+        let batch = PARALLEL / 4;
+        let scratch = if parallel {
+            n.min(batch) * size_of::<CellResult>()
+        } else {
+            0
+        };
+        memory::lacks(n.saturating_mul(8).saturating_add(scratch)).map_or(Ok(()), Err)?;
+        let mut out = Vec::with_capacity(n);
+        let one = |i: usize| add((int(&bounds[i]), int(&bounds[i + 1])));
+        for start in (0..n).step_by(batch) {
+            room(0)?;
+            let end = (start + batch).min(n);
+            if parallel {
+                let results: Vec<_> = (start..end).into_par_iter().map(one).collect();
+                for result in results {
+                    out.push(result?);
+                }
+            } else {
+                for i in start..end {
+                    out.push(one(i)?);
+                }
+            }
+        }
+        room(0)?;
+        Ok(out)
     }
     match column(v)? {
         Column::Ints(c) => {
@@ -458,9 +640,9 @@ fn range_sums(v: &Value, bounds: &Value) -> Checked<Value> {
                     .iter()
                     .try_fold(0i64, |n, x| n.checked_add(int(x)))
                     .map(i64::to_le_bytes)
-                    .ok_or_else(|| "integer column overflow".to_string())
+                    .ok_or("integer column overflow")
             };
-            pack("Int64", parts.map(add).collect::<Checked<_>>()?)
+            pack("Int64", groups(bounds.raw(), c.raw().len(), add)?)
         }
         Column::Floats(c) => {
             let add = |p| {
@@ -470,7 +652,7 @@ fn range_sums(v: &Value, bounds: &Value) -> Checked<Value> {
                     .sum::<f64>()
                     .to_le_bytes())
             };
-            pack("Float64", parts.map(add).collect::<Checked<_>>()?)
+            pack("Float64", groups(bounds.raw(), c.raw().len(), add)?)
         }
     }
 }
@@ -517,6 +699,7 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ),
         ("expandRanges", [from, to]) => expand_ranges(from, to),
         ("runningSum", [values]) => running_sum(values),
+        ("columnSum", [values]) => column_sum(values),
         ("rangeSums", [values, bounds]) => range_sums(values, bounds),
         ("packColumn", [cells]) => {
             let cells = ints(cells)?;
@@ -675,6 +858,200 @@ mod tests {
         let all = apply("expandRanges", &[dense(&[4, 9, 2]), dense(&[6, 9, 3])]).unwrap();
         assert_eq!(part(&all, "parent"), [0, 0, 2]);
         assert_eq!(part(&all, "at"), [4, 5, 2]);
+    }
+
+    #[test]
+    fn expanded_ranges_keep_order_across_parallel_blocks_and_waves() {
+        let cases = [
+            vec![(-3, -1), (7, 7), (0, 3)],
+            vec![(i64::MIN, i64::MIN + 2), (9, 9), (1, PARALLEL as i64)],
+            vec![(0, (PARALLEL * BLOCKS + 17) as i64), (i64::MAX, i64::MAX)],
+            (0..(PARALLEL * 2))
+                .map(|i| {
+                    let left = (i as i64 % 19) - 10;
+                    (left, left + (i % 5) as i64)
+                })
+                .collect(),
+        ];
+        for ranges in cases {
+            let (low, high): (Vec<_>, Vec<_>) = ranges.iter().copied().unzip();
+            let actual = expand_ranges(&dense(&low), &dense(&high)).unwrap();
+            let expected: Vec<_> = ranges
+                .iter()
+                .enumerate()
+                .flat_map(|(row, &(a, b))| (a..b).map(move |at| (row as i64, at)))
+                .collect();
+            let (parent, at): (Vec<_>, Vec<_>) = expected.into_iter().unzip();
+            assert_eq!(part(&actual, "parent"), parent);
+            assert_eq!(part(&actual, "at"), at);
+        }
+        let empty = expand_ranges(&dense(&[]), &dense(&[])).unwrap();
+        assert!(part(&empty, "at").is_empty());
+        assert!(part(&empty, "parent").is_empty());
+        assert_eq!(
+            expand_ranges(&dense(&[1]), &dense(&[])).err().unwrap(),
+            "columns differ in length"
+        );
+        assert_eq!(
+            expand_ranges(&dense(&[0, 7]), &dense(&[50_000, 6]))
+                .err()
+                .unwrap(),
+            "a range ends before it starts"
+        );
+        assert_eq!(
+            expand_ranges(&dense(&[i64::MIN]), &dense(&[i64::MAX]))
+                .err()
+                .unwrap(),
+            "a range ends before it starts"
+        );
+        assert_eq!(
+            expand_ranges(&dense(&[0]), &dense(&[i64::MAX]))
+                .err()
+                .unwrap(),
+            "too many positions"
+        );
+    }
+
+    #[test]
+    fn large_expansion_is_refused_before_allocating_outputs() {
+        let from = dense(&[0]);
+        let to = dense(&[PARALLEL as i64 * 64]);
+        let (result, stopped) = memory::within(
+            memory::Allowance {
+                bytes: Some(1024 * 1024),
+                time: None,
+            },
+            || expand_ranges(&from, &to),
+        );
+        assert!(result.is_err());
+        assert!(stopped.unwrap().contains("memory limit"));
+    }
+
+    #[test]
+    fn grouped_sums_preserve_exact_serial_fold_and_error_order() {
+        let n = PARALLEL * 2 + 47;
+        let integers: Vec<_> = (0..n).map(|i| (i as i64 % 23) - 11).collect();
+        let floats: Vec<_> = (0..n)
+            .map(|i| [1e16, 1.0, -1e16, -0.0, f64::NAN, 3.0][i % 6])
+            .collect();
+        let mut bounds: Vec<i64> = (0..n).step_by(3).map(|i| i as i64).collect();
+        bounds.insert(1, 0); // Empty group.
+        bounds.push(n as i64);
+        let expected: Vec<_> = bounds
+            .windows(2)
+            .map(|w| integers[w[0] as usize..w[1] as usize].iter().sum::<i64>())
+            .collect();
+        assert_eq!(
+            read(&range_sums(&dense(&integers), &dense(&bounds)).unwrap()),
+            expected
+        );
+        let expected: Vec<_> = bounds
+            .windows(2)
+            .map(|w| {
+                floats[w[0] as usize..w[1] as usize]
+                    .iter()
+                    .sum::<f64>()
+                    .to_le_bytes()
+            })
+            .collect();
+        let Column::Floats(found) =
+            column(&range_sums(&reals(&floats), &dense(&bounds)).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(found.raw(), expected);
+
+        let mut invalid = vec![2; PARALLEL];
+        invalid[0] = 0;
+        invalid[2] = 3;
+        assert_eq!(
+            range_sums(&dense(&[i64::MAX, 1]), &dense(&invalid))
+                .err()
+                .unwrap(),
+            "integer column overflow"
+        );
+        invalid[1] = 3; // First invalid range now precedes every other error.
+        assert_eq!(
+            range_sums(&dense(&[i64::MAX, 1]), &dense(&invalid))
+                .err()
+                .unwrap(),
+            "range outside the column"
+        );
+    }
+
+    #[test]
+    fn column_sum_matches_prefix_total_and_prefix_overflow() {
+        let values = [
+            vec![],
+            vec![1, -2, 8],
+            (0..PARALLEL * BLOCKS + 11)
+                .map(|i| (i % 19) as i64 - 9)
+                .collect(),
+        ];
+        for cells in values {
+            let input = dense(&cells);
+            let expected = read(&running_sum(&input).unwrap())[cells.len()];
+            assert!(matches!(column_sum(&input).unwrap(), Value::Integer(n) if n == expected));
+        }
+        for limit in [i64::MAX, i64::MIN] {
+            let mut input = vec![0; PARALLEL * 2 + 1];
+            input[PARALLEL - 1] = limit;
+            input[PARALLEL] = if limit == i64::MAX { 1 } else { -1 };
+            input[PARALLEL + 1] = -input[PARALLEL];
+            assert_eq!(
+                column_sum(&dense(&input)).err().unwrap(),
+                running_sum(&dense(&input)).err().unwrap()
+            );
+        }
+        // This block exceeds Int64 in isolation, but the preceding prefix
+        // offsets it. The ordered fold must remain legal.
+        let mut offset = vec![0; PARALLEL * 2];
+        offset[PARALLEL - 1] = -1;
+        offset[PARALLEL] = i64::MAX;
+        offset[PARALLEL + 1] = 1;
+        assert!(matches!(
+            column_sum(&dense(&offset)).unwrap(),
+            Value::Integer(i64::MAX)
+        ));
+        for values in [
+            vec![],
+            vec![1e16, 1.0, -1e16, 0.5],
+            vec![f64::NAN],
+            vec![f64::MAX, f64::MAX],
+        ] {
+            let input = reals(&values);
+            let prefix = running_sum(&input).unwrap();
+            let Value::Dense(prefix) = prefix else {
+                panic!()
+            };
+            let last = super::super::binary::extract(&prefix, values.len());
+            match (column_sum(&input), last) {
+                (Ok(Value::Float(a)), Ok(Value::Float(b))) => {
+                    assert_eq!(a.value().to_bits(), b.value().to_bits())
+                }
+                (Err(a), Err(b)) => assert_eq!(a, b),
+                _ => panic!("columnSum disagrees with the last prefix"),
+            }
+        }
+    }
+
+    #[test]
+    fn column_kernels_through_public_standard_module() {
+        use crate::program::Engine;
+        use ebo_modules::{Program, Source};
+        let source = r#"
+            ...std::columns.
+            ...std::binary::prelude.
+            expanded = expandRanges(tensor("Int64", [0, 7]), tensor("Int64", [70000, 7])).
+            total = columnSum(expanded::at).
+            groups = rangeSums(expanded::at, tensor("Int64", [0, 3, 70000])).
+        "#;
+        let mut read = |_: &str, _: &str| Err("unexpected resource".into());
+        let program = Program::link(Source::new("columns-test.ebo", source), &mut read).unwrap();
+        let report = Engine::new(&program, &mut read).run(None).unwrap();
+        let value = |name| &report.values.iter().find(|(n, _)| n == name).unwrap().1;
+        assert!(matches!(value("total"), Value::Integer(2_449_965_000)));
+        assert_eq!(self::read(value("groups")), [3, 2_449_964_997]);
     }
 
     #[test]
