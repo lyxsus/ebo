@@ -1,0 +1,32 @@
+{
+  "consumerLockSha256": "ecfe8dfdc8109754595f13b7ff906e9194bb1a8b5c75ca08e857b233186e98a4",
+  "fixtureHostSha256": "d68173c2b728ab999deb2b8d7cbe42d1e36d1487db3c1eddb4ff87541bb9f358",
+  "fixtureWallSeconds": 0.873,
+  "hardRefusalChecks": 5,
+  "libraryLockSha256": "be40672fb63d8bb80f9882c47eda1d0866a7af34d5c302b0cd25fb39cdf83b86",
+  "localQualification": {
+    "cpuAttemptWallSecondsApproximate": 22,
+    "metalDebug": "no Metal device",
+    "metalRelease": "no Metal device",
+    "model": "Qwen/Qwen3-1.7B",
+    "outcomeReason": "local-execution-failed",
+    "outcomeTag": "Failed",
+    "requestDigest": "cbe15b1041bbfbca0f0cc18669e74d714ffab737825cff0878487a38e2ece5c0",
+    "successfulGeneration": false,
+    "transportDigest": "16544ce9ebfad68ca8b578b75ebcbb38f8c454aeeac2a9cfa6cb1074ff712aa9",
+    "usage": {
+      "inputTokens": -1,
+      "known": false,
+      "outputTokens": -1,
+      "valid": true
+    }
+  },
+  "nativeFixtureTests": 21,
+  "offlineDistinctRoundtrips": 64,
+  "offlineRoundtripWallSeconds": 0.128,
+  "openApiRegressionTests": 13,
+  "paidRequests": 0,
+  "productionGrantVerification": false,
+  "remoteModelRequests": 0,
+  "streamingImplemented": false
+}

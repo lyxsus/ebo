@@ -1,0 +1,15 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+pccc4ce2c6fed6ba150bfe03d9021cb33b51e516be6b9c722914bbf325a8d6aa8: Package { name "ebo-json-schema"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "local:../../packages/json-schema"; revision ""; manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848" }.
+project: Package { name "openapi-reader"; version "0.1.0"; edition "2027"; entry "tests.ebo"; source "workspace"; revision ""; manifest "4df829452b1616b790a51e47de6364404b54216c01a70bc55810b3f09b0b4fb0" }.
+binding0: Binding { owner project; alias "schema"; requirement "^0.1"; target pccc4ce2c6fed6ba150bfe03d9021cb33b51e516be6b9c722914bbf325a8d6aa8 }.
+resource0: Resource { location "pccc4ce2c6fed6ba150bfe03d9021cb33b51e516be6b9c722914bbf325a8d6aa8/lib.ebo"; sha256 "32aab1e46f6383e7640fc31943e1fa26558394c18f13c1b1b564edfc2729e793" }.
+link0: Link { origin "project/contract.ebo"; request "packages::schema"; destination "pccc4ce2c6fed6ba150bfe03d9021cb33b51e516be6b9c722914bbf325a8d6aa8/lib.ebo"; components "0" }.
+link1: Link { origin "project/main.ebo"; request "./contract.ebo"; destination "project/contract.ebo"; components "0" }.
+link2: Link { origin "project/main.ebo"; request "./offers.ebo"; destination "project/offers.ebo"; components "0" }.
+link3: Link { origin "project/main.ebo"; request "./stock.ebo"; destination "project/stock.ebo"; components "0" }.
+link4: Link { origin "project/offers.ebo"; request "./contract.ebo"; destination "project/contract.ebo"; components "0" }.
+link5: Link { origin "project/tests.ebo"; request "./contract.ebo"; destination "project/contract.ebo"; components "0" }.
+link6: Link { origin "project/tests.ebo"; request "./offers.ebo"; destination "project/offers.ebo"; components "0" }.
+link7: Link { origin "project/tests.ebo"; request "./stock.ebo"; destination "project/stock.ebo"; components "0" }.
+link8: Link { origin "project/tests.ebo"; request "src::main"; destination "project/main.ebo"; components "1" }.

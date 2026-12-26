@@ -1,0 +1,19 @@
+:: = <ebo:project/>.
+
+project: Package {
+    name "ebo-llm";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    dependencies [http, schema]
+}.
+
+http: Dependency {
+    source <pkg:ebo-http>;
+    version "^0.1"
+}.
+
+schema: Dependency {
+    source <pkg:ebo-json-schema>;
+    version "^0.1"
+}.

@@ -1,0 +1,358 @@
+# Immutable semantic requests, independent of model transport.
+...std::prelude.
+...std::collections.
+{ null, isNull, jsonKind, toJson } = std::json.
+{ toUtf8, sha256 } = std::encoding.
+{ byteLength } = std::binary.
+{ matchesRegex, codepoints } = std::text.
+schema = packages::schema.
+
+pub Capabilities = (
+    text: Bool,
+    structured: Bool,
+    tools: Bool,
+    history: Bool,
+    stream: Bool
+).
+
+pub Model = (adapter: String, id: String, capabilities: Capabilities).
+
+pub Message = (kind: String, role: String, text: String, sources: List).
+pub OutputContract = (kind: String, name: String).
+pub Limits = (
+    maxOutputTokens: Int,
+    maxInputTokens: Int,
+    maxInputBytes: Int,
+    maxResponseBytes: Int,
+    maxTurns: Int,
+    maxToolCalls: Int
+).
+pub Request = (
+    id: String,
+    model: Model,
+    messages: List,
+    output: OutputContract,
+    tools: List,
+    stream: Bool,
+    limits: Limits
+).
+pub Usage = (known: Bool, valid: Bool, inputTokens: Int, outputTokens: Int).
+pub Prepared = (
+    tag: String,
+    requestId: String,
+    requestDigest: String,
+    transportDigest: String,
+    adapter: String,
+    model: String,
+    transport: (kind: String),
+    grantRequired: Bool
+).
+pub Receipt = (
+    requestId: String,
+    requestDigest: String,
+    transportDigest: String,
+    adapter: String,
+    model: String,
+    responseId: String,
+    grantId: String,
+    status: String,
+    usage: Usage,
+    bodyDigest: String
+).
+pub Response = (tag: String, receipt: Receipt, text: String, calls: List, reason: String).
+
+pub capabilities(adapter) = if {
+    adapter == "responses" =>
+        (text: true, structured: true, tools: true, history: true, stream: false);
+    adapter == "local" =>
+        (text: true, structured: false, tools: false, history: false, stream: false);
+    else => (text: false, structured: false, tools: false, history: false, stream: false)
+}.
+
+pub model(adapter: String, id: String): Model = (
+    adapter: adapter,
+    id: id,
+    capabilities: capabilities(adapter)
+).
+
+pub option(object, name, fallback) = if(
+    jsonKind(object) == "object",
+    schema::option(object, name, fallback),
+    fallback
+).
+
+pub hash(value) = sha256(toUtf8(toJson(value))).
+
+pub bytes(value) = byteLength(toUtf8(toJson(value))).
+
+pub nonempty(value) = jsonKind(value) == "string" & value != "".
+
+pub positive(value) = jsonKind(value) == "integer" & value > 0.
+
+pub unique(xs) = count(uniqueKeys(xs)) == count(xs).
+
+message(role: String, text: String): Message = (kind: "message", role: role, text: text, sources: []).
+
+pub system(text: String) = message("system", text).
+
+pub user(text: String) = message("user", text).
+
+pub assistant(text: String) = message("assistant", text).
+
+pub evidence(text: String, sources: List): Message = (kind: "message", role: "user", text: text, sources: sources).
+
+pub text = (kind: "text", name: "", schema: null()).
+
+pub structured(name: String, contract) = (kind: "json", name: name, schema: contract).
+
+# A descriptor is not authority. The callable resides in the trusted host's
+# registry, never in a prompt or an externally supplied tool descriptor.
+pub tool(name: String, description: String, parameters, result, effect: String) = (
+    name: name,
+    description: description,
+    parameters: parameters,
+    result: result,
+    effect: effect
+).
+
+pub call(id: String, name: String, arguments) = (kind: "call", id: id, name: name, arguments: arguments).
+
+pub toolOutput(id: String, value) = (kind: "toolOutput", id: id, value: value).
+
+pub request(id: String, model: Model, messages: List, options): Request = require(
+    jsonKind(options) == "object" & count(
+        [
+            key for key in schema::keys(options) if !(
+                key in [
+                    "output",
+                    "tools",
+                    "stream",
+                    "maxOutputTokens",
+                    "maxInputTokens",
+                    "maxInputBytes",
+                    "maxResponseBytes",
+                    "maxTurns",
+                    "maxToolCalls"
+                ]
+            )
+        ]
+    ) == 0,
+    (
+        id: id,
+        model: model::{adapter, id, capabilities},
+        messages: messages,
+        output: option(options, "output", text),
+        tools: option(options, "tools", []),
+        stream: option(options, "stream", false),
+        limits: (
+            maxOutputTokens: option(options, "maxOutputTokens", 512),
+            maxInputTokens: option(options, "maxInputTokens", 32768),
+            maxInputBytes: option(options, "maxInputBytes", 65536),
+            maxResponseBytes: option(options, "maxResponseBytes", 1048576),
+            maxTurns: option(options, "maxTurns", 4),
+            maxToolCalls: option(options, "maxToolCalls", 8)
+        )
+    ),
+    message: "unknown request option"
+).
+
+pub withHistory(r, id, messages) = (...r::{model, output, tools, stream, limits}, id: id, messages: messages).
+
+pub identifier(value) = nonempty(value) & matchesRegex(value, "^[A-Za-z0-9_.:-]{1,128}$").
+
+pub toolName(value) = nonempty(value) & matchesRegex(value, "^[A-Za-z_][A-Za-z0-9_-]{0,63}$").
+
+exactFields(value, names) = jsonKind(value) == "object" & count(schema::keys(value)) == count(names) & count(
+    [
+        name for name in names if !schema::has(value, name)
+    ]
+) == 0.
+
+validMessage(m) = jsonKind(m) == "object" & schema::has(m, "kind") & if {
+    m::kind == "message" => exactFields(m, ["kind", "role", "text", "sources"])
+        & option(m, "role", "") in ["system", "user", "assistant"] & jsonKind(option(m, "text", null())) == "string"
+        & jsonKind(option(m, "sources", null())) == "array" & count(
+            [
+                source for source in m::sources if !nonempty(source)
+            ]
+        ) == 0;
+    m::kind == "call" =>
+        exactFields(m, ["kind", "id", "name", "arguments"]) & identifier(option(m, "id", ""))
+        & toolName(option(m, "name", "")) & jsonKind(option(m, "arguments", null())) == "object";
+    m::kind == "toolOutput" =>
+        exactFields(m, ["kind", "id", "value"]) & identifier(option(m, "id", ""));
+    else => false
+}.
+
+validTool(t) = exactFields(t, ["name", "description", "parameters", "result", "effect"])
+    & toolName(option(t, "name", "")) & nonempty(option(t, "description", null()))
+    & count(codepoints(t::description)) <= 2048 & option(t, "effect", "") in ["Pure", "Read", "Effect"]
+    & schema::closedObject(option(t, "parameters", null())) & schema::closed(option(t, "result", null())).
+
+validOutput(o) = exactFields(o, ["kind", "name", "schema"]) & if {
+    option(o, "kind", "") == "text" => o == text;
+    option(o, "kind", "") == "json" =>
+        toolName(option(o, "name", "")) & schema::closedObject(option(o, "schema", null()));
+    else => false
+}.
+
+# History retains exact ordered call identities. It never grants permission:
+# only the separately verified tool registry and host effect receipt do.
+historyFits(messages) = {
+    step(s, i) = {
+        m = messages[i].
+        if(
+            !s::valid,
+            s,
+            if {
+                m::kind == "message" => (...s::{pending, seen}, valid: count(s::pending) == 0);
+                m::kind == "call" => (
+                    pending: concat(s::pending, [m::id]),
+                    seen: concat(s::seen, [m::id]),
+                    valid: !(m::id in s::seen)
+                );
+                count(s::pending) == 0 => (...s::{pending, seen}, valid: false);
+                else => (
+                    pending: [s::pending[j] for j in std::nn::arange(1, count(s::pending), 1)],
+                    seen: s::seen,
+                    valid: m::id == s::pending[0]
+                )
+            }
+        )
+    }.
+    result = iterate((pending: [], seen: [], valid: true), count(messages), step).
+    result::valid & count(result::pending) == 0
+}.
+
+# Only the actual adapter advertises capabilities. The caller cannot turn
+# on tools by inserting another boolean in a model reference.
+pub problems(r) = {
+    caps = capabilities(r::model::adapter).
+    l = r::limits.
+    shape = concat(
+        if(
+            identifier(r::id) & nonempty(r::model::id) & count(codepoints(r::model::id)) <= 128
+                & r::model::capabilities == caps,
+            [],
+            ["invalid-model-reference-or-request-id"]
+        ),
+        if(
+            jsonKind(r::messages) == "array" & count(r::messages) > 0 & count(r::messages) <= 128 & count(
+                [
+                    m for m in r::messages if !validMessage(m)
+                ]
+            ) == 0 & historyFits(r::messages),
+            [],
+            ["invalid-messages"]
+        ),
+        if(
+            jsonKind(r::tools) == "array" & count(r::tools) <= 32 & count([t for t in r::tools if !validTool(t)]) == 0
+                & unique([t::name for t in r::tools]),
+            [],
+            ["invalid-tool-descriptors"]
+        ),
+        if(validOutput(r::output), [], ["invalid-output-contract"]),
+        if(
+            positive(l::maxOutputTokens) & l::maxOutputTokens <= 4096 & positive(l::maxInputTokens)
+                & l::maxInputTokens <= 65536 & positive(l::maxInputBytes) & l::maxInputBytes <= 262144
+                & positive(l::maxResponseBytes) & l::maxResponseBytes <= 4194304 & positive(l::maxTurns)
+                & l::maxTurns <= 16 & jsonKind(l::maxToolCalls) == "integer" & l::maxToolCalls >= 0
+                & l::maxToolCalls <= 64 & jsonKind(r::stream) == "boolean",
+            [],
+            ["invalid-limits"]
+        )
+    ).
+    if(
+        count(shape) > 0,
+        shape,
+        concat(
+            if(bytes(r) <= l::maxInputBytes, [], ["request-byte-limit"]),
+            if(!caps::text, ["unsupported-model-adapter"], []),
+            if(
+                r::output::kind == "json" & !caps::structured,
+                ["structured-output-unsupported"],
+                []
+            ),
+            if(count(r::tools) > 0 & !caps::tools, ["tools-unsupported"], []),
+            if(r::stream & !caps::stream, ["stream-unsupported"], []),
+            if(
+                !caps::history & (
+                    count(
+                        [
+                            m for m in r::messages if m::kind != "message" | m::role == "assistant"
+                        ]
+                    ) > 0 | count([m for m in r::messages if m::kind == "message" & m::role == "user"]) != 1 | count(
+                        [
+                            m for m in r::messages if m::kind == "message" & m::role == "system"
+                        ]
+                    ) > 1
+                ),
+                ["conversation-history-unsupported"],
+                []
+            )
+        )
+    )
+}.
+
+pub rejected(reasons) = (tag: "Rejected", reasons: reasons).
+
+pub ready(r: Request, transport): Prepared = (
+    tag: "Ready",
+    requestId: r::id,
+    requestDigest: hash(r),
+    transportDigest: hash(transport),
+    adapter: r::model::adapter,
+    model: r::model::id,
+    transport: transport,
+    grantRequired: true
+).
+
+pub checkReceipt(r, plan, receipt) = plan::tag == "Ready" & plan::requestId == r::id
+    & plan::adapter == r::model::adapter & plan::model == r::model::id & schema::has(receipt, "grantId")
+    & identifier(receipt::grantId) & receipt::requestId == r::id & receipt::requestDigest == hash(r)
+    & receipt::requestDigest == plan::requestDigest & receipt::transportDigest == plan::transportDigest
+    & hash(plan::transport) == plan::transportDigest & receipt::adapter == r::model::adapter
+    & receipt::model == r::model::id & nonempty(receipt::responseId).
+
+pub usage(input, output, limits: Limits): Usage = {
+    inputKnown = jsonKind(input) == "integer".
+    outputKnown = jsonKind(output) == "integer".
+    valid = (isNull(input) | (inputKnown & input >= 0 & input <= limits::maxInputTokens)) & (
+        isNull(output) | (outputKnown & output >= 0 & output <= limits::maxOutputTokens)
+    ).
+    (
+        known: inputKnown & outputKnown,
+        valid: valid,
+        inputTokens: if(inputKnown, input, -1),
+        outputTokens: if(outputKnown, output, -1)
+    )
+}.
+
+pub receipt(plan: Prepared, raw, status: String, usage: Usage, digest: String): Receipt = (
+    requestId: plan::requestId,
+    requestDigest: plan::requestDigest,
+    transportDigest: plan::transportDigest,
+    adapter: plan::adapter,
+    model: plan::model,
+    responseId: raw::responseId,
+    grantId: raw::grantId,
+    status: status,
+    usage: usage,
+    bodyDigest: digest
+).
+
+pub outcome(
+    tag: String,
+    receipt: Receipt,
+    text: String,
+    value,
+    calls: List,
+    reason: String
+): Response = (
+    tag: tag,
+    receipt: receipt,
+    text: text,
+    value: value,
+    calls: calls,
+    reason: reason
+).

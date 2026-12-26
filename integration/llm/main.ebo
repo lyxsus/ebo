@@ -1,0 +1,550 @@
+...std::prelude.
+...std::collections.
+{ null, parseJson, toJson } = std::json.
+llm = packages::llm.
+schema = packages::schema.
+
+remoteModel = llm::responses::model("remote-fixture").
+localModel = llm::local::model("local-fixture").
+remoteRoute = (endpoint: "https://model.example.invalid/v1/responses", authRef: "test-credential").
+localRoute = (checkpointRef: "test-checkpoint").
+messages = [llm::system("Be brief."), llm::user("Say hello")].
+remote = llm::request("r1", remoteModel, messages, (maxOutputTokens: 16)).
+local = llm::request("r1", localModel, messages, (maxOutputTokens: 16)).
+remotePlan = llm::prepare(remote, remoteRoute).
+localPlan = llm::prepare(local, localRoute).
+
+grant(plan, id) = (
+    requestId: plan::requestId,
+    requestDigest: plan::requestDigest,
+    transportDigest: plan::transportDigest,
+    adapter: plan::adapter,
+    model: plan::model,
+    responseId: id,
+    grantId: "fixture-grant"
+).
+
+body(model, id, status, output) = (
+    id: id,
+    model: model,
+    status: status,
+    output: output,
+    usage: (input_tokens: 9, output_tokens: 1)
+).
+
+remoteReceipt(plan, value) = (
+    ...grant(plan, value::id),
+    httpStatus: 200,
+    headers: [(name: "content-type", value: "application/json")],
+    body: toJson(value)
+).
+
+message(text) = (
+    type: "message",
+    role: "assistant",
+    content: [(type: "output_text", text: text)]
+).
+
+pub test_remote_and_local_request() = remotePlan::tag == "Ready" & localPlan::tag == "Ready"
+    & parseJson(remotePlan::transport::body)::model == remoteModel::id & localPlan::transport::system == "Be brief."
+    & localPlan::transport::user == "Say hello" & count(remotePlan::transport::headers) == 1.
+
+pub test_reply_parity() = {
+    a = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            body(remoteModel::id, "resp1", "completed", [message("Hello")])
+        )
+    ).
+    b = llm::accept(
+        local,
+        localPlan,
+        (
+            ...grant(localPlan, "local1"),
+            status: "completed",
+            text: "Hello",
+            inputTokens: 9,
+            outputTokens: 1
+        )
+    ).
+    [a::tag, a::text, a::receipt::usage, a::value, a::calls] == [b::tag, b::text, b::receipt::usage, b::value, b::calls]
+}.
+
+choice = parseJson(
+    "{\"type\":\"object\",\"properties\":{\"selection\":{\"type\":\"string\",\"enum\":[\"yes\",\"unknown\"]}},\"required\":[\"selection\"],\"additionalProperties\":false}"
+).
+structured = llm::structured("Choice", choice).
+structuredRequest = llm::request("r2", remoteModel, messages, (output: structured)).
+structuredPlan = llm::prepare(structuredRequest, remoteRoute).
+
+pub test_structured() = {
+    result = llm::accept(
+        structuredRequest,
+        structuredPlan,
+        remoteReceipt(
+            structuredPlan,
+            body(remoteModel::id, "resp2", "completed", [message("{\"selection\":\"yes\"}")])
+        )
+    ).
+    [result::tag, result::value] == ["Structured", (selection: "yes")]
+}.
+
+pub test_invalid_structure() = {
+    inputs = ["{\"selection\":\"other\"}", "{\"selection\":\"yes\",\"extra\":1}", "{}"].
+    [
+        llm::accept(
+            structuredRequest,
+            structuredPlan,
+            remoteReceipt(
+                structuredPlan,
+                body(remoteModel::id, "resp2", "completed", [message(value)])
+            )
+        )::reason for value in inputs
+    ] == [
+        "structured-output-invalid",
+        "structured-output-invalid",
+        "structured-output-invalid"
+    ]
+}.
+
+number = parseJson("{\"type\":\"integer\"}").
+args = parseJson(
+    "{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}},\"required\":[\"n\"],\"additionalProperties\":false}"
+).
+square = llm::tool("square", "Square an integer", args, number, "Pure").
+remoteWithTools = llm::request(
+    "tool-turn",
+    remoteModel,
+    messages,
+    (tools: [square], maxToolCalls: 2, maxTurns: 3)
+).
+toolPlan = llm::prepare(remoteWithTools, remoteRoute).
+
+pub test_wire_body_and_secret_boundary() = {
+    encoded = parseJson(toolPlan::transport::body).
+    [
+        encoded::store,
+        encoded::stream,
+        encoded::model,
+        encoded::input[0]::role,
+        encoded::tools[0]::strict,
+        encoded::tools[0]::parameters,
+        count(toolPlan::transport::headers)
+    ] == [false, false, remoteModel::id, "developer", true, args, 1]
+        & encoded::tools[0]::{type, name, description, parameters, strict} == encoded::tools[0]
+        & toolPlan::transport::headers[0]::name == "content-type" & toolPlan::transport::authRef == "test-credential"
+}.
+
+pub test_capability_refusals() = {
+    r = m => llm::prepare(llm::request("local-r", localModel, messages, m), localRoute).
+    [
+        r((output: structured))::reasons,
+        r((tools: [square]))::reasons,
+        r((stream: true))::reasons,
+        llm::prepare(
+            llm::request("remote-r", remoteModel, messages, (stream: true)),
+            remoteRoute
+        )::reasons
+    ] == [
+        ["structured-output-unsupported"],
+        ["tools-unsupported"],
+        ["stream-unsupported"],
+        ["stream-unsupported"]
+    ]
+}.
+
+pub test_unsupported_history() = llm::prepare(
+    llm::request(
+        "local-r",
+        localModel,
+        concat(messages, [llm::assistant("Hello"), llm::user("Again")]),
+        (maxOutputTokens: 16)
+    ),
+    localRoute
+)::reasons == ["conversation-history-unsupported"].
+
+pub test_bad_contract() = {
+    open = parseJson(
+        "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":true}"
+    ).
+    unknown = parseJson("{\"type\":\"string\",\"pattern\":\"x\"}").
+    !schema::closedObject(open) & !schema::closed(unknown) & llm::prepare(
+        llm::request("r", remoteModel, messages, (output: llm::structured("Open", open))),
+        remoteRoute
+    )::reasons == ["invalid-output-contract"]
+}.
+
+pub test_provider_failures() = {
+    mismatch = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            body("different-model", "resp1", "completed", [message("Hello")])
+        )
+    ).
+    incomplete = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            body(remoteModel::id, "resp1", "incomplete", [message("partial")])
+        )
+    ).
+    refused = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            body(
+                remoteModel::id,
+                "resp1",
+                "completed",
+                [
+                    (
+                        type: "message",
+                        role: "assistant",
+                        content: [(type: "refusal", refusal: "no")]
+                    )
+                ]
+            )
+        )
+    ).
+    badHttp = llm::accept(
+        remote,
+        remotePlan,
+        (...grant(remotePlan, "http1"), httpStatus: 429, headers: [], body: "busy")
+    ).
+    [mismatch::tag, mismatch::reason, incomplete::tag, refused::tag, badHttp::reason] == ["Failed", "model-or-response-id-mismatch", "Incomplete", "Refused", "http-status"]
+}.
+
+pub test_usage_bounds_and_unknown() = {
+    source = (
+        id: "resp1",
+        model: remoteModel::id,
+        status: "completed",
+        output: [message("Hello")]
+    ).
+    tooMuch = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            (...source, usage: (input_tokens: 9, output_tokens: 17))
+        )
+    ).
+    missing = llm::accept(remote, remotePlan, remoteReceipt(remotePlan, source)).
+    [
+        tooMuch::reason,
+        missing::tag,
+        missing::receipt::usage::known,
+        missing::receipt::usage::outputTokens
+    ] == ["usage-limit-or-invalid", "Text", false, -1]
+}.
+
+callItem(id, name, value) = (type: "function_call", call_id: id, name: name, arguments: value).
+
+calls = [
+    callItem("c1", "square", "{\"n\":3}"),
+    callItem("c2", "square", "{\"n\":4}")
+].
+callReply = llm::accept(
+    remoteWithTools,
+    toolPlan,
+    remoteReceipt(
+        toolPlan,
+        body(remoteModel::id, "tool-response", "completed", calls)
+    )
+).
+
+pub test_invalid_calls() = {
+    cases = [
+        [callItem("c1", "other", "{\"n\":3}")],
+        [callItem("c1", "square", "{\"n\":\"3\"}")],
+        [calls[0], calls[0]],
+        concat(calls, [callItem("c3", "square", "{\"n\":5}")])
+    ].
+    [
+        llm::accept(
+            remoteWithTools,
+            toolPlan,
+            remoteReceipt(
+                toolPlan,
+                body(remoteModel::id, "tool-response", "completed", output)
+            )
+        )::reason for output in cases
+    ] == [
+        "invalid-or-duplicate-tool-call",
+        "invalid-or-duplicate-tool-call",
+        "invalid-or-duplicate-tool-call",
+        "tool-call-limit"
+    ]
+}.
+
+state = llm::tools::begin(remoteWithTools, toolPlan).
+waiting = llm::tools::receive(state, callReply)::state.
+first = llm::tools::nextCall(waiting).
+
+pureSquare(args) = args::n * args::n.
+
+toolResult(pending, id, value) = (
+    requestId: pending::requestId,
+    requestDigest: pending::requestDigest,
+    invocationId: pending::invocationId,
+    callId: pending::callId,
+    id: id,
+    grantId: "fixture-tool-grant",
+    ok: true,
+    value: value
+).
+
+firstResult = toolResult(first, "tool-result1", pureSquare(first::arguments)).
+afterFirst = llm::tools::settle(waiting, firstResult)::state.
+second = llm::tools::nextCall(afterFirst).
+secondResult = toolResult(second, "tool-result2", pureSquare(second::arguments)).
+afterSecond = llm::tools::settle(afterFirst, secondResult)::state.
+followup = llm::tools::nextRequest(afterSecond, "tool-followup")::request.
+followupPlan = llm::prepare(followup, remoteRoute).
+nextState = llm::tools::resume(afterSecond, "tool-followup", followupPlan)::state.
+
+pub test_native_tool_turn() = {
+    finalReply = llm::accept(
+        followup,
+        followupPlan,
+        remoteReceipt(
+            followupPlan,
+            body(remoteModel::id, "final-response", "completed", [message("9 and 16")])
+        )
+    ).
+    done = llm::tools::receive(nextState, finalReply).
+    history = parseJson(followupPlan::transport::body)::input.
+    [
+        first::callId,
+        second::callId,
+        history[2]::type,
+        history[3]::call_id,
+        history[4]::output,
+        history[5]::output,
+        done::state::phase,
+        done::state::last::text
+    ] == ["c1", "c2", "function_call", "c2", "9", "16", "done", "9 and 16"]
+}.
+
+pub test_duplicate_or_conflicting_tool_receipts() = {
+    bad = llm::tools::settle(waiting, toolResult(first, "bad", "nine")).
+    duplicate = llm::tools::settle(afterFirst, firstResult).
+    stale = llm::tools::receive(nextState, callReply).
+    [bad::reason, duplicate::reason, stale::reason] == [
+        "tool-result-contract",
+        "unmatched-or-duplicate-tool-receipt",
+        "unmatched-or-duplicate-model-receipt"
+    ] & bad::state == waiting & duplicate::state == afterFirst & stale::state == nextState
+        & first == llm::tools::nextCall(waiting)
+}.
+
+pub test_call_id_reused_across_turns() = {
+    again = llm::accept(
+        followup,
+        followupPlan,
+        remoteReceipt(
+            followupPlan,
+            body(remoteModel::id, "again", "completed", [calls[0]])
+        )
+    ).
+    result = llm::tools::receive(nextState, again).
+    result::reason == "invalid-or-repeated-call" & result::state == nextState
+}.
+
+pub test_budget_before_dispatch() = {
+    restricted = llm::request(
+        "one-turn",
+        remoteModel,
+        messages,
+        (tools: [square], maxTurns: 1, maxToolCalls: 2)
+    ).
+    plan = llm::prepare(restricted, remoteRoute).
+    answer = llm::accept(
+        restricted,
+        plan,
+        remoteReceipt(
+            plan,
+            body(remoteModel::id, "resp3", "completed", calls)
+        )
+    ).
+    result = llm::tools::receive(llm::tools::begin(restricted, plan), answer).
+    result::reason == "tool-or-followup-budget" & llm::tools::nextCall(result::state)::tag == "Rejected"
+}.
+
+# Explicit hard-refusal probes; a harness invokes these and expects CLI
+# failure, rather than converting malformed JSON or stale grants into data.
+pub malformedBody(dummy) = llm::accept(
+    remote,
+    remotePlan,
+    (
+        ...grant(remotePlan, "resp1"),
+        httpStatus: 200,
+        headers: [(name: "content-type", value: "application/json")],
+        body: "{"
+    )
+).
+
+pub duplicateJson(dummy) = llm::accept(
+    structuredRequest,
+    structuredPlan,
+    remoteReceipt(
+        structuredPlan,
+        body(
+            remoteModel::id,
+            "resp2",
+            "completed",
+            [message("{\"selection\":\"yes\",\"selection\":\"unknown\"}")]
+        )
+    )
+).
+
+pub malformedToolArgs(dummy) = llm::accept(
+    remoteWithTools,
+    toolPlan,
+    remoteReceipt(
+        toolPlan,
+        body(
+            remoteModel::id,
+            "tool-response",
+            "completed",
+            [callItem("c1", "square", "{\"n\":3,\"n\":4}")]
+        )
+    )
+).
+
+pub wrongReceipt(dummy) = llm::accept(
+    remote,
+    remotePlan,
+    (
+        ...grant(remotePlan, "resp1")::{requestId, requestDigest, adapter, model, responseId, grantId},
+        transportDigest: "wrong",
+        httpStatus: 200,
+        headers: [],
+        body: "{}"
+    )
+).
+
+pub test_portable_demo() = prepare(
+    (
+        id: "demo1",
+        adapter: "local",
+        model: localModel::id,
+        messages: messages,
+        options: (maxOutputTokens: 16),
+        route: localRoute
+    )
+)::plan::tag == "Ready".
+
+pub test_orphan_history_is_refused() = {
+    r = llm::request(
+        "orphan",
+        remoteModel,
+        concat(messages, [(kind: "toolOutput", id: "unknown", value: 7)]),
+        (tools: [square])
+    ).
+    llm::prepare(r, remoteRoute)::reasons == ["invalid-messages"]
+}.
+
+pub test_declared_capabilities_cannot_be_forged() = {
+    forged = (...localModel::{adapter, id}, capabilities: remoteModel::capabilities).
+    llm::prepare(
+        llm::request(
+            "forged",
+            forged,
+            messages,
+            (
+                maxOutputTokens: 16
+            )
+        ),
+        localRoute
+    )::reasons == ["invalid-model-reference-or-request-id"]
+}.
+
+pub test_response_does_not_expose_provider_body() = {
+    result = llm::accept(
+        remote,
+        remotePlan,
+        remoteReceipt(
+            remotePlan,
+            body(remoteModel::id, "resp1", "completed", [message("Hello")])
+        )
+    ).
+    !schema::has(result::receipt, "body") & !schema::has(result::receipt, "authRef")
+        & !schema::has(result::receipt, "prompt") & !schema::has(result::receipt, "headers")
+        & result::receipt::bodyDigest != ""
+}.
+
+pub test_nested_schema() = {
+    nested = parseJson(
+        "{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":[\"integer\",\"null\"]},\"maxItems\":2}},\"required\":[\"items\"],\"additionalProperties\":false}"
+    ).
+    schema::closedObject(nested) & schema::validate(nested, (items: [1, null()])) == []
+        & count(schema::validate(nested, (items: [1, 2, 3]))) == 1
+        & count(schema::validate(nested, (items: [1, "two"]))) == 1
+}.
+
+pub test_local_incomplete_does_not_become_complete() = {
+    result = llm::accept(
+        local,
+        localPlan,
+        (
+            ...grant(localPlan, "local-cut"),
+            status: "incomplete",
+            text: "partial",
+            inputTokens: null(),
+            outputTokens: 16
+        )
+    ).
+    result::tag == "Incomplete" & result::receipt::usage::inputTokens == -1 & result::receipt::usage::outputTokens == 16
+        & !result::receipt::usage::known
+}.
+
+pub unsupportedOption(dummy) = llm::request("typo", remoteModel, messages, (maxOutputToken: 16)).
+
+# The exact same portable host surface for either adapter.
+pub prepare(input) = {
+    model = if {
+        input::adapter == "local" => llm::local::model(input::model);
+        input::adapter == "responses" => llm::responses::model(input::model);
+        else =>
+            require(false, llm::local::model(input::model), message: "unsupported model adapter")
+    }.
+    request = llm::request(input::id, model, input::messages, input::options).
+    (request: request, plan: llm::prepare(request, input::route))
+}.
+
+pub accept(input) = llm::accept(input::request, input::plan, input::receipt).
+
+# Distinct offline request/receipt roundtrips (no transport or model call).
+pub roundtrips(n: Int) = require(
+    n >= 1 & n <= 64,
+    {
+        step(total, i) = {
+            id = std::text::format("timed-", i).
+            r = llm::request(id, remoteModel, messages, (maxOutputTokens: 16)).
+            plan = llm::prepare(r, remoteRoute).
+            answer = llm::accept(
+                r,
+                plan,
+                remoteReceipt(
+                    plan,
+                    body(
+                        remoteModel::id,
+                        std::text::format("receipt-", i),
+                        "completed",
+                        [message("Hello")]
+                    )
+                )
+            ).
+            total + if(answer::tag == "Text" & answer::receipt::requestId == id, 1, 0)
+        }.
+        iterate(0, n, step)
+    },
+    message: "offline benchmark bound"
+).
