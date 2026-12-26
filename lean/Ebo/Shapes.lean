@@ -211,18 +211,19 @@ private def readField (p : AccessPath) (name : String) (iri : Option String) :
   guard (p.request.isNone && p.complete && !p.invalid && p.view.path.predicates.isEmpty)
   let subject := p.view.path.start
   guard (p.view.path.bag = [.iri subject])
-  let (v, pred, minimum) ← match p.view.shape with
+  let field : Option (ShapedPath × String × Nat) := match p.view.shape with
     | some s => do
       let f ← s.fields.find? fun fld => match iri with
         | none => fld.name == name
         | some k => fld.predicate == k
       guard f.derived.isNone
       let child ← followField true p.view name iri
-      return (child, f.predicate, f.lo)
+      pure (child, f.predicate, f.lo)
     | none => do
       let k ← iri
       let .value (.view child) := traverse p.view (.edge k) | none
-      return (child, k, 0)
+      pure (child, k, 0)
+  let (v, pred, minimum) ← field
   let evidence := if p.profile == "infer:owlRL" && v.path.bag.isEmpty then
       witnesses v.graph subject pred else []
   let missing := if p.coverage.has pred then none else some pred

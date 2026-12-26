@@ -198,7 +198,7 @@ def slice (t : Tensor) (axis lo hi : Nat) : Reply :=
     else if hi - lo > 4096 then .ask
     else if lo = hi then
       .value (.tensor ⟨t.dtype, t.shape.set axis 0, Dense.Cells.map (fun _ => []) t.cells⟩)
-    else Dense.gather t ((List.range (hi - lo)).map fun i => .int (lo + i)) axis
+    else Dense.gather t ((List.range (hi - lo)).map fun i : Nat => .int (Int.ofNat (lo + i))) axis
 
 /-- Concatenation is along the first axis. Work on cells so that a partial
 byte of a packed input never contributes a padding field. -/
@@ -245,7 +245,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:binary#byteLength", [.tensor t] => .value (.int (size t.dtype t.shape))
   | "urn:ebo:std:binary#tensorBytes", [.tensor t] => asBytes (pack t)
   | "urn:ebo:std:tensor#dtype", [.tensor t] => .value (.str t.dtype.name)
-  | "urn:ebo:std:tensor#toList", [.bytes bs] => .value (.list (bs.map fun b => .int b))
+  | "urn:ebo:std:tensor#toList", [.bytes bs] => .value (.list (bs.map fun b : Nat => .int (Int.ofNat b)))
   | "urn:ebo:std:tensor#slice", [.bytes bs, .int (.ofNat a), .int (.ofNat b)] =>
     if a ≤ b ∧ b ≤ bs.length then .value (.bytes ((bs.drop a).take (b - a)))
     else .fails "byte slice out of bounds"

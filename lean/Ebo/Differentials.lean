@@ -308,7 +308,7 @@ all inputs even if the primal is nonzero. -/
 private theorem stopped_pull (xs : Inputs) (tape : Tape) (out : Block) (seed : Cells64)
     (width : out.data.length = seed.length) :
     pull xs tape ⟨out, none⟩ seed = some [] := by
-  simp [pull, width]
+  simp [pull, width] <;> rfl
 
 private theorem first_contribution (i : Nat) (xs : Cells64) :
     addAt [] i xs = some [(i, xs)] := rfl

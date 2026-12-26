@@ -132,7 +132,7 @@ def wrap (t : Tensor) (axes : List Axis) : Reply :=
 def gather (t : Tensor) (i : Nat) (source target : Axis) : Option Tensor := do
   let ids ← route source target
   if source = target then return t
-  match Dense.gather t (ids.map fun n => .int n) i with
+  match Dense.gather t (ids.map fun n : Nat => .int (Int.ofNat n)) i with
   | .value (.tensor out) => some out
   | _ => none
 

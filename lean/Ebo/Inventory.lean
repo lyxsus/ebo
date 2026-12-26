@@ -351,8 +351,11 @@ def reserve (fuel : Option Nat) (cost : Nat) : Option (Option Nat) :=
 
 theorem reserve_iff (before after cost : Nat) :
     reserve (some before) cost = some (some after) ↔ before = after + cost := by
-  simp only [reserve]
-  split <;> simp only [Option.some.injEq, reduceCtorEq] <;> omega
+  by_cases fits : cost ≤ before
+  · simp only [reserve, if_pos fits, Option.some.injEq]
+    omega
+  · have impossible : before ≠ after + cost := by omega
+    simp [reserve, fits, impossible]
 
 def charge (d : Dataset) : Nat := (headers d).length + d.tripleCount
 

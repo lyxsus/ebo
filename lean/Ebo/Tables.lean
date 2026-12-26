@@ -28,7 +28,7 @@ private def terms (axes : List Axis) : Option Domains :=
 private def axis : Value → Option Axis
   | .int (.ofNat n) => do
     guard (0 < n ∧ n ≤ 256)
-    return (List.range n).map fun i => .int i
+    return (List.range n).map fun i : Nat => .int (Int.ofNat i)
   | .list values => do
     guard (0 < values.length ∧ values.length ≤ 256)
     values.mapM coordinate
