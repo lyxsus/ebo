@@ -85,7 +85,7 @@ the request identity only in the test harness. No polling task is needed.
 | 1. Disconnect first | Drop a queued request, then separately drop an admitted request before signal publication. Attempt registration and entry in the second case. | The queued waiter exits without a scope. Early disconnect wins the cell in the admitted case. The callback count is zero, entry reports cancellation and no result is published. |
 | 2. Register first | Publish, reject a duplicate registration, then drop before entry. Repeat during a running read, once with limits and once without. Hold the worker at a barrier before its next checkpoint. | Only the first live signal succeeds. Pre-entry cancellation invokes no callback. During work, permits remain held while paused. The checkpoint stops the read, no late result escapes, and the worker becomes reusable. Exercise evaluator and host checkpoints separately. |
 | 3. Stale signal | Retain a signal from read A through success, error, cancellation or panic. Enter B on the same worker and signal A again. Also force both orders at final completion. | A's retired signal returns false. B completes normally. Cancellation winning at completion suppresses A's value. Completion winning makes a later signal ineffective. Normal completion disarms the guard. |
-| 4. Unrelated process | Hold the initial output of a separate acknowledged [M45 owner](../integration/live/keyed.ebo) while cancelling A. Compare the pending ID and value, then acknowledge it and replay the [edits](../integration/live/keyed-input.jsonl). | The exact initial ID and output remain pending at revision 0. Only the correct acknowledgement releases credit. The peer matches the [golden transcript](../integration/live/keyed-output.jsonl), including evidence at 1, idle at 2 and removal at 3. |
+| 4. Unrelated process | Hold the initial output of a separate acknowledged [keyed subscription owner](../integration/live/keyed.ebo) while cancelling A. Compare the pending ID and value, then acknowledge it and replay the [edits](../integration/live/keyed-input.jsonl). | The exact initial ID and output remain pending at revision 0. Only the correct acknowledgement releases credit. The peer matches the [golden transcript](../integration/live/keyed-output.jsonl), including evidence at 1, idle at 2 and removal at 3. |
 | 5. Lost write acknowledgement | In Ebonest's disposable write fixture, hold an admitted write until its client disconnects. Include an acknowledged write, expired waiters and acknowledged fences. | No write installs or signals a read scope. The disconnected outcome stays **unknown** until reconciliation. After release, verify both admitted writes and both fences exactly once, no expired markers and no other changes. Never retry a non-idempotent write solely on disconnect. |
 
 ## Local results on the adopted Runtime
@@ -96,7 +96,7 @@ Runtime handoff's 714-file source manifest has SHA-256
 The clean Events build and the staged Ebonest service used matching
 sources. The independent trace check rejected seven altered records.
 
-The M45 peer kept the same revision-zero ID and payload and refused
+The keyed subscription peer kept the same revision-zero ID and payload and refused
 further edits before acknowledgement. Its full transcript matched after
 acknowledgement. The connected query reached the second graph load
 while the cancelled one exited before that load.

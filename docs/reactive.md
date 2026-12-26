@@ -122,7 +122,7 @@ at that instant. Use runtime receipts for cancellation and exhaustion.
 
 ## Offline keyed consumer
 
-The [M45 owner query](../integration/live/keyed.ebo) projects the raw event
+The [keyed owner query](../integration/live/keyed.ebo) projects the raw event
 into a portable record. Compare decoded JSON objects with the
 [expected transcript](../integration/live/keyed-output.jsonl).
 
@@ -259,7 +259,7 @@ See the [paired interface tests](../crates/ebo-runtime/tests/live_credit.rs).
 
 ### Who can confirm consumption?
 
-The same [M45 program](../integration/live/keyed.ebo) works with either
+The same [keyed subscription program](../integration/live/keyed.ebo) works with either
 opening policy. `live::subscribe` and `live::map` return `LiveSubscription`
 declarations. `live::start` returns a `LiveProcess` declaration. Its handler
 proposes state and output before a consumer can see the result. A successful
