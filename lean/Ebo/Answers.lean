@@ -317,8 +317,8 @@ def FiniteLayout.Layout.json (l : FiniteLayout.Layout) : Json :=
 def TableSource.json : TableSource → Json
   | .rows cols keys count => Json.mkObj [("kind", "rows"), ("columns", toJson cols),
       ("keys", keys), ("witnesses", count)]
-  | .tensor rows => Json.mkObj [("kind", "tensor"), ("rows", rows)]
-  | .tuples rows => Json.mkObj [("kind", "list"), ("rows", rows)]
+  | .tensor rowCount => Json.mkObj [("kind", "tensor"), ("rows", rowCount)]
+  | .tuples rowCount => Json.mkObj [("kind", "list"), ("rows", rowCount)]
 
 def LookupTable.json (t : LookupTable) : Json :=
   Json.mkObj [("kind", "lookupTable"), ("source", t.source.json), ("layout", t.layout.json),
@@ -434,7 +434,7 @@ partial def Value.blankPaths (v : Value) (rev : List Json) : List Json :=
   match v with
   | .access p => blankPaths (.view p.view) rev
   | .view v => blankPaths (.path v.graph v.path) rev
-  | .path _ p => p.ordered.zipIdx.flatMap fun (term, i) => match term with
+  | .path _ p => p.ordered.zipIdx.flatMap fun (rdfTerm, i) => match rdfTerm with
     | .blank _ => ["keys", "values"].map fun name =>
       Json.arr (toJson i :: toJson name :: rev).reverse.toArray
     | _ => []
