@@ -7,7 +7,7 @@
 //! row in one, two, four or eight bytes, or `starts`, the first row of each
 //! code, when its rows are sorted and that is smaller.
 use super::{Value, binary::integer};
-use ebo_binary::{BlockBytes, BlockPolicy, Bytes, Tensor};
+use ebo_binary::{BlockAccess, BlockBytes, BlockPolicy, Bytes, Tensor};
 use rayon::prelude::*;
 
 type Checked<T> = std::result::Result<T, String>;
@@ -150,7 +150,9 @@ impl BlockCells {
     fn at(&self, row: usize) -> Checked<u64> {
         let w = self.width();
         let at = row.checked_mul(w).ok_or("packed offset overflow")?;
-        Ok(Self::read_value(self.0.range(at..at + w)?.as_slice()))
+        Ok(Self::read_value(
+            self.0.range_as(at..at + w, BlockAccess::Point)?.as_slice(),
+        ))
     }
     fn lower(&self, from: usize, to: usize, x: u64) -> Checked<usize> {
         if from >= to {
@@ -167,7 +169,7 @@ impl BlockCells {
         let low = from.max(page * rows);
         let high = to.min((page + 1) * rows);
         let w = self.width();
-        let bytes = self.0.range(low * w..high * w)?;
+        let bytes = self.0.range_as(low * w..high * w, BlockAccess::Point)?;
         Ok(low
             + boundary(0, high - low, |i| {
                 Self::read_value(&bytes.as_slice()[i * w..(i + 1) * w]) < x
@@ -180,7 +182,7 @@ impl BlockCells {
         map: impl Fn(u64) -> Checked<i64>,
     ) -> Checked<Vec<[u8; 8]>> {
         let w = self.width();
-        let bytes = self.0.range(from * w..to * w)?;
+        let bytes = self.0.range_as(from * w..to * w, BlockAccess::Scan)?;
         bytes
             .as_slice()
             .chunks_exact(w)

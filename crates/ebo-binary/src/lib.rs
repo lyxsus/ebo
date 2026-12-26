@@ -1,11 +1,18 @@
 //! Ebo's immutable, row-major numeric values. No evaluator or file resolution.
+mod adaptive;
 mod blocks;
 mod buffer;
 mod dtype;
 mod safe;
 mod tensor;
 
-pub use blocks::{BlockBytes, BlockCodec, BlockPolicy};
+pub use adaptive::{
+    AdaptiveCost, AdaptiveState, BlockAccess, BlockIdentity, BlockObservation,
+    BlockObservationWindow, CodecTrial, Proposal, Workload, block_telemetry_is_enabled,
+    enable_adaptive_block_cache, enable_block_telemetry, take_block_observations,
+    try_enable_block_telemetry,
+};
+pub use blocks::{BlockBytes, BlockCodec, BlockInfo, BlockPolicy};
 pub use buffer::Bytes;
 pub use dtype::{DType, Scalar};
 pub use safe::Archive;

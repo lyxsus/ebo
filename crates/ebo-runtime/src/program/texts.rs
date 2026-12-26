@@ -14,7 +14,7 @@
 //! the string, U+0001 and a language tag.
 use super::packed::{Parts, Short, View, boundary};
 use super::{Value, columns::record};
-use ebo_binary::{BlockBytes, BlockPolicy, Bytes, Tensor};
+use ebo_binary::{BlockAccess, BlockBytes, BlockPolicy, Bytes, Tensor};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -103,6 +103,15 @@ const FRONT_MAX: usize = 4 << 20;
 /// candidate, including its restart directory. Existing compact prefix codes
 /// are still useful when IDs are not lexically ordered.
 pub fn compress_text_store(value: &Value, policy: BlockPolicy) -> Checked<Value> {
+    compress_text_store_with(value, policy, true)
+}
+/// Opt out of front coding on text-heavy segments; block compression still
+/// preserves the ordinary namespace-prefix representation and exact row IDs.
+pub fn compress_text_store_with(
+    value: &Value,
+    policy: BlockPolicy,
+    front_coding: bool,
+) -> Checked<Value> {
     let Value::Record(original) = value else {
         return Err("expected text store".into());
     };
@@ -126,6 +135,9 @@ pub fn compress_text_store(value: &Value, policy: BlockPolicy) -> Checked<Value>
     };
     compress(&mut fields, "heap", "heapBlocks")?;
     compress(&mut fields, "postings", "postingsBlocks")?;
+    if !front_coding {
+        return Ok(Value::Record(fields));
+    }
     // Front coding operates on the same immutable logical rows, not sorted IDs.
     let Some(Value::Dense(old_heap)) = original.get("heap") else {
         return Ok(Value::Record(fields));
@@ -287,13 +299,18 @@ impl ByteStore {
         }
     }
     fn range(&self, range: Range<usize>) -> Checked<Cow<'_, [u8]>> {
+        self.range_as(range, BlockAccess::Point)
+    }
+    fn range_as(&self, range: Range<usize>, access: BlockAccess) -> Checked<Cow<'_, [u8]>> {
         match self {
             Self::Raw(bytes) => bytes
                 .as_slice()
                 .get(range)
                 .map(Cow::Borrowed)
                 .ok_or_else(|| "text range outside heap".into()),
-            Self::Blocks(blocks) => Ok(Cow::Owned(blocks.range(range)?.as_slice().to_vec())),
+            Self::Blocks(blocks) => Ok(Cow::Owned(
+                blocks.range_as(range, access)?.as_slice().to_vec(),
+            )),
         }
     }
     fn len(&self) -> usize {
@@ -424,22 +441,35 @@ impl Store {
             if to.saturating_sub(from) > FRONT_MAX {
                 return Err("front group too large".into());
             }
-            let bytes = self.heap.range(from..to)?;
-            let mut at = 0;
-            let mut text = Vec::new();
-            for _ in 0..=i % FRONT_ROWS {
-                let fields = bytes.get(at..at + 8).ok_or("damaged front group")?;
-                let lcp = u32::from_le_bytes(fields[..4].try_into().unwrap()) as usize;
-                let n = u32::from_le_bytes(fields[4..].try_into().unwrap()) as usize;
-                at += 8;
-                if lcp > text.len() || lcp.checked_add(n).is_none_or(|n| n > FRONT_MAX) {
-                    return Err("damaged front prefix".into());
+            let decode = |bytes: &[u8]| -> Checked<Vec<u8>> {
+                let mut at = 0;
+                let mut text = Vec::new();
+                for _ in 0..=i % FRONT_ROWS {
+                    let fields = bytes.get(at..at + 8).ok_or("damaged front group")?;
+                    let lcp = u32::from_le_bytes(fields[..4].try_into().unwrap()) as usize;
+                    let n = u32::from_le_bytes(fields[4..].try_into().unwrap()) as usize;
+                    at += 8;
+                    if lcp > text.len() || lcp.checked_add(n).is_none_or(|n| n > FRONT_MAX) {
+                        return Err("damaged front prefix".into());
+                    }
+                    text.truncate(lcp);
+                    let tail = bytes.get(at..at + n).ok_or("damaged front suffix")?;
+                    text.extend_from_slice(tail);
+                    at += n;
                 }
-                text.truncate(lcp);
-                let tail = bytes.get(at..at + n).ok_or("damaged front suffix")?;
-                text.extend_from_slice(tail);
-                at += n;
-            }
+                Ok(text)
+            };
+            let text = match &self.heap {
+                ByteStore::Raw(bytes) => decode(
+                    bytes
+                        .as_slice()
+                        .get(from..to)
+                        .ok_or("front range outside heap")?,
+                )?,
+                ByteStore::Blocks(blocks) => {
+                    decode(blocks.range_as(from..to, BlockAccess::Point)?.as_slice())?
+                }
+            };
             return Ok((&[], Cow::Owned(text)));
         }
         let from = usize::try_from(starts.get(i).ok_or("missing text offset")?)
@@ -557,10 +587,62 @@ impl Stores {
     }
 
     /// Test the text at each row. A row outside the stores gives -1.
+    ///
+    /// Each immutable dictionary ID has the same answer to this particular
+    /// test. For cold stores, evaluate repeated IDs once in a bounded chunk;
+    /// stop memoizing nearly unique chunks so a high-cardinality scan does
+    /// not build a second dictionary. No cache survives the test call.
     pub fn test(&self, rows: &[[u8; 8]], test: &Test) -> Checked<Vec<i64>> {
-        Self::each(rows, |row| {
-            Ok(self.get(row)?.map_or(-1, |text| test.apply(&text)))
-        })
+        const PROBE: usize = 128;
+        const MIN_HITS: usize = 8;
+        const MAX_MEMO: usize = 512;
+        let evaluate =
+            |row| -> Checked<i64> { Ok(self.get(row)?.map_or(-1, |text| test.apply(&text))) };
+        let cold = self
+            .0
+            .parts
+            .iter()
+            .any(|store| store.front || matches!(&store.heap, ByteStore::Blocks(_)));
+        if !cold || rows.len() < PROBE {
+            return Self::each(rows, evaluate);
+        }
+        let mut out = vec![-1; rows.len()];
+        let run = |(rows, out): (&[[u8; 8]], &mut [i64])| -> Checked<()> {
+            let mut memo = HashMap::with_capacity(PROBE);
+            let mut hits = 0;
+            let mut enabled = true;
+            for (i, (row, slot)) in rows.iter().zip(out.iter_mut()).enumerate() {
+                let row = i64::from_le_bytes(*row);
+                if i == PROBE && hits < MIN_HITS {
+                    enabled = false;
+                    memo.clear();
+                }
+                if row < 0 {
+                    *slot = -1;
+                    continue;
+                }
+                if enabled && let Some(result) = memo.get(&row) {
+                    *slot = *result;
+                    hits += 1;
+                    continue;
+                }
+                // A damaged compressed text still fails the whole call.
+                let result = evaluate(row)?;
+                if enabled && memo.len() < MAX_MEMO {
+                    memo.insert(row, result);
+                }
+                *slot = result;
+            }
+            Ok(())
+        };
+        if rows.len() < PARALLEL {
+            run((rows, &mut out))?;
+        } else {
+            rows.par_chunks(PARALLEL)
+                .zip(out.par_chunks_mut(PARALLEL))
+                .try_for_each(run)?;
+        }
+        Ok(out)
     }
 
     /// The rising rows of the string literals that pass a test of kind
@@ -891,7 +973,7 @@ fn search(store: &Store, test: &Test) -> Checked<Vec<i64>> {
         if found.as_ref().is_some_and(|f| range.len() / 16 > f.len()) {
             break;
         }
-        let list = postings.range(range)?;
+        let list = postings.range_as(range, BlockAccess::Scan)?;
         found = Some(match found {
             None => decode(list.as_ref()).collect(),
             Some(found) => {
@@ -1076,6 +1158,46 @@ mod tests {
                 got.rank(&cells([0, 3, 10, 100, 4095])).unwrap(),
                 raw.rank(&cells([0, 3, 10, 100, 4095])).unwrap()
             );
+        }
+    }
+    #[test]
+    fn cold_text_match_memo_and_no_front_preserve_exact_results() {
+        let texts: Vec<_> = (0..4096)
+            .map(|i| format!("S\u{1}repeated text λ {i:08}"))
+            .collect();
+        let joined = Stores::of(&Value::List(vec![store(&texts)].into()))
+            .unwrap()
+            .join()
+            .unwrap();
+        let raw = Stores::of(&Value::List(vec![joined.clone()].into())).unwrap();
+        let policy = BlockPolicy {
+            codec: ebo_binary::BlockCodec::Zstd,
+            block_bytes: 4096,
+            min_bytes: 0,
+        };
+        let test = Test::new("regex", "λ 0000000[0-9]$").unwrap();
+        let repeated = cells((0..20000).map(|i| if i % 13 == 0 { -1 } else { (i % 20) as i64 }));
+        let unique = cells((0..4096).chain([99_999, -1]));
+        let expected = raw.test(&repeated, &test).unwrap();
+        assert!([-1, 0, 1].iter().all(|result| expected.contains(result)));
+        for front in [false, true] {
+            let packed = compress_text_store_with(&joined, policy, front).unwrap();
+            let Value::Record(fields) = &packed else {
+                panic!()
+            };
+            if !front {
+                assert!(!fields.contains_key("frontRows"));
+                assert!(fields.contains_key("heapBlocks"));
+            }
+            let cold = Stores::of(&Value::List(vec![packed].into())).unwrap();
+            assert_eq!(cold.test(&repeated, &test).unwrap(), expected);
+            assert_eq!(
+                cold.test(&unique, &test).unwrap(),
+                raw.test(&unique, &test).unwrap()
+            );
+            for i in [0, 17, 4000, 4095] {
+                assert_eq!(cold.get(i).unwrap(), raw.get(i).unwrap());
+            }
         }
     }
 }
