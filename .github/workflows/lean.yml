@@ -187,7 +187,11 @@ jobs:
       - name: Compare Rust and Lean
         run: python3 lean/check.py
       - name: Compare the cases with Ebo
+        id: cases
         run: python3 lean/programs.py --only cases
+      - name: Explain rule reduction failures
+        if: failure() && steps.cases.outcome == 'failure'
+        run: python3 lean/rule-diagnostics.py
       - name: Compare random programs with Ebo
         run: python3 lean/programs.py --only random --random 300 --seed ${{ github.run_number }}
       - name: Certify the example programs

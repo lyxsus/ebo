@@ -590,7 +590,7 @@ def main():
         for title, group in groups.items():
             summary(title, group)
     wrong = [p for p in programs if p.problem]
-    for program in wrong[:10]:
+    for program in wrong:
         print(f"\n{program.name}\n{program.problem[:1500]}", file=sys.stderr)
     sys.exit(bool(wrong) or not assumed or not (asked.files or kept()))
 
