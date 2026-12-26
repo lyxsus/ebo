@@ -91,16 +91,16 @@ private theorem assignments_sound {d e : Dataset} (xs ys : List Blank) (ps : Pai
 
 private theorem rename_identity (d : Dataset) : d.rename id = d := by
   have h : ∀ b : Blank, id b = b := fun _ => rfl
-  have blocks : ∀ l : List (Term × Graph),
-      l.map (fun (n, g) => (n.rename id, g.rename id)) = l := by
-    intro l
-    induction l with
-    | nil => rfl
-    | cons p tail ih =>
-      cases p
-      simp only [List.map_cons, Term.rename_id h, Graph.rename_id h, ih]
-  cases d
-  simp only [Dataset.rename, Graph.rename_id h, blocks]
+  have blocks : d.named.map (fun (n, g) => (n.rename id, g.rename id)) = d.named := by
+    calc
+      d.named.map (fun (n, g) => (n.rename id, g.rename id)) = d.named.map id := by
+        apply List.map_congr_left
+        intro pair _
+        rcases pair with ⟨n, g⟩
+        change (n.rename id, g.rename id) = (n, g)
+        rw [Term.rename_id h, Graph.rename_id h]
+      _ = d.named := List.map_id d.named
+  rw [Dataset.rename, Graph.rename_id h, blocks] <;> cases d <;> rfl
 
 /-- Covers the no-blank branch, the first alignment and the exhaustive
 fallback. A refusal or a negative result is outside this implication. -/
