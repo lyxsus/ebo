@@ -1,6 +1,10 @@
 use super::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{fmt, ops::Range, sync::Arc};
+use std::{
+    fmt,
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 enum Storage {
     Owned(Vec<u8>),
@@ -17,6 +21,20 @@ pub struct Bytes {
     range: Range<usize>,
 }
 
+/// Weak cache identity: a cached decoded frame must not keep an obsolete
+/// mapped database segment (and its unlinked file) alive after compaction.
+pub(crate) struct BufferIdentity {
+    storage: Weak<Storage>,
+    range: Range<usize>,
+}
+impl BufferIdentity {
+    pub(crate) fn matches(&self, bytes: &Bytes) -> bool {
+        self.range == bytes.range && self.storage.ptr_eq(&Arc::downgrade(&bytes.storage))
+    }
+    pub(crate) fn alive(&self) -> bool {
+        self.storage.strong_count() != 0
+    }
+}
 impl From<Vec<u8>> for Bytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self {
@@ -44,6 +62,12 @@ impl Eq for Bytes {}
 impl Bytes {
     /// Is this view backed by the very same frozen allocation? This is
     /// process-local cache identity, never a substitute for a content pin.
+    pub(crate) fn cache_identity(&self) -> BufferIdentity {
+        BufferIdentity {
+            storage: Arc::downgrade(&self.storage),
+            range: self.range.clone(),
+        }
+    }
     pub fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.storage, &other.storage)
     }

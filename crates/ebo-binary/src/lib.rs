@@ -1,9 +1,11 @@
 //! Ebo's immutable, row-major numeric values. No evaluator or file resolution.
+mod blocks;
 mod buffer;
 mod dtype;
 mod safe;
 mod tensor;
 
+pub use blocks::{BlockBytes, BlockCodec, BlockPolicy};
 pub use buffer::Bytes;
 pub use dtype::{DType, Scalar};
 pub use safe::Archive;

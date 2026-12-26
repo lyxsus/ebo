@@ -1047,11 +1047,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "half",
+ "lz4_flex",
  "memmap2",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "zstd",
 ]
 
 [[package]]

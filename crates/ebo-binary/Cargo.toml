@@ -11,7 +11,9 @@ half = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
+lz4_flex = "0.14.2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 memmap2 = "0.9"
+zstd = "0.14.6"
 tempfile = "3"

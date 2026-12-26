@@ -7,7 +7,7 @@
 //! row in one, two, four or eight bytes, or `starts`, the first row of each
 //! code, when its rows are sorted and that is smaller.
 use super::{Value, binary::integer};
-use ebo_binary::{Bytes, Tensor};
+use ebo_binary::{BlockBytes, BlockPolicy, Bytes, Tensor};
 use rayon::prelude::*;
 
 type Checked<T> = std::result::Result<T, String>;
@@ -127,9 +127,72 @@ pub fn boundary(mut low: usize, mut high: usize, below: impl Fn(usize) -> bool) 
     low
 }
 
+struct BlockCells(BlockBytes);
+impl BlockCells {
+    fn read(v: &Value, count: usize) -> Checked<Self> {
+        let Value::Dense(t) = v else {
+            return Err("expected compressed packed cells".into());
+        };
+        let bytes = BlockBytes::read(t.bytes())?;
+        if bytes.len() / bytes.width() != count {
+            return Err("compressed packed column size mismatch".into());
+        }
+        Ok(Self(bytes))
+    }
+    fn width(&self) -> usize {
+        self.0.width()
+    }
+    fn read_value(bytes: &[u8]) -> u64 {
+        let mut n = [0; 8];
+        n[..bytes.len()].copy_from_slice(bytes);
+        u64::from_le_bytes(n)
+    }
+    fn at(&self, row: usize) -> Checked<u64> {
+        let w = self.width();
+        let at = row.checked_mul(w).ok_or("packed offset overflow")?;
+        Ok(Self::read_value(self.0.range(at..at + w)?.as_slice()))
+    }
+    fn lower(&self, from: usize, to: usize, x: u64) -> Checked<usize> {
+        if from >= to {
+            return Ok(from);
+        }
+        let rows = self.0.block_bytes() / self.width();
+        let first = from / rows;
+        let last = (to - 1) / rows;
+        // All complete page starts after the first lie in this sorted subrange.
+        // The preceding page contains the earliest row >= x, if any.
+        let page = boundary(first + 1, last + 1, |i| {
+            self.0.first(i).is_some_and(|v| v < x)
+        }) - 1;
+        let low = from.max(page * rows);
+        let high = to.min((page + 1) * rows);
+        let w = self.width();
+        let bytes = self.0.range(low * w..high * w)?;
+        Ok(low
+            + boundary(0, high - low, |i| {
+                Self::read_value(&bytes.as_slice()[i * w..(i + 1) * w]) < x
+            }))
+    }
+    fn span(
+        &self,
+        from: usize,
+        to: usize,
+        map: impl Fn(u64) -> Checked<i64>,
+    ) -> Checked<Vec<[u8; 8]>> {
+        let w = self.width();
+        let bytes = self.0.range(from * w..to * w)?;
+        bytes
+            .as_slice()
+            .chunks_exact(w)
+            .map(|b| Ok(map(Self::read_value(b))?.to_le_bytes()))
+            .collect()
+    }
+}
 enum By {
     Cells(Short),
     Starts(Short),
+    Blocks(BlockCells),
+    Segments(Box<super::segments::Segments>),
 }
 /// A packed column, or a plain vector of whole numbers read the same way.
 pub struct Packed {
@@ -152,6 +215,17 @@ impl Packed {
             });
         };
         let bad = || "expected a packed column".to_string();
+        if let Some(value) = r.get("segments") {
+            let segments = super::segments::Segments::read(value)?;
+            let dummy = segments.spare_short();
+            return Ok(Self {
+                count: segments.len(),
+                base: 0,
+                split: u64::MAX,
+                values: dummy,
+                by: By::Segments(Box::new(segments)),
+            });
+        }
         let number = |name: &str| match r.get(name) {
             Some(Value::Integer(n)) => Ok(*n),
             _ => Err(bad()),
@@ -160,7 +234,12 @@ impl Packed {
         let split = number("split")?;
         let values = Short::read(r.get("values").ok_or_else(bad)?)?;
         let split = if split == ALL { u64::MAX } else { split as u64 };
-        let by = if let Some(cells) = r.get("cells") {
+        let by = if let Some(cells) = r.get("cellsBlocks") {
+            if r.contains_key("cells") || r.contains_key("starts") {
+                return Err(bad());
+            }
+            By::Blocks(BlockCells::read(cells, count)?)
+        } else if let Some(cells) = r.get("cells") {
             let cells = Short::read(cells)?;
             if cells.view().len() != count {
                 return Err(bad());
@@ -218,22 +297,50 @@ impl Packed {
         let there = values.get(k).is_some_and(|y| y as i64 == x);
         (code, code + u64::from(there))
     }
-    pub fn at(&self, row: usize) -> i64 {
-        self.value(match &self.by {
+    fn value_checked(&self, code: u64) -> Checked<i64> {
+        if code < self.split {
+            Ok(self.base.wrapping_add(code as i64))
+        } else {
+            self.values
+                .view()
+                .get((code - self.split) as usize)
+                .map(|x| x as i64)
+                .ok_or_else(|| "damaged packed column code".into())
+        }
+    }
+    pub fn at_checked(&self, row: usize) -> Checked<i64> {
+        if row >= self.count {
+            return Err("row outside the column".into());
+        }
+        if let By::Segments(s) = &self.by {
+            return s.at(row);
+        }
+        let code = match &self.by {
             By::Cells(c) => c.view().at(row),
             By::Starts(s) => {
                 let s = s.view();
-                boundary(0, s.len(), |i| s.at(i) <= row as u64) as u64 - 1
+                boundary(0, s.len(), |i| s.at(i) <= row as u64).saturating_sub(1) as u64
             }
-        })
+            By::Blocks(c) => c.at(row)?,
+            By::Segments(_) => unreachable!(),
+        };
+        self.value_checked(code)
+    }
+    /// Legacy infallible accessor is retained for existing raw callers.
+    /// New storage readers must use the checked version.
+    pub fn at(&self, row: usize) -> i64 {
+        self.at_checked(row).unwrap_or(-1)
     }
     /// Where a value sits between two rows whose part is sorted.
-    pub fn find(&self, x: i64, from: usize, to: usize) -> Option<(usize, usize)> {
+    pub fn find_checked(&self, x: i64, from: usize, to: usize) -> Checked<(usize, usize)> {
         if from > to || to > self.count {
-            return None;
+            return Err("range outside the column".into());
+        }
+        if let By::Segments(s) = &self.by {
+            return s.find(x, from, to);
         }
         let (low, high) = self.codes(x);
-        Some(match &self.by {
+        Ok(match &self.by {
             By::Starts(s) => {
                 let s = s.view();
                 let row = |code: u64| (s.at(code as usize) as usize).clamp(from, to);
@@ -242,7 +349,6 @@ impl Packed {
             By::Cells(c) => {
                 let c = c.view();
                 let start = boundary(from, to, |i| c.at(i) < low);
-                // Most ranges are short, so look nearby before halving the rest.
                 let mut reach = 1;
                 while start + reach < to && c.at(start + reach) < high {
                     reach *= 2;
@@ -250,7 +356,16 @@ impl Packed {
                 let end = boundary(start, to.min(start + reach), |i| c.at(i) < high);
                 (start, end)
             }
+            By::Blocks(c) => {
+                let start = c.lower(from, to, low)?;
+                let end = c.lower(start, to, high)?;
+                (start, end)
+            }
+            By::Segments(_) => unreachable!(),
         })
+    }
+    pub fn find(&self, x: i64, from: usize, to: usize) -> Option<(usize, usize)> {
+        self.find_checked(x, from, to).ok()
     }
     /// The values of some neighbouring rows.
     pub fn span(&self, from: usize, to: usize) -> Checked<Vec<[u8; 8]>> {
@@ -278,6 +393,8 @@ impl Packed {
                 }
                 out
             }
+            By::Blocks(c) => return c.span(from, to, |code| self.value_checked(code)),
+            By::Segments(s) => return s.span(from, to),
         })
     }
     fn decoded<T: Sync>(&self, cells: &[T], code: impl Fn(&T) -> u64 + Sync) -> Vec<[u8; 8]> {
@@ -298,11 +415,12 @@ impl Packed {
                     .map(|i| self.value(i as u64).to_le_bytes())
                     .collect()
             }
-            By::Cells(_) => {
+            By::Cells(_) | By::Blocks(_) => {
                 let mut out = self.span(0, self.count)?;
                 out.dedup();
                 out
             }
+            By::Segments(s) => return s.keys(),
         })
     }
 }
@@ -466,6 +584,42 @@ pub fn pack(cells: &[i64]) -> Checked<Value> {
     }
 }
 
+/// Compress the packed random-access code column while keeping its value
+/// dictionary and run starts directly readable. The logical count/base/split
+/// and every dictionary identifier are unchanged.
+pub fn compress_packed(value: &Value, policy: BlockPolicy) -> Checked<Value> {
+    let Value::Record(fields) = value else {
+        return Ok(value.clone());
+    };
+    let Some(Value::Dense(t)) = fields.get("cells") else {
+        return Ok(value.clone());
+    };
+    if fields.contains_key("cellsBlocks") {
+        return Err("ambiguous compressed column".into());
+    }
+    let width = match t.dtype().to_string().as_str() {
+        "UInt8" => 1,
+        "UInt16" => 2,
+        "UInt32" => 4,
+        "Int64" => 8,
+        _ => return Err("invalid packed code dtype".into()),
+    };
+    let Some(encoded) = BlockBytes::encode(t.bytes().as_slice(), width, policy)? else {
+        return Ok(value.clone());
+    };
+    let mut out = fields.clone();
+    out.remove("cells");
+    out.insert(
+        "cellsBlocks".into(),
+        Value::Dense(Box::new(Tensor::new(
+            "UInt8".parse()?,
+            vec![encoded.len()],
+            encoded,
+        )?)),
+    );
+    Ok(Value::Record(out))
+}
+
 /// Several columns read as one, each continuing where the one before it ends.
 pub struct Parts<T> {
     pub parts: Vec<T>,
@@ -511,17 +665,18 @@ pub fn read_at(parts: &[Value], rows: &[[u8; 8]], other: i64) -> Checked<Vec<[u8
         .map(Packed::read)
         .collect::<Checked<Vec<_>>>()?;
     let parts = Parts::new(parts, Packed::len);
-    let read = |row: &[u8; 8]| {
-        parts
-            .find(i64::from_le_bytes(*row))
-            .map_or(other, |(k, i)| parts.parts[k].at(i))
-            .to_le_bytes()
+    let read = |row: &[u8; 8]| -> Checked<[u8; 8]> {
+        let n = match parts.find(i64::from_le_bytes(*row)) {
+            Some((k, i)) => parts.parts[k].at_checked(i)?,
+            None => other,
+        };
+        Ok(n.to_le_bytes())
     };
-    Ok(if rows.len() < PARALLEL {
+    if rows.len() < PARALLEL {
         rows.iter().map(read).collect()
     } else {
         rows.par_iter().map(read).collect()
-    })
+    }
 }
 
 pub fn read_span(column: &Value, low: &Value, high: &Value) -> Checked<Vec<[u8; 8]>> {
@@ -639,5 +794,50 @@ mod tests {
             plain(read_at(&parts, &rows, 9).unwrap()),
             [1 << 60, 5, 9, -3, 9, 7]
         );
+    }
+    #[test]
+    fn compressed_packed_cells_seek_across_blocks() {
+        let cells: Vec<i64> = (0..65536).map(|i| (i % 8192 / 8) as i64 - 20).collect();
+        let packed = pack(&cells).unwrap();
+        for codec in [ebo_binary::BlockCodec::Lz4, ebo_binary::BlockCodec::Zstd] {
+            let policy = BlockPolicy {
+                codec,
+                block_bytes: 4096,
+                min_bytes: 0,
+            };
+            let coded = compress_packed(&packed, policy).unwrap();
+            let Value::Record(r) = &coded else { panic!() };
+            assert!(r.contains_key("cellsBlocks"));
+            let actual = Packed::read(&coded).unwrap();
+            assert_eq!(
+                actual.span(2039, 2057).unwrap(),
+                cells[2039..2057]
+                    .iter()
+                    .map(|x| x.to_le_bytes())
+                    .collect::<Vec<_>>()
+            );
+            for i in (0..cells.len()).step_by(97) {
+                assert_eq!(actual.at_checked(i).unwrap(), cells[i]);
+            }
+            // Every range is sorted but a page may start outside the range.
+            for (from, to) in [
+                (0, 8192),
+                (123, 8123),
+                (8193, 16381),
+                (2047, 2049),
+                (4000, 8000),
+            ] {
+                let slice = &cells[from..to];
+                for x in [-21, -20, 0, 235, 236, 490, 511, 730, 1003, 1004] {
+                    let low = from + slice.partition_point(|v| *v < x);
+                    let high = from + slice.partition_point(|v| *v <= x);
+                    let found = actual.find_checked(x, from, to).unwrap();
+                    assert_eq!(found.1 - found.0, high - low);
+                    if low < high {
+                        assert_eq!(found, (low, high));
+                    }
+                }
+            }
+        }
     }
 }

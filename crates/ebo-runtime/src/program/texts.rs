@@ -14,7 +14,7 @@
 //! the string, U+0001 and a language tag.
 use super::packed::{Parts, Short, View, boundary};
 use super::{Value, columns::record};
-use ebo_binary::{Bytes, Tensor};
+use ebo_binary::{BlockBytes, BlockPolicy, Bytes, Tensor};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -93,6 +93,94 @@ pub fn pack_texts<'a>(
         ("starts", vector(&starts)?),
         ("prefixes", bytes(prefixes)?),
     ])
+}
+
+const FRONT_ROWS: usize = 16;
+const FRONT_MAX: usize = 4 << 20;
+
+/// Physically compress the heap and postings of a packed text store. Keep the
+/// ordinary layout as a fallback and compare a row-ID preserving front-coded
+/// candidate, including its restart directory. Existing compact prefix codes
+/// are still useful when IDs are not lexically ordered.
+pub fn compress_text_store(value: &Value, policy: BlockPolicy) -> Checked<Value> {
+    let Value::Record(original) = value else {
+        return Err("expected text store".into());
+    };
+    if policy.codec == ebo_binary::BlockCodec::Raw
+        || original.contains_key("frontRows")
+        || original.contains_key("heapBlocks")
+        || original.contains_key("postingsBlocks")
+    {
+        return Ok(value.clone());
+    }
+    let mut fields = original.clone();
+    let compress = |fields: &mut super::Fields, name: &str, blocks: &str| -> Checked<()> {
+        if let Some(Value::Dense(t)) = fields.get(name) {
+            if let Some(encoded) = BlockBytes::encode(t.bytes().as_slice(), 1, policy)? {
+                fields.remove(name);
+                let value = Tensor::new("UInt8".parse()?, vec![encoded.len()], encoded)?;
+                fields.insert(blocks.to_owned(), Value::Dense(Box::new(value)));
+            }
+        }
+        Ok(())
+    };
+    compress(&mut fields, "heap", "heapBlocks")?;
+    compress(&mut fields, "postings", "postingsBlocks")?;
+    // Front coding operates on the same immutable logical rows, not sorted IDs.
+    let Some(Value::Dense(old_heap)) = original.get("heap") else {
+        return Ok(Value::Record(fields));
+    };
+    if old_heap.byte_len() < policy.min_bytes {
+        return Ok(Value::Record(fields));
+    }
+    let store = Store::of(value)?;
+    let mut raw = Vec::new();
+    let mut starts = Vec::new();
+    let mut previous = String::new();
+    let mut group = 0usize;
+    for i in 0..store.len() {
+        let text = store.get(i)?;
+        if i % FRONT_ROWS == 0 {
+            group = raw.len();
+            starts.push(group as u64);
+            previous.clear();
+        }
+        let lcp = previous
+            .bytes()
+            .zip(text.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let tail = &text.as_bytes()[lcp..];
+        if raw.len() - group + 8 + tail.len() > FRONT_MAX || text.len() > FRONT_MAX {
+            return Ok(Value::Record(fields));
+        }
+        raw.extend_from_slice(&(lcp as u32).to_le_bytes());
+        raw.extend_from_slice(&(tail.len() as u32).to_le_bytes());
+        raw.extend_from_slice(tail);
+        previous.clear();
+        previous.push_str(&text);
+    }
+    starts.push(raw.len() as u64);
+    let mut front = fields.clone();
+    for name in ["heap", "heapBlocks", "starts", "prefixes"] {
+        front.remove(name);
+    }
+    front.insert("frontHeap".into(), bytes(raw)?);
+    front.insert("frontStarts".into(), vector(&starts)?);
+    front.insert("frontRows".into(), vector(&[store.len() as u64])?);
+    compress(&mut front, "frontHeap", "frontHeapBlocks")?;
+    let size = |f: &super::Fields| {
+        f.values()
+            .map(|v| match v {
+                Value::Dense(t) => t.byte_len(),
+                _ => 0,
+            })
+            .sum::<usize>()
+    };
+    if size(&front) < size(&fields) {
+        fields = front;
+    }
+    Ok(Value::Record(fields))
 }
 
 /// Where each prefix lies in a prefix table.
@@ -180,17 +268,56 @@ pub fn value_texts(kinds: &[[u8; 8]], numbers: &[[u8; 8]]) -> Checked<Value> {
     pack_texts(kinds.len(), text).map(record)
 }
 
+enum ByteStore {
+    Raw(Bytes),
+    Blocks(BlockBytes),
+}
+impl ByteStore {
+    fn read(field: &impl Fn(&str) -> Option<Tensor>, raw: &str, blocks: &str) -> Checked<Self> {
+        match (field(raw), field(blocks)) {
+            (Some(t), None) => Ok(Self::Raw(t.bytes())),
+            (None, Some(t)) => {
+                let value = BlockBytes::read(t.bytes())?;
+                if value.width() != 1 {
+                    return Err("expected byte blocks".into());
+                }
+                Ok(Self::Blocks(value))
+            }
+            _ => Err(format!("expected exactly one of {raw} or {blocks}")),
+        }
+    }
+    fn range(&self, range: Range<usize>) -> Checked<Cow<'_, [u8]>> {
+        match self {
+            Self::Raw(bytes) => bytes
+                .as_slice()
+                .get(range)
+                .map(Cow::Borrowed)
+                .ok_or_else(|| "text range outside heap".into()),
+            Self::Blocks(blocks) => Ok(Cow::Owned(blocks.range(range)?.as_slice().to_vec())),
+        }
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::Raw(v) => v.len(),
+            Self::Blocks(v) => v.len(),
+        }
+    }
+}
 struct Index {
     grams: Short,
     ends: Short,
-    postings: Bytes,
+    postings: ByteStore,
 }
 /// One packed heap with what is known about it.
 pub struct Store {
-    heap: Bytes,
+    heap: ByteStore,
     starts: Short,
     table: Bytes,
     prefixes: Vec<Range<usize>>,
+    /// Front-coded strings restart every FRONT_ROWS; starts index groups,
+    /// not individual strings. Logical row IDs never change.
+    front: bool,
+    size: usize,
     /// The rows in text order, and where each row stands in it.
     sorted: Option<(Short, Short)>,
     index: Option<Index>,
@@ -200,9 +327,45 @@ impl Store {
     pub fn read(field: impl Fn(&str) -> Option<Tensor>) -> Checked<Self> {
         let need = |name: &str| field(name).ok_or_else(|| format!("a text store lacks {name}"));
         let short = |name: &str| Short::of(&need(name)?);
-        let table = need("prefixes")?.bytes();
-        let starts = short("starts")?;
-        let size = starts.view().len().saturating_sub(1);
+        let front = field("frontRows").is_some();
+        let (table, starts, size, heap) = if front {
+            if field("heap").is_some()
+                || field("heapBlocks").is_some()
+                || field("starts").is_some()
+                || field("prefixes").is_some()
+            {
+                return Err("ambiguous front-coded text store".into());
+            }
+            let rows = short("frontRows")?;
+            let size = usize::try_from(rows.view().get(0).ok_or("missing front row count")?)
+                .map_err(|_| "front row count out of range")?;
+            let starts = short("frontStarts")?;
+            if rows.view().len() != 1 || starts.view().len() != size.div_ceil(FRONT_ROWS) + 1 {
+                return Err("invalid front-coded text store shape".into());
+            }
+            (
+                vec![0; 4].into(),
+                starts,
+                size,
+                ByteStore::read(&field, "frontHeap", "frontHeapBlocks")?,
+            )
+        } else {
+            let table = need("prefixes")?.bytes();
+            let starts = short("starts")?;
+            let size = starts.view().len().saturating_sub(1);
+            (
+                table,
+                starts,
+                size,
+                ByteStore::read(&field, "heap", "heapBlocks")?,
+            )
+        };
+        let view = starts.view();
+        if view.get(0) != Some(0)
+            || view.get(view.len().saturating_sub(1)) != Some(heap.len() as u64)
+        {
+            return Err("text heap boundary mismatch".into());
+        }
         let sorted = if field("order").is_some() {
             let (order, place) = (short("order")?, short("place")?);
             if order.view().len() != size || place.view().len() != size {
@@ -216,16 +379,18 @@ impl Store {
             Some(Index {
                 grams: short("grams")?,
                 ends: short("ends")?,
-                postings: need("postings")?.bytes(),
+                postings: ByteStore::read(&field, "postings", "postingsBlocks")?,
             })
         } else {
             None
         };
         Ok(Self {
-            heap: need("heap")?.bytes(),
+            heap,
             starts,
             prefixes: prefixes(table.as_slice())?,
             table,
+            front,
+            size,
             sorted,
             index,
         })
@@ -240,44 +405,92 @@ impl Store {
         })
     }
     pub fn len(&self) -> usize {
-        self.starts.view().len().saturating_sub(1)
+        self.size
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn parts(&self, i: usize) -> Checked<(&[u8], &[u8])> {
+    fn parts(&self, i: usize) -> Checked<(&[u8], Cow<'_, [u8]>)> {
+        if i >= self.size {
+            return Err(format!("no text at position {i}"));
+        }
         let starts = self.starts.view();
-        let entry = starts
-            .get(i)
-            .zip(starts.get(i + 1))
-            .and_then(|(a, b)| self.heap.as_slice().get(a as usize..b as usize));
-        let found = entry
-            .and_then(|e| e.split_first_chunk())
-            .and_then(|(c, rest)| {
-                let prefix = match u16::from_le_bytes(*c) {
-                    0 => &[][..],
-                    n => self
-                        .table
-                        .as_slice()
-                        .get(self.prefixes.get(usize::from(n) - 1)?.clone())?,
-                };
-                Some((prefix, rest))
-            });
-        found.ok_or_else(|| format!("no text at position {i}"))
+        if self.front {
+            let group = i / FRONT_ROWS;
+            let from = usize::try_from(starts.get(group).ok_or("missing front group")?)
+                .map_err(|_| "front group offset too large")?;
+            let to = usize::try_from(starts.get(group + 1).ok_or("missing front group end")?)
+                .map_err(|_| "front group offset too large")?;
+            if to.saturating_sub(from) > FRONT_MAX {
+                return Err("front group too large".into());
+            }
+            let bytes = self.heap.range(from..to)?;
+            let mut at = 0;
+            let mut text = Vec::new();
+            for _ in 0..=i % FRONT_ROWS {
+                let fields = bytes.get(at..at + 8).ok_or("damaged front group")?;
+                let lcp = u32::from_le_bytes(fields[..4].try_into().unwrap()) as usize;
+                let n = u32::from_le_bytes(fields[4..].try_into().unwrap()) as usize;
+                at += 8;
+                if lcp > text.len() || lcp.checked_add(n).is_none_or(|n| n > FRONT_MAX) {
+                    return Err("damaged front prefix".into());
+                }
+                text.truncate(lcp);
+                let tail = bytes.get(at..at + n).ok_or("damaged front suffix")?;
+                text.extend_from_slice(tail);
+                at += n;
+            }
+            return Ok((&[], Cow::Owned(text)));
+        }
+        let from = usize::try_from(starts.get(i).ok_or("missing text offset")?)
+            .map_err(|_| "text offset too large")?;
+        let to = usize::try_from(starts.get(i + 1).ok_or("missing text end")?)
+            .map_err(|_| "text offset too large")?;
+        let entry = self.heap.range(from..to)?;
+        let prefix_code = entry.get(..2).ok_or("damaged text prefix")?;
+        let prefix = match u16::from_le_bytes(prefix_code.try_into().unwrap()) {
+            0 => &[][..],
+            n => self
+                .table
+                .as_slice()
+                .get(
+                    self.prefixes
+                        .get(usize::from(n) - 1)
+                        .ok_or("bad text prefix code")?
+                        .clone(),
+                )
+                .ok_or("bad text prefix")?,
+        };
+        let rest = match entry {
+            Cow::Borrowed(bytes) => Cow::Borrowed(&bytes[2..]),
+            Cow::Owned(mut bytes) => {
+                bytes.drain(..2);
+                Cow::Owned(bytes)
+            }
+        };
+        Ok((prefix, rest))
     }
     pub fn get(&self, i: usize) -> Checked<Cow<'_, str>> {
         let (prefix, rest) = self.parts(i)?;
-        let text = |b| std::str::from_utf8(b).map_err(|_| "a text is not UTF-8".to_string());
-        Ok(if prefix.is_empty() {
-            Cow::Borrowed(text(rest)?)
-        } else {
-            Cow::Owned([text(prefix)?, text(rest)?].concat())
-        })
+        if prefix.is_empty() {
+            return match rest {
+                Cow::Borrowed(bytes) => std::str::from_utf8(bytes)
+                    .map(Cow::Borrowed)
+                    .map_err(|_| "a text is not UTF-8".into()),
+                Cow::Owned(bytes) => String::from_utf8(bytes)
+                    .map(Cow::Owned)
+                    .map_err(|_| "a text is not UTF-8".into()),
+            };
+        }
+        let head = std::str::from_utf8(prefix).map_err(|_| "a text is not UTF-8".to_string())?;
+        let tail =
+            std::str::from_utf8(rest.as_ref()).map_err(|_| "a text is not UTF-8".to_string())?;
+        Ok(Cow::Owned([head, tail].concat()))
     }
     fn compare(&self, i: usize, wanted: &[u8]) -> Checked<Ordering> {
         let (prefix, rest) = self.parts(i)?;
         let (head, tail) = wanted.split_at(prefix.len().min(wanted.len()));
-        Ok(prefix.cmp(head).then_with(|| rest.cmp(tail)))
+        Ok(prefix.cmp(head).then_with(|| rest.as_ref().cmp(tail)))
     }
     /// The row of a text.
     pub fn find(&self, wanted: &str) -> Checked<Option<usize>> {
@@ -434,6 +647,8 @@ impl Stores {
         // A damaged text fails above, so none does here.
         let less = |a: usize, b: usize| match (entry(a), entry(b)) {
             (Ok(a), Ok(b)) => {
+                let a = (a.0, a.1.as_ref());
+                let b = (b.0, b.1.as_ref());
                 let bytes = |x: (&'_ [u8], &'_ [u8])| x.0.len() + x.1.len();
                 let read = |x: (&[u8], &[u8]), i: usize| {
                     if i < x.0.len() {
@@ -657,25 +872,30 @@ fn search(store: &Store, test: &Test) -> Checked<Vec<i64>> {
             if keys.get(k) != Some(gram) {
                 return Ok(vec![]);
             }
-            let list = ends
+            let (a, b) = ends
                 .get(k)
                 .zip(ends.get(k + 1))
-                .and_then(|(a, b)| index.postings.as_slice().get(a as usize..b as usize))
                 .ok_or("the text index is damaged")?;
-            lists.push(list);
+            let range = usize::try_from(a).map_err(|_| "postings offset too large")?
+                ..usize::try_from(b).map_err(|_| "postings offset too large")?;
+            if range.start > range.end || range.end > index.postings.len() {
+                return Err("the text index is damaged".into());
+            }
+            lists.push((&index.postings, range));
         }
     }
-    lists.sort_unstable_by_key(|l| l.len());
+    lists.sort_unstable_by_key(|(_, range)| range.len());
     let mut found: Option<Vec<usize>> = None;
-    for list in lists {
-        // Reading the texts is cheaper than decoding a far longer list.
-        if found.as_ref().is_some_and(|f| list.len() / 16 > f.len()) {
+    for (postings, range) in lists {
+        // Reading candidate texts is cheaper than inflating a far longer list.
+        if found.as_ref().is_some_and(|f| range.len() / 16 > f.len()) {
             break;
         }
+        let list = postings.range(range)?;
         found = Some(match found {
-            None => decode(list).collect(),
+            None => decode(list.as_ref()).collect(),
             Some(found) => {
-                let mut other = decode(list).peekable();
+                let mut other = decode(list.as_ref()).peekable();
                 found
                     .into_iter()
                     .filter(|x| {
@@ -807,5 +1027,55 @@ mod tests {
         );
         let size = |v: Value| Store::of(&v).unwrap().heap.len();
         assert!(size(one(&sorted)) < sorted.iter().map(String::len).sum::<usize>() * 3 / 4);
+    }
+    #[test]
+    fn compressed_texts_preserve_exact_rows_lookup_and_postings() {
+        let mut texts: Vec<_> = (0..4096)
+            .map(|i| match i % 4 {
+                0 => format!("I\u{1}urn:example:history:resource:{i:08}"),
+                1 => format!(
+                    "S\u{1}A long shared description with Unicode λ and phrase number {i:08}"
+                ),
+                2 => format!(
+                    "L\u{1}A long shared description with Unicode λ and number {i:08}\u{1}en"
+                ),
+                _ => format!("T\u{1}http://www.w3.org/2001/XMLSchema#decimal\u{1}00{i}.00"),
+            })
+            .collect();
+        // Exercise unsorted IDs and order/place.
+        texts.rotate_left(37);
+        let joined = Stores::of(&Value::List(vec![store(&texts)].into()))
+            .unwrap()
+            .join()
+            .unwrap();
+        let raw = Stores::of(&Value::List(vec![joined.clone()].into())).unwrap();
+        for codec in [ebo_binary::BlockCodec::Lz4, ebo_binary::BlockCodec::Zstd] {
+            let policy = BlockPolicy {
+                codec,
+                block_bytes: 4096,
+                min_bytes: 0,
+            };
+            let compressed = compress_text_store(&joined, policy).unwrap();
+            let Value::Record(f) = &compressed else {
+                panic!()
+            };
+            assert!(f.contains_key("heapBlocks") || f.contains_key("frontRows"));
+            let got = Stores::of(&Value::List(vec![compressed].into())).unwrap();
+            for (i, expected) in texts.iter().enumerate() {
+                assert_eq!(
+                    got.get(i as i64).unwrap().as_deref(),
+                    Some(expected.as_str())
+                );
+                assert_eq!(got.find(expected).unwrap(), Some(i));
+            }
+            for pattern in ["Unicode", "phrase number", "λ", "notfound", "000010"] {
+                let test = Test::new("contains", pattern).unwrap();
+                assert_eq!(got.search(&test).unwrap(), raw.search(&test).unwrap());
+            }
+            assert_eq!(
+                got.rank(&cells([0, 3, 10, 100, 4095])).unwrap(),
+                raw.rank(&cells([0, 3, 10, 100, 4095])).unwrap()
+            );
+        }
     }
 }

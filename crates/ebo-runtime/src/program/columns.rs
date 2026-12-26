@@ -353,17 +353,17 @@ fn equal_range(sorted: &Value, wanted: &Side, from: &Side, to: &Side) -> Checked
     }
     let at = |s: &Side, i: usize| s.int(if s.len() == Some(1) { 0 } else { i });
     room(2 * n)?;
-    let find = |i: usize| -> Option<[[u8; 8]; 2]> {
+    let find = |i: usize| -> Checked<[[u8; 8]; 2]> {
         let x = at(wanted, i);
         let (a, b) = (
-            usize::try_from(at(from, i)).ok()?,
-            usize::try_from(at(to, i)).ok()?,
+            usize::try_from(at(from, i)).map_err(|_| "range outside the column")?,
+            usize::try_from(at(to, i)).map_err(|_| "range outside the column")?,
         );
         if let Some(packed) = &packed {
-            let (low, high) = packed.find(x, a, b)?;
-            return Some([low as i64, high as i64].map(i64::to_le_bytes));
+            let (low, high) = packed.find_checked(x, a, b)?;
+            return Ok([low as i64, high as i64].map(i64::to_le_bytes));
         }
-        let part = sorted.get(a..b)?;
+        let part = sorted.get(a..b).ok_or("range outside the column")?;
         let low = part.partition_point(|c| int(c) < x);
         // Most ranges are short, so look nearby before halving the rest.
         let rest = &part[low..];
@@ -372,14 +372,14 @@ fn equal_range(sorted: &Value, wanted: &Side, from: &Side, to: &Side) -> Checked
             reach *= 2;
         }
         let end = low + rest[..reach.min(rest.len())].partition_point(|c| int(c) <= x);
-        Some([(a + low) as i64, (a + end) as i64].map(i64::to_le_bytes))
+        Ok([(a + low) as i64, (a + end) as i64].map(i64::to_le_bytes))
     };
-    let pairs: Option<Vec<_>> = if n < PARALLEL / 8 {
+    let pairs: Checked<Vec<_>> = if n < PARALLEL / 8 {
         (0..n).map(find).collect()
     } else {
         (0..n).into_par_iter().map(find).collect()
     };
-    let pairs = pairs.ok_or("range outside the column")?;
+    let pairs = pairs?;
     Ok(record([
         ("low", pack("Int64", pairs.iter().map(|p| p[0]).collect())?),
         ("high", pack("Int64", pairs.iter().map(|p| p[1]).collect())?),
