@@ -243,6 +243,7 @@ structure Dataset where
   default : Graph
   /-- Named graphs. A name may come more than once, and its blocks add up. -/
   named : List (Term × Graph)
+  deriving Repr
 
 def Dataset.names (d : Dataset) : List Term := d.named.map (·.1)
 
@@ -253,12 +254,60 @@ def Dataset.graph (d : Dataset) (name : Term) : Option Graph :=
     some ((d.named.filter (·.1 = name)).flatMap (·.2))
   else none
 
+/-- Count graph/triple pairs. Equal triples in different graphs are distinct. -/
+def Dataset.tripleCount (d : Dataset) : Nat :=
+  d.default.distinct.length + (d.names.eraseDups.map fun name =>
+    ((d.graph name).getD []).distinct.length).sum
+
+def Term.blankIds : Term → List Blank
+  | .blank b => [b]
+  | .quoted s _ o => s.blankIds ++ o.blankIds
+  | _ => []
+
+/-- Graphs and embedded triples share a single scope in a dataset. -/
+def Dataset.blankIds (d : Dataset) : List Blank :=
+  let facts := d.default ++ d.named.flatMap (·.2)
+  let ids := facts.flatMap fun t => t.s.blankIds ++ t.o.blankIds
+  (d.names.flatMap Term.blankIds ++ ids).eraseDups
+
+def Dataset.blankCount (d : Dataset) : Nat := d.blankIds.length
+
 /-- The same default graph, the same names and the same graph for each. -/
 def Dataset.Same (d e : Dataset) : Prop :=
   d.default.Same e.default ∧ ∀ name, match d.graph name, e.graph name with
     | some g, some h => g.Same h
     | none, none => True
     | _, _ => False
+
+/-- Exact graph names and exact triples, independently of declaration order.
+A name with an empty graph must still be present on both sides. -/
+def Dataset.sameAt (d e : Dataset) (name : Term) : Bool :=
+  match d.graph name, e.graph name with
+  | some g, some h => g.same h
+  | none, none => true
+  | _, _ => false
+
+def Dataset.same (d e : Dataset) : Bool :=
+  d.default.same e.default && (d.names ++ e.names).all (d.sameAt e)
+
+theorem Dataset.same_iff {d e : Dataset} : d.same e = true ↔ d.Same e := by
+  simp only [Dataset.same, Bool.and_eq_true, Graph.same_iff, List.all_eq_true, Dataset.Same]
+  constructor
+  · rintro ⟨hd, h⟩
+    refine ⟨hd, fun name => ?_⟩
+    by_cases listed : name ∈ d.names ++ e.names
+    · have eq := h name listed
+      unfold Dataset.sameAt at eq
+      cases a : d.graph name <;> cases b : e.graph name <;>
+        simp [a, b, Graph.same_iff] at eq ⊢ <;> exact eq
+    · simp only [List.mem_append, not_or] at listed
+      simp [Dataset.graph, listed.1, listed.2]
+  · rintro ⟨hd, h⟩
+    refine ⟨hd, fun name _ => ?_⟩
+    have eq := h name
+    unfold Dataset.sameAt
+    cases a : d.graph name <;> cases b : e.graph name <;>
+      simp [a, b, Graph.same_iff] at eq ⊢ <;> exact eq
 
 /-- One renaming for the whole dataset, because its graphs share their blank
 nodes, also with the names of graphs. -/

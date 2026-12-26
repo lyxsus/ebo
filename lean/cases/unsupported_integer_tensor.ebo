@@ -1,0 +1,16 @@
+...std::types.
+...std::math.
+...std::nn.
+...std::tensor.
+# --- No implicit widening or broadcasting.
+Int8[1] + Int16[1].
+# ---
+Int8[1] + Int8[1, 2].
+# ---
+Int8[1] * 9223372036854775808.
+# ---
+Int8[4] / 2.
+# ---
+transpose(Int8[[1, 2]], 0, 1).
+# ---
+sum([Int8[1], Int8[2]]).

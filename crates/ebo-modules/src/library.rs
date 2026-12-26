@@ -1,6 +1,9 @@
 //! Documentation of the standard library, written as RDF in `library/*.ebo`.
 //! Editors, `ebo doc` and the website read these facts.
-use crate::{Target, standard::Native};
+use crate::{
+    Target,
+    standard::{self, Native},
+};
 use std::{collections::BTreeMap, fmt::Write, sync::OnceLock};
 
 const SOURCES: &[(&str, &str)] = &[
@@ -16,6 +19,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("encoding", include_str!("../library/encoding.ebo")),
     ("http", include_str!("../library/http.ebo")),
     ("json", include_str!("../library/json.ebo")),
+    ("live", include_str!("../library/live.ebo")),
     ("logic", include_str!("../library/logic.ebo")),
     ("math", include_str!("../library/math.ebo")),
     ("nn", include_str!("../library/nn.ebo")),
@@ -154,10 +158,18 @@ pub fn entry(name: &str) -> Option<&'static Doc> {
     } else if width("Int") {
         ("std::types", "IntN")
     } else {
-        (crate::standard::home(name)?, name)
+        (standard::home(name)?, standard::label(name))
     };
     let home = home.strip_prefix("std::").unwrap_or(home);
     library().entries.get(&format!("urn:ebo:std:{home}#{name}"))
+}
+
+/// Resolve the public name in its namespace before looking up its identity.
+pub fn member(path: &str, label: &str) -> Option<&'static Doc> {
+    let Native::Declaration(name) = standard::members(path)?.get(label)? else {
+        return None;
+    };
+    entry(name)
 }
 
 /// The module or declaration of the standard library that a name reaches.
@@ -182,7 +194,7 @@ pub fn declared(path: &str) -> impl Iterator<Item = &'static Doc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::standard::{is_builtin, members};
+    use crate::standard::members;
 
     #[test]
     fn every_standard_name_and_module_is_documented() {
@@ -190,9 +202,12 @@ mod tests {
             let path = format!("std::{group}");
             let described = |e: Option<&Doc>| e.is_some_and(|e| !e.comment.is_empty());
             assert!(described(module(&path)), "{path} has no description");
-            for name in members(&path).unwrap().keys() {
-                if is_builtin(name) {
-                    assert!(described(entry(name)), "{name} has no description");
+            for (label, binding) in members(&path).unwrap() {
+                if matches!(binding, Native::Declaration(_)) {
+                    assert!(
+                        described(member(&path, label)),
+                        "{path}::{label} has no description"
+                    );
                 }
             }
         }
@@ -202,7 +217,7 @@ mod tests {
     #[test]
     fn documented_names_exist() {
         for e in library().entries.values() {
-            let Some((_, name)) = e
+            let Some((group, name)) = e
                 .iri
                 .strip_prefix("urn:ebo:std:")
                 .and_then(|s| s.split_once('#'))
@@ -211,8 +226,28 @@ mod tests {
             };
             assert_eq!(e.label, name);
             if !matches!(name, "IntN" | "UIntN") {
-                assert_eq!(entry(name).map(|e| &e.iri), Some(&e.iri), "{name}");
+                let doc = member(&format!("std::{group}"), name);
+                assert_eq!(doc.map(|e| &e.iri), Some(&e.iri), "{group}::{name}");
             }
+        }
+    }
+
+    #[test]
+    fn aliases_preserve_distinct_map_documentation() {
+        let source = crate::Source::new(
+            "main.ebo",
+            "...std::prelude. live = std::live. stage = live::map. items = map.",
+        );
+        let program = crate::Program::link(source, |_, _| unreachable!()).unwrap();
+        for (alias, module, home) in [
+            ("stage", "std::live", "live"),
+            ("items", "std::prelude", "collections"),
+        ] {
+            let id = program.module(0).locals[alias];
+            let target = program.declaration_target(id).unwrap();
+            let expected = format!("urn:ebo:std:{home}#map");
+            assert_eq!(of(&target).unwrap().iri, expected);
+            assert_eq!(member(module, "map").unwrap().iri, expected);
         }
     }
 }

@@ -6,3 +6,12 @@ gather([10, 20], [2]).
 gather(tensor("Int64", [1, 2]), [0], 1).
 # ---
 gather(tensor("Int64", [1, 2]), [-1]).
+# ---
+tensor("Int64", [1, 2])[[2]].
+# ---
+tensor("Int64", [1, 2])[tensor("Int8", [-1])].
+# ---
+[10, 20][tensor("UInt2", [1, 2])].
+# --- A range step must fit the machine's index type.
+...std::nn.
+[7][arange(0, 1, 18446744073709551616)].

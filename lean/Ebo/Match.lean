@@ -390,6 +390,9 @@ structure Pattern where
   slots : List Nat
   count : Nat
   atoms : List Atom
+  /-- The original names of all slots, including existential witnesses.
+  Rule bodies need these even when they are absent from the signature. -/
+  slotNames : List String
   deriving DecidableEq, Repr
 
 /-- Every variable has a cell, and every column a name. -/

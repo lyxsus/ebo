@@ -270,6 +270,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
                 .collect(),
         ),
         Value::Watch(w) => watch(w),
+        Value::LiveSubscription(_) | Value::LiveProcess(_) => json!({"kind":value.kind()}),
         Value::Cards(c) => json!(c.render()),
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
         Value::Preview(v) => v.report().clone(),

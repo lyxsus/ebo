@@ -32,14 +32,35 @@ tables(g) = {
         node = links[i]::subject.
         put(known, node, concat(lookup(known, node, []), [links[i]::object]))
     }.
+    # Only an unambiguous default vocabulary in a single file can resolve paths.
+    kinds = table(::kind, o => replace(spelling(o), "urn:ebo:syntax:", "")).
+    texts = table(::text, spelling).
+    nodes = [row::subject for row in only(::kind)].
+    roots = [n for n in nodes if lookup(kinds, n, "") == "Root"].
+    targets = table(::target, o => o).
+    implicitMath = count(roots) == 1 & count([
+        n for n in nodes if lookup(kinds, n, "") in ["Namespace", "Open", "Import", "Destructure", "Expose"]
+    ]) == 0 & count([
+        n for n in nodes if lookup(kinds, n, "") == "Reference" & lookup(texts, n, "") in ["vec", "matrix"] &
+        if(
+            lookup(targets, n, ()) == (),
+            false,
+            spelling(lookup(targets, n, ())) == concat("urn:ebo:std:math#", lookup(texts, n, ""))
+        )
+    ]) > 0.
+    bases = [
+        split(split(lookup(texts, n, ""), "<")[1], ">")[0] for n in nodes if lookup(kinds, n, "") == "Namespace" & starts(lookup(texts, n, ""), ":: = <")
+    ].
     (
-        nodes: [row::subject for row in only(::kind)],
-        kind: table(::kind, o => replace(spelling(o), "urn:ebo:syntax:", "")),
+        bases: if(count(roots) == 1, bases, []),
+        nodes: nodes,
+        kind: kinds,
         index: table(::index, o => parseInt(spelling(o))),
-        text: table(::text, spelling),
+        text: texts,
         value: table(::value, termInfo),
         public: table(::public, o => true),
-        target: table(::target, o => o),
+        target: targets,
+        implicitMath: implicitMath,
         iri: table(::iri, spelling),
         member: table(::member, spelling),
         child: iterate(emptyMap(), count(links), parent)
@@ -121,18 +142,31 @@ other(t, n) = term(
     ]
 ).
 
-# Read the fields of a path such as `::a::b` one after the other.
-members(base, path) = {
+# The members of a standard name.
+plainMembers(base, path) = {
     names = [name for name in split(path, "::") if name != ""].
     step(e, i) = term("member", [e, string(names[i])]).
+    iterate(base, count(names), step)
+}.
+
+# Read the fields of a path such as `::a::b` one after the other.
+members(t, base, path) = {
+    names = [name for name in split(path, "::") if name != ""].
+    step(e, i) = if(
+        count(t::bases) == 1,
+        term("step", [e, string(names[i]), string(concat(t::bases[0], names[i]))]),
+        term("member", [e, string(names[i])])
+    ).
     iterate(base, count(names), step)
 }.
 
 literal(t, n) = {
     value = lookup(t::value, n, ()).
     if {
-        value == () | count(children(t, n)) > 0 => other(t, n);
-        value::datatype == xsd::integer & matchesRegex(value::value, "^[0-9]+$") => term("int", [value::value]);
+        value == () => other(t, n);
+        count(children(t, n)) > 0 | value::language != "" => term("term", [dataTerm(t, n)]);
+        value::datatype == xsd::integer & matchesRegex(value::value, "^[0-9]+$")
+            & count(codepoints(value::value)) <= 5000 => term("int", [value::value]);
         value::datatype == xsd::boolean => term("bool", [value::value]);
         value::datatype == xsd::string => term("str", [string(value::value)]);
         value::datatype in [xsd::decimal, xsd::double] => term("decimal", [string(value::value)]);
@@ -198,26 +232,51 @@ stated(t, m) = {
 # that mentions it. An empty text stands for something that is not a term.
 triplesOf(t, g) = triplesFrom(t, g, children(t, children(t, g)[0])).
 
-# Whether a node is a link to a file: `self` or an imported module as it is.
-isFile(t, n) = {
-    found = lookup(t::target, n, ()).
-    kind(t, n) == "Reference" & if(found == (), false, kind(t, found) == "Root") & lookup(t::member, n, "") == ""
+# Only a direct, unannotated alias can stand for a linked file here.
+fileTarget(t, target) = if {
+    target == () => ();
+    kind(t, target) == "Root" => target;
+    kind(t, target) != "Definition" => ();
+    count(children(t, target)) != 1 => ();
+    else => {
+        ref = children(t, target)[0].
+        file = lookup(t::target, ref, ()).
+        if {
+            kind(t, ref) != "Reference" | lookup(t::member, ref, "") != "" => ();
+            file == () => ();
+            kind(t, file) == "Root" => file;
+            else => ()
+        }
+    }
 }.
 
-# What a function that reads triples gets for a file: the graph of its facts.
+isFile(t, n) = kind(t, n) == "Reference" & lookup(t::member, n, "") == "" &
+    fileTarget(t, lookup(t::target, n, ())) != ().
+
 given(t, f, n) = if {
-    !matchesRegex(f, "#(snapshot|subjects)$") => expr(t, n);
+    !matchesRegex(f, "#(snapshot|subjects|dataset|selectGraph|match|materialize|equivalent|conforms)$") => expr(t, n);
     !isFile(t, n) => expr(t, n);
     else => fileGraph(t, n)
 }.
 
 fileGraph(t, n) = {
-    file = lookup(t::target, n, ()).
+    file = fileTarget(t, lookup(t::target, n, ())).
     facts = [c for c in children(t, file) if kind(t, c) == "Fact"].
-    whole = !has(t, children(t, file), ["NamedGraph"]) & count(
-        [m for f in facts for m in below(t, f) if !stated(t, m) & m != f]
-    ) == 0.
-    if(whole, term("graph", [list(triplesFrom(t, file, facts))]), expr(t, n))
+    blocks = [c for c in children(t, file) if kind(t, c) == "NamedGraph"].
+    rows(b) = children(t, children(t, b)[1]).
+    label(b) = lookup(t::iri, children(t, b)[0], "").
+    valid(b) = if(count(children(t, b)) == 2, label(b) != "", false).
+    whole(fs) = count([m for f in fs for m in below(t, f) if !stated(t, m) & m != f]) == 0.
+    if {
+        !whole(facts) => expr(t, n);
+        count(blocks) == 0 => term("graph", [list(triplesFrom(t, file, facts))]);
+        count([b for b in blocks if !valid(b)]) > 0 => expr(t, n);
+        count([b for b in blocks if !whole(rows(b))]) > 0 => expr(t, n);
+        else => {
+            named = [pair(iriTerm(label(b)), list(triplesFrom(t, file, rows(b)))) for b in blocks].
+            term("dataset", [concat("⟨", list(triplesFrom(t, file, facts)), ", ", list(named), "⟩")])
+        }
+    }
 }.
 
 triplesFrom(t, g, stated_) = {
@@ -304,13 +363,40 @@ triplesFrom(t, g, stated_) = {
 
 rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
 
-# A pattern without types in its signature and with nothing but facts in it.
+# Retain linked class, primitive and alias promises separately from the facts.
+classHint(t, output) = {
+    parts = children(t, output).
+    if(count(parts) != 1, "", {
+        a = parts[0].
+        ts = children(t, a).
+        if(kind(t, a) != "Annotation" | count(ts) != 1, "", {
+            ty = ts[0].
+            if(
+                kind(t, ty) == "Reference" & count(children(t, ty)) == 0 &
+                (lookup(t::iri, ty, "") != "" | lookup(t::target, ty, ()) != ()),
+                name(t, ty),
+                ""
+            )
+        })
+    })
+}.
+
+# A pattern with a body of facts and optional output promises.
 patternOf(t, n) = {
     parts = children(t, n).
     outputs = [p for p in parts if kind(t, p) == "Output"].
     facts = [p for p in parts if kind(t, p) != "Output"].
-    typed = count([p for p in outputs if count(children(t, p)) > 0]) > 0.
-    port(m) = if(kind(t, m) == "Literal", term("term", [dataTerm(t, m)]), name(t, m)).
+    typed = [p for p in outputs if count(children(t, p)) > 0].
+    port(m) = if {
+        kind(t, m) == "Literal" => term("term", [dataTerm(t, m)]);
+        kind(t, m) == "Triple" => {
+            refs = [lookup(t::iri, x, "") for x in children(t, m)].
+            term("term", [term("quoted", [iriTerm(refs[0]), string(refs[1]), iriTerm(refs[2])])])
+        };
+        starts(text(t, m), "\\$") =>
+            term("other", [string("Capture"), string(""), list([name(t, m)])]);
+        else => name(t, m)
+    }.
     tupled(s, p, o) = term("tuple", [list([s, p, o])]).
     fields(s, f) = flatten(
         [
@@ -342,25 +428,56 @@ patternOf(t, n) = {
         )
     }.
     if(
-        typed | count([f for f in facts if !plainFact(t, f)]) > 0,
+        count([p for p in typed if classHint(t, p) == ""]) > 0 |
+        count([f for f in facts if !plainFact(t, f)]) > 0,
         other(t, n),
-        term(
-            "pattern",
-            [list([string(text(t, p)) for p in outputs]), list(flatten(map(fact, facts)))]
-        )
+        {
+            body = term(
+                "pattern",
+                [list([string(declared(t, p)) for p in outputs]), list(flatten(map(fact, facts)))]
+            ).
+            hints = [
+                term("tuple", [list([
+                    term("str", [string(declared(t, p))]), classHint(t, p),
+                    term("int", [number(t, children(t, children(t, p)[0])[0])])
+                ])])
+                for p in typed
+            ].
+            if(
+                count(typed) == 0, body,
+                term("other", [string("Promised"), string(""), list(concat([body], hints))])
+            )
+        }
     )
 }.
 
-# Whether a fact of a pattern has only names, variables and literals in it.
+# An embedded constant must have three statically linked IRIs.
+quotedIris(t, n) = kind(t, n) == "Triple" & count(children(t, n)) == 3 & count(
+    [
+        x for x in children(t, n)
+        if kind(t, x) == "Reference" & count(children(t, x)) == 0 & lookup(t::iri, x, "") != ""
+    ]
+) == 3.
+
+# Whether a pattern uses only supported terms.
 plainFact(t, f) = kind(t, f) == "Fact" & count(
     [
         m for m in below(t, f) if if(
             kind(t, m) == "Reference",
             lookup(t::iri, m, "") == "" & lookup(t::target, m, ()) == () & !starts(text(t, m), "\\?"),
-            !(kind(t, m) in ["Fact", "Fields", "Field", "Literal"])
+            !(kind(t, m) in ["Fact", "Fields", "Field", "Literal"]) & !quotedIris(t, m)
         )
     ]
 ) == 0.
+
+fileMember(t, file, path) = {
+    public = [
+        d for d in children(t, file) if kind(t, d) == "Definition" & lookup(t::public, d, ()) != ()
+    ].
+    fields = [declared(t, d) for d in public].
+    names = [pair(string(fields[i]), number(t, public[i])) for i in sortOrder(fields)].
+    members(t, term("exports", ["[]", list(names)]), path)
+}.
 
 name(t, n) = {
     target = lookup(t::target, n, ()).
@@ -369,11 +486,17 @@ name(t, n) = {
     if {
         iri != "" => term("iri", [string(iri)]);
         target == () => unresolved(t, n);
-        kind(t, target) == "" => members(term("std", [string(spelling(target))]), path);
+        kind(t, target) == "" => plainMembers(term("std", [string(spelling(target))]), path);
         # A link to a file is the module itself.
         kind(t, target) == "Root" & path == "" => term("std", [string("urn:ebo:module")]);
-        kind(t, target) == "Root" => other(t, n);
+        path != "" & fileTarget(t, target) != () => fileMember(t, fileTarget(t, target), path);
+        kind(t, n) == "Lookup" & path == "" & count(children(t, n)) == 1 &
+        !has(t, children(t, n), ["Literal"]) => term("other", [
+            string("Computed"), string(""),
+            list(concat([term("name", [number(t, target)])], exprs(t, children(t, n))))
+        ]);
         else => members(
+            t,
             term(
                 "name",
                 [number(t, target), concat("/- ", declared(t, target), " -/")]
@@ -387,7 +510,9 @@ unresolved(t, n) = {
     parts = children(t, n).
     k = kind(t, n).
     if {
-        k == "Select" & count(parts) == 1 => members(expr(t, parts[0]), text(t, n));
+        k == "Reference" & count(parts) == 0 & t::implicitMath & text(t, n) == "i" =>
+            term("std", [string("urn:ebo:implicit:imaginary")]);
+        k == "Select" & count(parts) == 1 => members(t, expr(t, parts[0]), text(t, n));
         k == "Reference" & starts(text(t, n), "\\?") => term("variable", [string(text(t, n))]);
         else => other(t, n)
     }
@@ -413,9 +538,53 @@ call(t, n) = {
     named = has(t, args, ["NamedArgument"]).
     ordered = if(named & !standard, inOrder(t, target, args), args).
     if {
+        count(args) == 1 & has(t, args, ["Spread"]) => {
+            names = if(
+                target == () | standard,
+                [],
+                if(kind(t, target) == "Definition", parameterNames(t, target), [])
+            ).
+            values = children(t, args[0]).
+            if(
+                count(names) > 0 & lookup(t::member, head, "") == "" & count(values) == 1,
+                term("spreadCall", [expr(t, head), list(map(string, names)), expr(t, values[0])]),
+                other(t, n)
+            )
+        };
         has(t, args, ["Spread"]) | count(ordered) < count(args) => other(t, n);
         named & standard => options(t, spelling(target), args);
         choice => term("ite", exprs(t, args));
+        standard & count(ordered) == 2 & if(
+            standard, spelling(target) == "urn:ebo:std:collections#applyDelta", false
+        ) => term("other", [string("ApplyPatch"), string(""), list(exprs(t, ordered))]);
+        if(standard & count(ordered) == 2,
+            spelling(target) == "urn:ebo:std:rdf#materialize" &
+            kind(t, ordered[1]) == "Reference" &
+            text(t, ordered[1]) in ["none", "subclass", "rdfs", "rdfsClosure", "owlRL"], false
+        ) => term("call", [
+            term("std", [string("urn:ebo:std:rdf#snapshot(infer)")]),
+            list([given(t, spelling(target), ordered[0]),
+                term("str", [string(concat("infer:", text(t, ordered[1])))])])
+        ]);
+        if(standard & count(ordered) == 3,
+            spelling(target) == "urn:ebo:std:rdf#equivalent" &
+            kind(t, ordered[2]) == "Reference" & text(t, ordered[2]) == "simpleEntailment", false
+        ) => term("other", [
+            string("SimpleEntailment"), string(""),
+            list([given(t, spelling(target), ordered[0]), given(t, spelling(target), ordered[1])])
+        ]);
+        standard & count(ordered) == 1 & if(
+            standard, spelling(target) == "urn:ebo:std:logic#reflect", false
+        ) => term("other", [
+            string("ReflectRules"), string(""),
+            list([term("int", [number(t, n)]), given(t, spelling(target), ordered[0])])
+        ]);
+        standard & count(ordered) == 2 & if(
+            standard, spelling(target) == "urn:ebo:std:relations#subjects", false
+        ) => term("other", [
+            string("Subjects"), string(""),
+            list(concat([term("int", [number(t, n)])], [given(t, spelling(target), a) for a in ordered]))
+        ]);
         standard => term(
             "call",
             [expr(t, head), list([given(t, spelling(target), a) for a in ordered])]
@@ -442,18 +611,23 @@ options(t, f, args) = {
     term("call", [term("std", [string(head)]), list(concat(first, last))])
 }.
 
-# Named arguments in the order of the parameters, or nothing if one is missing.
-inOrder(t, target, args) = {
+# The first parameter group of a linked definition.
+parameterNames(t, target) = {
     groups = if(
         target == (),
         [],
         [c for c in children(t, target) if kind(t, c) == "Parameters"]
     ).
-    names = if(
+    if(
         count(groups) > 0,
         [declared(t, p) for p in children(t, groups[0])],
         []
-    ).
+    )
+}.
+
+# Named arguments in the order of the parameters, or nothing if one is missing.
+inOrder(t, target, args) = {
+    names = parameterNames(t, target).
     given(i, name) = [
         if(
             kind(t, args[k]) == "NamedArgument",
@@ -525,11 +699,18 @@ block(t, n) = {
     quiet = ["ResultExpr", "Definition", "Destructure", "Open", "Namespace"].
     plain = count([p for p in parts if !(kind(t, p) in quiet)]) == 0.
     defs = [pair(number(t, d), definition(t, d)) for d in definitions].
-    if(
-        count(results) == 1 & plain,
-        term("block", [list(defs), expr(t, children(t, results[0])[0])]),
-        other(t, n)
-    )
+    # An exported binding is lazy. Preserve its declaration and lexical scope.
+    public = [d for d in definitions if lookup(t::public, d, ()) != ()].
+    fields = [declared(t, d) for d in public].
+    names = [pair(string(fields[i]), number(t, public[i])) for i in sortOrder(fields)].
+    if {
+        count(results) == 1 & plain => term(
+            "block",
+            [list(defs), expr(t, children(t, results[0])[0])]
+        );
+        count(results) == 0 & plain & count(public) > 0 => term("exports", [list(defs), list(names)]);
+        else => other(t, n)
+    }
 }.
 
 # The body of a definition, as a function if it has parameters.
@@ -581,7 +762,17 @@ expr(t, n) = {
         k == "Literal" => literal(t, n);
         k in ["Reference", "Select", "Lookup"] => name(t, n);
         k == "Call" => call(t, n);
-        k == "Index" & count(parts) == 2 => term("index", exprs(t, parts));
+        k == "Index" & count(parts) == 2 => term(
+            "index",
+            [
+                if(
+                    lookup(t::iri, parts[1], "") != "" & isFile(t, parts[0]),
+                    fileGraph(t, parts[0]),
+                    expr(t, parts[0])
+                ),
+                expr(t, parts[1])
+            ]
+        );
         k == "Index" & count(parts) > 2 => term(
             "items",
             [
@@ -599,6 +790,18 @@ expr(t, n) = {
         k == "Tuple" => items(t, n, "tuple");
         k == "Record" => record(t, n);
         k == "Graph" => graphOf(t, n);
+        k == "Projection" => {
+            base = if(count(t::bases) == 1, t::bases[0], "").
+            term("other", [
+                string(k), string(text(t, n)),
+                list(concat([term("str", [string(base)])], exprs(t, parts)))
+            ])
+        };
+        k == "ShapeField" & count(parts) > 0 => {
+            base = if(count(t::bases) == 1, t::bases[0], "").
+            meta = [term("str", [string(text(t, parts[0]))]), term("str", [string(base)])].
+            term("other", [string(k), string(text(t, n)), list(concat(meta, exprs(t, parts)))])
+        };
         k == "Pattern" => patternOf(t, n);
         else => other(t, n)
     }

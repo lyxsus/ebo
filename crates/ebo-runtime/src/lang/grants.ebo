@@ -5,7 +5,7 @@
 ...std::text.
 ...std::json.
 ...std::encoding.
-{ try, part, isText } = src::steps.
+{ try, part, has, same, isText } = src::steps.
 
 LIMIT = 8388608.
 
@@ -69,9 +69,18 @@ regular(g, kind) = if {
 
 bytes(g, found) = if(found::whole, answer(g, found::bytes), refuse(g, "binary limit")).
 
+# A grant key can be an alias. Only expose a URL already known to the caller.
+pub boundPage(request) = same(part(request, "kind"), "Page") & has(request, "expectedUrl").
+
+pub pageMatches(request, target, url) = url::exact
+    & (url::scheme == "http" | url::scheme == "https")
+    & url::user == "" & !url::password & same(part(request, "expectedUrl"), target).
+
 address(g, url) = if {
     url::scheme != "http" & url::scheme != "https" | url::user != "" | url::password =>
         refuse(g, "expected HTTP(S) resource without credentials");
+    boundPage(g::request) & !pageMatches(g::request, g::target, url) =>
+        refuse(g, "Page URL mismatch");
     g::request::kind == "Post" => step("size", g::request::text, g, post);
     else => fetch(g, null())
 }.
@@ -85,11 +94,13 @@ fetch(g, body) = step(
     fetched
 ).
 
-fetched(g, response) = if(
-    response::status < 200 | response::status >= 300 | response::status == 206,
-    refuse(g, "expected HTTP 200"),
-    received(g, response)
-).
+fetched(g, response) = if {
+    response::status < 200 | response::status >= 300 | response::status == 206 =>
+        refuse(g, "expected HTTP 200");
+    !boundPage(g::request) => received(g, response);
+    response::effectiveUrl != g::target => refuse(g, "Page URL mismatch");
+    else => received((...g, effectiveUrl: response::effectiveUrl), response)
+}.
 
 # A text of a file or a response.
 received(g, found) = {
@@ -116,11 +127,11 @@ dataset(g, counts) = answer(
     (source: g::source, graphs: counts::graphs, quads: counts::quads)
 ).
 
-selected(g, found) = if(
-    found::whole,
-    answer(g, found::texts),
-    refuse(g, "page projection limit")
-).
+selected(g, found) = if {
+    !found::whole => refuse(g, "page projection limit");
+    has(g, "effectiveUrl") => answer(g, (effectiveUrl: g::effectiveUrl, texts: found::texts));
+    else => answer(g, found::texts)
+}.
 
 create(g, size) = if(
     size > LIMIT,

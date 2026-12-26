@@ -1,0 +1,39 @@
+...std::types.
+...std::math.
+...std::nn.
+...std::tensor.
+# --- Width and signedness are checked on every cell.
+Int8[0, 127] + 1.
+# ---
+UInt8[1, 0] - 1.
+# ---
+Int8[100] * Int8[100].
+# ---
+UInt64[18446744073709551615] * UInt64[18446744073709551615].
+# ---
+-Int8[-128].
+# ---
+-UInt8[1].
+# --- A packed vector is readable but arithmetic cannot write it.
+UInt2[1] + 1.
+# ---
+transpose(UInt2[[1, 2]]).
+# --- Only the one-argument matrix operation is defined.
+transpose(Int8[[[0]]]).
+# ---
+sum(Int64[9223372036854775807, 1]).
+# ---
+sum(Int64[-9223372036854775808, -1]).
+# ---
+argmax(Int8[[1, 2]]).
+# ---
+argmax(reshape(Int8[[]], [0])).
+# --- Zero elements cannot hide overflowing strides.
+sum(reshape(Int8[[]], [2147483648, 0, 4294967296])).
+# ---
+sum(reshape(Int8[[]], [0, 4294967296, 4294967296])).
+# --- Materializing a tensor counts every list, even when there are no cells.
+toList(reshape(Int8[[]] + 1, [1024, 1024, 0])).
+# ---
+...std::collections.
+count(toList(reshape(Int8[1] + 1, [1 for i in arange(129)]))).

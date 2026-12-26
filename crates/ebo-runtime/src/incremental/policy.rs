@@ -1,16 +1,20 @@
 //! Split a policy at positive inputs. A column carried by *every* operator is
 //! a safe partition key: no compatible join, blocker or distinct group spans
 //! two different values. With no shared key, use one explicit partition.
+mod nested;
+mod threshold;
 use super::{
-    Changes, Delta, Key, MAX_PROOF_STEPS, PROOF_LIMIT, Plan, Result, Rows, View, err,
+    Changes, Delta, Key, MAX_PROOF_STEPS, PROOF_LIMIT, Plan, Rejection, Result, Rows, View, err,
     positive::Positive,
     proof::{self, Recipe},
 };
 use crate::algebra::{Operation, Operator, Proof, Proofs, Reason, indices, select};
+use rpds::{RedBlackTreeMap, RedBlackTreeSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
+use threshold::Threshold;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Mode {
@@ -92,11 +96,14 @@ impl Builder {
     }
 }
 
-type Buckets = BTreeMap<Key, Rc<BTreeSet<Key>>>;
+// Both levels must share paths. Changing one member must not copy
+// either the entire group catalogue or an entire high-fanout group.
+type Buckets = RedBlackTreeMap<Key, RedBlackTreeSet<Key>>;
 
-struct Inputs {
-    sources: Vec<Positive>,
-    buckets: Vec<Rc<Buckets>>,
+pub(super) struct Inputs {
+    pub(super) sources: Vec<Positive>,
+    nested: BTreeMap<usize, nested::Summary>,
+    buckets: Vec<Buckets>,
 }
 
 impl Inputs {
@@ -108,19 +115,22 @@ impl Inputs {
             if delta.added.is_empty() && delta.removed.is_empty() {
                 continue;
             }
-            let index = Rc::make_mut(index);
             for key in &delta.removed {
                 let group = source.group(key);
-                let bucket = Rc::make_mut(index.get_mut(&group).expect("previous key indexed"));
-                bucket.remove(key);
+                let bucket = index.get_mut(&group).expect("previous key indexed");
+                bucket.remove_mut(key);
                 if bucket.is_empty() {
-                    index.remove(&group);
+                    index.remove_mut(&group);
                 }
                 dirty.insert(group);
             }
             for key in &delta.added {
                 let group = source.group(key);
-                Rc::make_mut(index.entry(group.clone()).or_default()).insert(key.clone());
+                if let Some(bucket) = index.get_mut(&group) {
+                    bucket.insert_mut(key.clone());
+                } else {
+                    index.insert_mut(group.clone(), RedBlackTreeSet::new().insert(key.clone()));
+                }
                 dirty.insert(group);
             }
         }
@@ -168,7 +178,18 @@ impl Node {
             Self::Input(id) => inputs.slice(*id, group),
             Self::Project(input, slots) => eval(input)?.hide(slots),
             Self::AtLeast(input, required, by, distinct) => {
-                eval(input)?.group(*required, by, *distinct)
+                if let Some(group) = group
+                    && let Some(id) = self.direct_input(&inputs.sources)
+                    && let Some((accepted, steps)) =
+                        inputs.accepted(id, group, *required, by, *distinct)
+                {
+                    // Account for the skipped positive input. The threshold
+                    // and its parents still charge each use of the proof.
+                    proof::charge_steps(cost, steps)?;
+                    accepted
+                } else {
+                    eval(input)?.group(*required, by, *distinct)
+                }
             }
             Self::Combine(op, left, right, label) => {
                 let left = eval(left)?;
@@ -201,9 +222,9 @@ struct Partition {
 
 #[derive(Default, Clone)]
 struct Cache {
-    groups: BTreeMap<Key, Rc<Partition>>,
-    keys: BTreeSet<Key>,
-    counts: BTreeMap<Key, usize>,
+    groups: RedBlackTreeMap<Key, Rc<Partition>>,
+    keys: RedBlackTreeSet<Key>,
+    counts: RedBlackTreeMap<Key, usize>,
     size: usize,
     cost: usize,
     incomplete: usize,
@@ -215,7 +236,8 @@ pub(super) struct Policy {
     empty: Rc<Rows<Rc<Recipe>>>,
     pub partition: Vec<String>,
     slots: Vec<usize>,
-    cache: Rc<Cache>,
+    cache: Cache,
+    dense_counts: std::cell::OnceCell<BTreeMap<Key, usize>>,
 }
 
 impl Policy {
@@ -226,7 +248,8 @@ impl Policy {
         };
         let expr = Rc::new(builder.compile(plan, false)?);
         let mut inputs = Inputs {
-            buckets: vec![Rc::default(); builder.inputs.len()],
+            buckets: vec![Buckets::default(); builder.inputs.len()],
+            nested: BTreeMap::new(),
             sources: builder
                 .inputs
                 .into_iter()
@@ -234,6 +257,7 @@ impl Policy {
                 .collect::<Result<_>>()?,
         };
         let dirty = inputs.update();
+        expr.index_nested(&mut inputs);
         let empty = Rc::new(expr.evaluate(&inputs, None, &mut 0)?);
         let mut policy = Self {
             expr,
@@ -241,9 +265,10 @@ impl Policy {
             empty,
             slots: indices(&plan.columns, &builder.partition).map_err(err)?,
             partition: builder.partition,
-            cache: Rc::default(),
+            cache: Cache::default(),
+            dense_counts: Default::default(),
         };
-        policy.refresh(dirty, by, changes)?;
+        policy.refresh(None, dirty, by, changes)?;
         Ok(policy)
     }
 
@@ -254,14 +279,16 @@ impl Policy {
         by: &[usize],
         changes: &mut Changes,
     ) -> Result<Self> {
+        let sources = self
+            .inputs
+            .sources
+            .iter()
+            .map(|s| s.advance(view.clone(), delta))
+            .collect::<Result<Vec<_>>>()?;
         let mut inputs = Inputs {
             buckets: self.inputs.buckets.clone(),
-            sources: self
-                .inputs
-                .sources
-                .iter()
-                .map(|s| s.advance(view.clone(), delta))
-                .collect::<Result<_>>()?,
+            nested: self.inputs.advance_nested(&sources),
+            sources,
         };
         let mut dirty = inputs.update();
         if changes.completeness_changed {
@@ -274,18 +301,54 @@ impl Policy {
             partition: self.partition.clone(),
             slots: self.slots.clone(),
             cache: self.cache.clone(),
+            dense_counts: Default::default(),
         };
-        next.refresh(dirty, by, changes)?;
+        next.refresh(Some(&self.inputs), dirty, by, changes)?;
         Ok(next)
     }
 
-    fn refresh(&mut self, dirty: BTreeSet<Key>, by: &[usize], changes: &mut Changes) -> Result<()> {
+    fn refresh(
+        &mut self,
+        previous: Option<&Inputs>,
+        dirty: BTreeSet<Key>,
+        by: &[usize],
+        changes: &mut Changes,
+    ) -> Result<()> {
+        if let Some(count) = Threshold::new(&self.expr, &self.inputs) {
+            count.update(previous, dirty, changes)?;
+            self.cache.size = self.cache.size - changes.removed.len() + changes.added.len();
+        } else {
+            self.refresh_partitions(dirty, changes)?;
+        }
+        let cache = &mut self.cache;
+        for key in &changes.removed {
+            cache.keys.remove_mut(key);
+            let group = select(key, by);
+            let count = cache.counts.get_mut(&group).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                cache.counts.remove_mut(&group);
+            }
+        }
+        for key in &changes.added {
+            cache.keys.insert_mut(key.clone());
+            let group = select(key, by);
+            if let Some(count) = cache.counts.get_mut(&group) {
+                *count += 1;
+            } else {
+                cache.counts.insert_mut(group, 1);
+            }
+        }
+        Ok(())
+    }
+
+    fn refresh_partitions(&mut self, dirty: BTreeSet<Key>, changes: &mut Changes) -> Result<()> {
         changes.partitions_evaluated = dirty.len();
-        changes.partitions_reused = self.cache.groups.len();
+        changes.partitions_reused = self.cache.groups.size();
         if dirty.is_empty() {
             return Ok(());
         }
-        let cache = Rc::make_mut(&mut self.cache);
+        let cache = &mut self.cache;
         for group in &dirty {
             if let Some(old) = cache.groups.get(group) {
                 changes.partitions_reused -= 1;
@@ -294,8 +357,8 @@ impl Policy {
             }
         }
         for group in dirty {
-            let previous = cache.groups.remove(&group);
-            let before = previous.as_ref().map_or(&*self.empty, |v| &v.output);
+            let previous = cache.groups.get(&group);
+            let before = previous.map_or(&*self.empty, |v| &v.output);
             let mut cost = 0;
             let output = self.expr.evaluate(&self.inputs, Some(&group), &mut cost)?;
             cache.cost += cost;
@@ -303,7 +366,7 @@ impl Policy {
                 return Err(err(PROOF_LIMIT));
             }
             cache.incomplete += unresolved(&output);
-            compare(before, &output, &self.inputs.sources, changes);
+            compare(before, &output, &self.inputs, changes);
             cache.size -= before.witness_count();
             cache.size += output.witness_count();
             if self
@@ -314,63 +377,55 @@ impl Policy {
             {
                 cache
                     .groups
-                    .insert(group, Rc::new(Partition { output, cost }));
+                    .insert_mut(group, Rc::new(Partition { output, cost }));
+            } else {
+                cache.groups.remove_mut(&group);
             }
-        }
-        for key in &changes.removed {
-            cache.keys.remove(key);
-            let group = select(key, by);
-            let count = cache.counts.get_mut(&group).unwrap();
-            *count -= 1;
-            if *count == 0 {
-                cache.counts.remove(&group);
-            }
-        }
-        for key in &changes.added {
-            cache.keys.insert(key.clone());
-            *cache.counts.entry(select(key, by)).or_default() += 1;
         }
         Ok(())
     }
     pub fn rows(&self, key: Option<&Key>) -> Rows {
-        let mut out = proof::empty(&self.empty, &self.inputs.sources);
+        let mut out = proof::empty(&self.empty, &self.inputs);
+        if let Some(count) = Threshold::new(&self.expr, &self.inputs) {
+            count.materialize(&mut out, key);
+            return out;
+        }
         let mut keys = BTreeMap::new();
         if let Some(key) = key {
             let group = select(key, &self.slots);
             if let Some(part) = self.cache.groups.get(&group) {
-                proof::extend(
-                    &mut out,
-                    &mut keys,
-                    &part.output,
-                    &self.inputs.sources,
-                    Some(key),
-                );
+                proof::extend(&mut out, &mut keys, &part.output, &self.inputs, Some(key));
             }
         } else {
             for part in self.cache.groups.values() {
-                proof::extend(
-                    &mut out,
-                    &mut keys,
-                    &part.output,
-                    &self.inputs.sources,
-                    None,
-                );
+                proof::extend(&mut out, &mut keys, &part.output, &self.inputs, None);
             }
         }
         out.keys = keys.into();
         out
     }
-    pub fn rejected(&self) -> impl Iterator<Item = (&Key, &Reason<Rc<Recipe>>)> {
+    pub fn rejections(&self) -> BTreeMap<&Key, Rejection<'_>> {
+        if let Some(count) = Threshold::new(&self.expr, &self.inputs) {
+            return count.rejections();
+        }
         self.cache
             .groups
             .values()
             .flat_map(|part| part.output.rejected.iter())
+            .map(|(key, reason)| (key, reason.into()))
+            .collect()
     }
     pub fn keys(&self) -> impl ExactSizeIterator<Item = &Key> {
         self.cache.keys.iter()
     }
     pub fn counts(&self) -> &BTreeMap<Key, usize> {
-        &self.cache.counts
+        self.dense_counts.get_or_init(|| {
+            self.cache
+                .counts
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect()
+        })
     }
     pub fn size(&self) -> usize {
         self.cache.size
@@ -387,12 +442,7 @@ fn unresolved(rows: &Rows<Rc<Recipe>>) -> usize {
     rows.rejected.values().filter(|r| r.incomplete()).count()
 }
 
-fn compare(
-    old: &Rows<Rc<Recipe>>,
-    new: &Rows<Rc<Recipe>>,
-    inputs: &[Positive],
-    delta: &mut Changes,
-) {
+fn compare(old: &Rows<Rc<Recipe>>, new: &Rows<Rc<Recipe>>, inputs: &Inputs, delta: &mut Changes) {
     for (key, before) in &old.keys {
         let key = key.to_vec();
         if !new.keys.contains_key(&key) {

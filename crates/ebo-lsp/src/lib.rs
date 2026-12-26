@@ -326,7 +326,7 @@ impl Session {
                 ebo_modules::Source::new(uri.as_str(), file.source()).with_tree(file.parse.clone()),
                 false,
             ) {
-                let analysis = ebo_runtime::static_check::analyze(&p);
+                let analysis = ebo_runtime::static_check::analyze_types(&p);
                 for (id, sort) in analysis.bindings {
                     let b = p.binding(id);
                     if b.owner == 0
@@ -334,7 +334,12 @@ impl Session {
                         && b.kind == ebo_modules::KindOfBinding::Value
                     {
                         let end = range(file, b.name.text_range()).end;
-                        values.push(json!([end, sort.to_string()]))
+                        let ty = analysis
+                            .schemes
+                            .get(&id)
+                            .and_then(|s| s.as_deref().ok())
+                            .unwrap_or(sort);
+                        values.push(json!([end, ty]))
                     }
                 }
                 for call in analysis.host_calls {

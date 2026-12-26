@@ -788,6 +788,9 @@ impl Engine<'_> {
                 if name == "at"
                     && values.len() == 2
                     && matches!(values[0], Value::List(_) | Value::Tuple(_))
+                    // Keep a symbolic list index in the expression until
+                    // reduction supplies its value. Tuples are concrete.
+                    && !matches!((&values[0], &values[1]), (Value::List(_), Value::Residual(_)))
                 {
                     return super::binary::index(&values[0], &values[1])
                         .map_err(|e| self.error(env, node, "K001", e));

@@ -62,27 +62,56 @@ impl Equivalent<Name> for Lookup<'_> {
 }
 
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Names(IndexSet<Name>);
+pub(crate) struct Names {
+    // Dense for an initial load. Editing copies only roots, including this Arc.
+    base: Arc<IndexSet<Name>>,
+    extra: rpds::VectorSync<Name>,
+    ids: rpds::HashTrieMapSync<Name, u32>,
+}
 
 impl Names {
     pub fn find(&self, term: TermRef<'_>) -> Option<u32> {
-        self.0.get_index_of(&Lookup(term)).map(|i| i as u32)
-    }
-    pub fn add(&mut self, name: Name) -> u32 {
-        u32::try_from(self.0.insert_full(name).0).expect("fewer than 2^32 names")
-    }
-    /// Allocate the term only if it is new.
-    pub fn intern(&mut self, term: Term) -> u32 {
-        match self.find(term.as_ref()) {
-            Some(id) => id,
-            None => self.add(term.into()),
+        if let Some(i) = self.base.get_index_of(&Lookup(term)) {
+            return Some(i as u32);
         }
+        if self.ids.is_empty() {
+            return None;
+        }
+        self.ids.get(&Name::from(term.into_owned())).copied()
+    }
+
+    // Interpreting a delta can introduce terms absent from the initial graph.
+    pub fn add(&mut self, name: Name) -> u32 {
+        if let Some(i) = self.base.get_index_of(&name) {
+            return i as u32;
+        }
+        if let Some(i) = self.ids.get(&name) {
+            return *i;
+        }
+        let id = u32::try_from(self.len()).expect("fewer than 2^32 names");
+        self.extra.push_back_mut(name.clone());
+        self.ids.insert_mut(name, id);
+        id
+    }
+    /// Only used when constructing a new graph, before any revisions.
+    pub fn intern(&mut self, term: Term) -> u32 {
+        debug_assert!(self.extra.is_empty());
+        if let Some(id) = self.find(term.as_ref()) {
+            return id;
+        }
+        let base = Arc::get_mut(&mut self.base).expect("initial graph");
+        u32::try_from(base.insert_full(term.into()).0).expect("fewer than 2^32 names")
     }
     pub fn get(&self, id: u32) -> &Name {
-        &self.0[id as usize]
+        let id = id as usize;
+        if id < self.base.len() {
+            &self.base[id]
+        } else {
+            &self.extra[id - self.base.len()]
+        }
     }
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.base.len() + self.extra.len()
     }
 }
 

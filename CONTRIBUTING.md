@@ -1,7 +1,7 @@
 # Contributing to Ebo
 
 Start with the [playground](https://lyxsus.github.io/ebo/playground.html)
-or run `cargo run --locked -- check examples/review.ebo` with stable Rust.
+or run `cargo run --locked -- check examples/review.ebo` with Rust 1.97 or newer.
 For a bug report, include the smallest public input you can share, the exact
 command, expected and observed output, commit, OS and `rustc -Vv`. Remove
 credentials and private datasets. For a compiler change, add a regression
@@ -25,9 +25,64 @@ the workspace version and an official release may attach the tested artifacts.
 An untagged website build is labelled development; it records the source commit
 in `version.json`. Do not retag or present an unverified build as a release.
 
+## Package native tools
+
+The manual [Native distributions workflow](.github/workflows/installers.yml)
+targets Linux and macOS. It has read-only repository access.
+The locked default CLI dependencies require at least Rust 1.97.0. The workflow
+uses Rust 1.97.1. To match it locally, use a Git checkout, rustup, Python 3.12+ and a C compiler
+available as `cc`. On macOS, install the command line developer tools.
+On GNU/Linux, include a linker, development headers and GNU binutils
+for `readelf` and `nm`.
+Run at the repository root and choose a new output directory for each attempt.
+
+```sh
+python -m unittest discover -s scripts -p test_package_native.py -v
+rustup toolchain install 1.97.1 --profile minimal --no-self-update
+export RUSTUP_TOOLCHAIN=1.97.1
+python scripts/test_native_paths.py -v
+sh scripts/build_native.sh
+python scripts/package_native.py --check-paths --out target/native
+python scripts/check_native_archive.py target/native
+```
+
+Use `python3` if needed. The [candidate build](scripts/build_native.sh) uses
+ThinLTO, one codegen unit and remapped paths. Review any existing `RUSTFLAGS`
+and `CARGO_ENCODED_RUSTFLAGS` and use a shell where both are unset.
+The packaging check rejects known local path prefixes in the CLI
+and shared library. For a custom Cargo target directory, pass its native
+`release` subdirectory via `--build`. Build for the host reported by `rustc -vV`.
+
+The packager stages the platform installer in a temporary directory, adds
+`LICENSE` and `version.json`, then [checks and unpacks the archive](website/guides/install.md#install-a-native-archive).
+It creates a starter project away from the checkout, links the [C example](integration/general/embed.c)
+against the extracted library and runs the cart and README checks with the
+extracted CLI. Only a passing archive and its SHA-256 file reach the output directory.
+
+The workflow downloads each bundle on a fresh runner for the same OS and
+architecture. Only the verifier, packaging helpers and installation guide are
+checked out there. The verifier checks the digest, archive contents, target and
+clean workflow revision before running the guide in a temporary home. It moves
+the installation, compares the five file hashes and permissions with the archive
+and checks both version flags for exact output and empty standard error.
+It runs the starter with only the extracted tools on the search path
+and calls the shared library directly. To repeat the revision check locally,
+pass `--revision "$(git rev-parse HEAD)"` to `check_native_archive.py` for a
+clean build.
+
+Use the [native release checklist](docs/native-release.md) to record the
+exact inputs and verify the archives against independent SHA-256 values.
+
+Local and branch builds include `-dev.<revision>` in the name and `.dirty`
+for a modified checkout. The revision describes the packaging checkout.
+Build from the same clean revision before evaluating a candidate, since an
+older binary can report the same version. A tag dispatch also checks the
+workspace version, checkout commit, tag and working tree. Check the artifact
+on each target platform before considering publication.
+
 ## Compiler and release checks
 
-From the repository root on Linux or macOS, use stable Rust, Python 3.11+
+From the repository root on Linux or macOS, use Rust 1.97 or newer, Python 3.11+
 and a fresh temporary directory. Keep the checkout and toolchain fixed.
 
 ```sh

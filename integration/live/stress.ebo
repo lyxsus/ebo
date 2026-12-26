@@ -1,0 +1,34 @@
+# A second tag changes the evidence for a task without changing membership.
+...std::prelude.
+...std::rdf::prelude.
+live = std::live.
+:: = <urn:tasks:>.
+source = snapshot(graph {}, incremental: true).
+items = pattern(?task) { ?task tag ?value. }.
+changes = live::subscribe(source, items, (maxBytes: 4096)).
+report(n, e) = {
+    keys = concat(e::added, concat(e::removed, e::evidence)).
+    id = termInfo(keys[0][0])::value.
+    require(id != "urn:reject", (
+        state: n + 1,
+        output: [n + 1, e::previous, e::revision, id,
+            count(e::added), count(e::removed), count(e::evidence),
+            e::insertedWitnesses, e::deletedWitnesses]
+    ), message: "rejected by handler")
+}.
+pub job = live::start(report, changes, (state: 0, maxStateBytes: 32)).
+
+# A composed alternative with the same observable contract and limits.
+projectChange(e) = {
+    keys = concat(e::added, concat(e::removed, e::evidence)).
+    (previous: e::previous, revision: e::revision, id: termInfo(keys[0][0])::value,
+        added: count(e::added), removed: count(e::removed), evidence: count(e::evidence),
+        inserted: e::insertedWitnesses, deleted: e::deletedWitnesses)
+}.
+validateChange(c) = require(c::id != "urn:reject", [
+    c::previous, c::revision, c::id, c::added, c::removed, c::evidence, c::inserted, c::deleted
+], message: "rejected by handler").
+record(n, row) = (state: n + 1, output: concat([n + 1], row)).
+projected = live::map(projectChange, changes).
+validated = live::map(validateChange, projected).
+pub pipeline = live::start(record, validated, (state: 0, maxStateBytes: 32)).

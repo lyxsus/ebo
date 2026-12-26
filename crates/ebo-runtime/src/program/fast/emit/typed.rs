@@ -432,10 +432,10 @@ impl Slot {
         state: &mut Value,
         i: i64,
         steps: i64,
-    ) -> i64 {
+    ) -> Result<i64, String> {
         let slot = self.current();
         let Some(Some(unit)) = slot.unit.get() else {
-            return i;
+            return Ok(i);
         };
         let ready = slot.misses.get() < MISSES && unit.parts.parameters.len() == 2;
         // The evaluator checks each answer against its declared type.
@@ -444,7 +444,7 @@ impl Slot {
             checks.is_some_and(|checks| check.unreported(checks))
         });
         if !ready || !checked || unit.enter(run, home).is_none() {
-            return i;
+            return Ok(i);
         }
         // A number stays a word from one step to the next.
         let mut number = None;
@@ -455,9 +455,15 @@ impl Slot {
         };
         let kept = !unit.parts.answer.held() && unit.parts.parameters[0] == unit.parts.answer;
         for i in i..steps {
+            // The compiled step itself can be too short to reach a checkpoint.
+            if i & 1023 == 0
+                && let Some(message) = crate::memory::exceeded()
+            {
+                return Err(message);
+            }
             let step = Value::Integer(i);
             let [first, second] = unit.parts.parameters[..] else {
-                return i;
+                return Ok(i);
             };
             let words = (
                 number.or_else(|| unit.argument(0, first, state, &slot.misses)),
@@ -465,24 +471,24 @@ impl Slot {
             );
             let (Some(first), Some(second)) = words else {
                 finish(number, state);
-                return i;
+                return Ok(i);
             };
             let words = [first, second];
             if kept {
                 let Some(next) = unit.start(run, &words, &slot.misses, Some) else {
                     finish(number, state);
-                    return i;
+                    return Ok(i);
                 };
                 number = Some(next);
                 continue;
             }
             let Some(next) = unit.start(run, &words, &slot.misses, |n| unit.value(n)) else {
-                return i;
+                return Ok(i);
             };
             *state = next;
         }
         finish(number, state);
-        steps
+        Ok(steps)
     }
 
     #[cold]
@@ -2092,6 +2098,23 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.b.inst_results(call)[0]
     }
 
+    // Numeric loops can run without allocating or returning to Run::run.
+    // At a checkpoint, use the existing miss path to report a source error.
+    fn checkpoint(&mut self, completed: Ssa) {
+        extern "C" fn running() -> i64 {
+            i64::from(crate::memory::exceeded().is_none())
+        }
+        let low = self.b.ins().band_imm_u(completed, 1023);
+        let due = self.is(low, 0);
+        let poll = self.b.create_block();
+        let next = self.b.create_block();
+        self.b.ins().brif(due, poll, &[], next, &[]);
+        self.b.switch_to_block(poll);
+        let ok = self.answer(running as *const c_void, &[]);
+        self.b.ins().brif(ok, next, &[], self.miss, &[]);
+        self.b.switch_to_block(next);
+    }
+
     fn place(&mut self, at: usize) -> Variable {
         let b = &mut self.b;
         *self
@@ -2611,6 +2634,7 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.trim(mark, None);
         let n = self.b.use_var(i);
         let n = self.b.ins().iadd_imm_u(n, 1);
+        self.checkpoint(n);
         self.b.def_var(i, n);
         let v = self.b.use_var(item);
         let v = match source {
@@ -2714,6 +2738,7 @@ impl Typed<'_, '_, '_, '_, '_> {
                 let fits = self.b.ins().icmp(IntCC::UnsignedLessThan, jumps, limit);
                 self.require(fits);
                 let jumps = self.b.ins().iadd_imm_u(jumps, 1);
+                self.checkpoint(jumps);
                 self.b.def_var(self.jumps, jumps);
                 self.go(self.again);
             }
@@ -3078,6 +3103,7 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.b.def_var(state, v);
         self.trim(mark, sorts[0].held().then_some(state));
         let n = self.b.ins().iadd_imm_u(n, 1);
+        self.checkpoint(n);
         self.b.def_var(i, n);
         self.go(next);
         self.b.switch_to_block(done);

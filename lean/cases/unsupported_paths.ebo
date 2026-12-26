@@ -1,0 +1,9 @@
+# A snapshot may be open. No endpoint is insufficient to certify absence.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo tag "a". }.
+# --- Missing data in an open graph cannot settle uniqueness.
+unique(snapshot(g)[::bo]::age).
+# --- A fallback cannot establish the absence of a fact either.
+otherwise(snapshot(g)[::bo]::age, 42).

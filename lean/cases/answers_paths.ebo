@@ -1,0 +1,10 @@
+# Paths into a graph.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo { name "B"; boss cy; tag "a", "b"; age 3 }. cy name "C". }.
+b = g[::bo].
+# --- One step and two.
+[unique(b::age), unique(b::boss::name), unique(b::boss), count(b::tag)].
+# --- A missing one.
+[otherwise(b::boss::email, "none"), otherwise(g[::zz]::name, "no")].

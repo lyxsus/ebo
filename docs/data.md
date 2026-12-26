@@ -94,6 +94,41 @@ employer. The distinction follows [RDF 1.2 triple terms and reification](https:/
   The reader admits ill-typed lexical forms such as `"abc"^^xsd::integer`.
   Datatype validation is a separate operation.
 
+## Reading a dataset in Ebo
+
+Use `graphEntries(dataset(resource))` from `std::rdf` to discover graph
+names, including empty graphs. The first entry represents the default
+graph. The remaining entries follow the catalogue's first declaration
+order. Each entry carries a selected single graph in `graph`. Pass that
+value to `triples` to read its assertions. A quoted statement contributes
+no extra row.
+
+| Entry `kind` | Entry `name` |
+| --- | --- |
+| `"default"` | null |
+| `"iri"` | The graph IRI |
+| `"blank"` | The scoped RDF term |
+
+Use `termComponents(term)` to inspect a single RDF term. Compare blank
+values directly with `==`, including across a header and a quoted child.
+Their identity belongs to the loaded dataset. A string such as `"_:label"`
+is a literal.
+
+| Term `kind` | Other fields |
+| --- | --- |
+| `"iri"`, `"blank"` | `value` holds the original RDF value |
+| `"literal"` | `lexical` holds the exact decoded text, `datatype` the datatype IRI, `language` the tag or null, and `direction` either `"ltr"`, `"rtl"` or null |
+| `"triple"` | `subject`, `predicate` and `object` are typed RDF values. Apply `termComponents` again to inspect a nested object. |
+
+`graphEntries` accepts at most 16,384 graph headers including the default,
+16,384 assertions and 1 MiB of combined source labels for the selected
+graphs. `termComponents` accepts up to 65,536 bytes of the runtime's RDF
+term encoding and rejects terms beyond the RDF parser's depth limit.
+Exceeding a limit fails the call without returning a partial result.
+Reflected programs also pay fuel for every header and row and for each
+64-byte block of a projected term. Their aggregate transfer limits still
+apply, including a limit of 16,384 headers in each direction.
+
 ## Version and interchange
 
 The exchange profile is `ebo-data/0.2`. Pin it with `--profile ebo-data/0.2`

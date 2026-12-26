@@ -4,6 +4,7 @@ import Ebo.Match
 import Ebo.RuleIr
 import Ebo.Translation
 import Ebo.Backend
+import Ebo.Reactive
 import Ebo.Answers
 import Ebo.Example.Identities
 

@@ -8,7 +8,7 @@ mod saturate;
 use crate::{
     Ground,
     algebra::{Assertion, Origin},
-    graph::{Graph, Support, Terms, Triple},
+    graph::{Graph, Order, Support, Terms, Triple},
     view::Data,
 };
 use ebo_core::Profile;
@@ -141,7 +141,7 @@ pub(crate) struct Input {
 #[derive(Debug)]
 pub(crate) struct Arena {
     terms: Arc<Terms>,
-    rows: Vec<Triple>,
+    rows: Rows,
     /// The first facts are the triples of the input graph in order.
     stated: usize,
     /// The rule of each derived fact and the end of its premises.
@@ -150,7 +150,32 @@ pub(crate) struct Arena {
     pub(crate) supports: Option<Vec<Derivation>>,
     pub(crate) reused: usize,
     input: Input,
-    assertions: OnceCell<Box<[OnceCell<Rc<Assertion>>]>>,
+    assertions: OnceCell<Assertions>,
+}
+
+/// Room for the assertions of a view, made a block at a time.
+type Block = Box<[OnceCell<Rc<Assertion>>]>;
+type Assertions = Box<[OnceCell<Block>]>;
+const BLOCK: usize = 256;
+
+/// The row of each fact. Revisions share all but their edits.
+#[derive(Debug, Default)]
+struct Rows {
+    shared: Arc<Vec<Triple>>,
+    /// The exact same ordering used by the index to number a join result.
+    order: Option<Order>,
+}
+
+impl Rows {
+    fn len(&self) -> usize {
+        self.order.as_ref().map_or(self.shared.len(), Order::len)
+    }
+    fn get(&self, id: usize) -> &Triple {
+        match &self.order {
+            None => &self.shared[id],
+            Some(order) => order.get(&self.shared, id),
+        }
+    }
 }
 
 /// Fact IDs are local to this snapshot. A trace can keep several roots,
@@ -201,7 +226,10 @@ impl Arena {
         Self {
             terms: Arc::default(),
             stated: rows.len(),
-            rows,
+            rows: Rows {
+                shared: Arc::new(rows),
+                ..Rows::default()
+            },
             rules: Vec::new(),
             premises: Vec::new(),
             supports: track.then(Vec::new),
@@ -249,9 +277,39 @@ impl Arena {
         self.rows.len()
     }
 
+    /// A revision without rules shares its fact order with the join index.
+    pub fn revised(
+        &self,
+        data: Rc<Data>,
+        terms: Arc<Terms>,
+        removed: usize,
+        order: &Order,
+    ) -> Self {
+        let rows = Rows {
+            shared: self.rows.shared.clone(),
+            order: Some(order.clone()),
+        };
+        let tracked = self.supports.is_some();
+        Self {
+            terms,
+            stated: rows.len(),
+            reused: if tracked { self.len() - removed } else { 0 },
+            rows,
+            rules: Vec::new(),
+            premises: Vec::new(),
+            supports: tracked.then(Vec::new),
+            input: Input {
+                label: data.source.as_str().into(),
+                data,
+                name: self.input.name.clone(),
+            },
+            assertions: OnceCell::new(),
+        }
+    }
+
     pub fn fact(&self, id: usize) -> Fact<'_> {
         Fact {
-            triple: self.rows[id].map(|term| self.terms.value(term)),
+            triple: self.rows.get(id).map(|term| self.terms.value(term)),
             arena: self,
             id,
         }
@@ -262,11 +320,11 @@ impl Arena {
     }
 
     pub fn term(&self, fact: usize, position: usize) -> &Ground {
-        self.terms.value(self.rows[fact][position])
+        self.terms.value(self.rows.get(fact)[position])
     }
 
     fn derive(&mut self, row: Triple, rule: &'static str, premises: &[usize]) {
-        self.rows.push(row);
+        Arc::make_mut(&mut self.rows.shared).push(row);
         self.premises.extend_from_slice(premises);
         self.rules.push((rule, self.premises.len()));
     }
@@ -282,15 +340,17 @@ impl Arena {
     fn origins(&self, id: usize) -> Vec<Rc<Origin>> {
         let Input { data, name, label } = &self.input;
         let graph = data.dataset.graph(name).expect("selected graph");
-        let row = graph.rows().nth(id).expect("asserted fact");
+        let row = graph.row_at(id).expect("asserted fact");
         data.origins(name, graph, row, label)
     }
 
     fn assertion(&self, id: usize) -> &Rc<Assertion> {
+        let blocks = self.stated.div_ceil(BLOCK);
         let all = self
             .assertions
-            .get_or_init(|| (0..self.stated).map(|_| OnceCell::new()).collect());
-        all[id].get_or_init(|| {
+            .get_or_init(|| (0..blocks).map(|_| OnceCell::new()).collect());
+        let block = all[id / BLOCK].get_or_init(|| (0..BLOCK).map(|_| OnceCell::new()).collect());
+        block[id % BLOCK].get_or_init(|| {
             let origins = self.origins(id);
             Rc::new(Assertion {
                 triple: self.fact(id).triple.map(Ground::clone),
@@ -338,7 +398,7 @@ impl Arena {
                 ),
                 Some((rule, premises)) => format!("{rule} from {premises:?}"),
             };
-            let [s, p, o] = self.rows[id].map(|term| terms.value(term).text());
+            let [s, p, o] = self.rows.get(id).map(|term| terms.value(term).text());
             fault.notes.push(format!("#{id} {s} {p} {o} ({why})"));
         }
         fault.notes.push(format!(

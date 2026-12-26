@@ -1,0 +1,7 @@
+{"status":"ready","revision":0,"output":{"source":"urn:ebo:fixture:m45","query":"urn:ebo:fixture:m45:owners","initial":true,"previous":null,"revision":0,"columns":[{"name":"person","kind":"iri"},{"name":"task","kind":"iri"}],"added":[["urn:tasks:ada","urn:tasks:t1"],["urn:tasks:bo","urn:tasks:t2"]],"removed":[],"evidence":[],"reasons":[],"completenessChanged":false}}
+{"status":"running","revision":0,"stages":["rows","deliver"]}
+{"status":"accepted","revision":1,"output":{"source":"urn:ebo:fixture:m45","query":"urn:ebo:fixture:m45:owners","initial":false,"previous":0,"revision":1,"columns":[{"name":"person","kind":"iri"},{"name":"task","kind":"iri"}],"added":[],"removed":[],"evidence":[["urn:tasks:ada","urn:tasks:t1"]],"reasons":[],"completenessChanged":false}}
+{"status":"idle","revision":2}
+{"status":"accepted","revision":3,"output":{"source":"urn:ebo:fixture:m45","query":"urn:ebo:fixture:m45:owners","initial":false,"previous":2,"revision":3,"columns":[{"name":"person","kind":"iri"},{"name":"task","kind":"iri"}],"added":[],"removed":[["urn:tasks:ada","urn:tasks:t1"]],"evidence":[],"reasons":[],"completenessChanged":false}}
+{"status":"error","revision":3,"error":"stale feed revision","resnapshot":true}
+{"status":"cancelled","revision":3}

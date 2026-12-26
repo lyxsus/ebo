@@ -239,7 +239,7 @@ fn statements(mut loader: Loader, nodes: impl Iterator<Item = Node>) -> Result<D
             _ => unreachable!("checked dataset statement"),
         }
     }
-    dataset.blank_count = loader.blank_count;
+    dataset.blank_count = loader.blank_count.into();
     Ok(dataset)
 }
 

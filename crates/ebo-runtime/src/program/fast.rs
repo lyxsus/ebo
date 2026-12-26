@@ -2008,7 +2008,8 @@ impl Run<'_, '_> {
         checks: bool,
     ) -> Option<Value> {
         self.steps += 1;
-        if self.steps.is_multiple_of(1024)
+        // A prepared call can finish entirely in compiled code.
+        if (self.steps == 1 || self.steps.is_multiple_of(1024))
             && let Some(message) = crate::memory::exceeded()
         {
             return self.stop(body, &at, "M009", message);
@@ -3105,9 +3106,16 @@ impl Run<'_, '_> {
                 while i < steps {
                     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                     if !self.watched && self.unfollowed() {
-                        i = body
-                            .typed
-                            .iterate(self, (body, outer.as_ref()), &mut state, i, steps);
+                        i = match body.typed.iterate(
+                            self,
+                            (body, outer.as_ref()),
+                            &mut state,
+                            i,
+                            steps,
+                        ) {
+                            Ok(next) => next,
+                            Err(message) => return self.fail(at, "M009", message),
+                        };
                         if i == steps {
                             break;
                         }

@@ -2,8 +2,8 @@
 Tensors as Ebo has them: a dtype, a shape and the cells in row-major order.
 
 Ebo separates the two kinds of numbers strictly. A tensor of whole numbers holds
-exact numbers that must fit its dtype, and Ebo has no arithmetic on it. A tensor
-of `Float32` or `Float64` computes, and each step rounds as in `Ebo/Float.lean`.
+exact numbers that must fit its dtype. See `Ebo/IntegerTensor.lean` for checked
+arithmetic. `Float32` and `Float64` round each step as in `Ebo/Float.lean`.
 
 The definitions of broadcasting, products and sums do not say what a cell is.
 Instantiated with whole numbers they are the exact operations, and

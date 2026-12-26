@@ -20,9 +20,9 @@ function signatures() {
         '$1 => (1, &[]), $1 => (2, &[]),')
       .replace(/=>\s*\{\s*(\([^{}]+?\))\s*\},?/g, '=> $1,')
       .replace(
-        /((?:"\w+"\s*\|\s*)*"\w+")\s*(?:if (?:positional|n) == \d+\s*)?=>\s*\(\s*(\d+|(?:positional|n)(?:\.max\(1\))?),\s*&\[([^\]]*)\],?\s*\),/g,
+        /((?:"\w+(?:::\w+)*"\s*\|\s*)*"\w+(?:::\w+)*")\s*(?:if (?:positional|n) == \d+\s*)?=>\s*\(\s*(\d+|(?:positional|n)(?:\.max\(1\))?),\s*&\[([^\]]*)\],?\s*\),/g,
         (_, labels, arity, options) => {
-          for (const [, key] of labels.matchAll(/"(\w+)"/g)) {
+          for (const [, key] of labels.matchAll(/"(\w+(?:::\w+)*)"/g)) {
             if (!map.has(key)) map.set(key, { arities: [], options: [], file })
             const sig = map.get(key)
             sig.arities.push(/^\d+$/.test(arity) ? Number(arity) : '…')
@@ -79,9 +79,12 @@ export function builtins() {
     const { signature: detail, comment: info } = b
     const { label: group, guide } = topics.get(b.subject)
     const example = demoOf(b) ?? '-'
-    const name = detail?.split('(')[0]
+    // Two modules may export the same label under distinct linker identities.
+    const qualified = b.isPartOf.replace(/^std:/, '') + '::' + b.label
+    const name = signaturesByName.has(qualified) ? qualified : b.label
     const sig = signaturesByName.get(name)
-    if (!sig || !info || name !== b.label) throw Error('Check reference entry ' + b.label)
+    if (!sig || !info || detail?.split('(')[0] !== b.label)
+      throw Error('Check reference entry ' + b.label)
     const arities = detail
       .split(' → ')[0]
       .split(' / ')

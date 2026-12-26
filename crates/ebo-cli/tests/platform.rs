@@ -500,3 +500,34 @@ fn programs_query_their_own_definitions() {
     let rows = run(&["run", "--select", "rows", file.to_str().unwrap()], true);
     assert!(rows.contains("?k = \"Graph\""), "{rows}");
 }
+
+#[test]
+fn inspect_and_check_report_one_inferred_signature() {
+    let temp = tempfile::tempdir().unwrap();
+    let f = temp.path().join("inference.ebo");
+    std::fs::write(&f, "...std::prelude. answer = map(x => x - 1 / 2, [1,2]).").unwrap();
+    let file = f.to_str().unwrap();
+    let report: serde_json::Value =
+        serde_json::from_str(&run(&["check", "--json", file], true)).unwrap();
+    let items = report["bindings"].as_array().unwrap();
+    let item = items
+        .iter()
+        .find(|b| b["binding"].as_str().unwrap().contains("answer"))
+        .unwrap();
+    assert_eq!(item["type"], "List");
+    assert_eq!(item["inferred"], "List(Rational)");
+    assert_eq!(
+        run(&["inspect", "infer", file, "answer"], true).trim(),
+        "answer: List(Rational)"
+    );
+    assert!(run(&["check", "--types", file], true).contains("List(Rational)"));
+    std::fs::write(&f, "...std::prelude. a: Int = 1 - 2.5.").unwrap();
+    let report: serde_json::Value =
+        serde_json::from_str(&run(&["check", "--json", file], false)).unwrap();
+    let bad = report["bindings"].as_array().unwrap().last().unwrap();
+    assert_eq!(bad["inferenceError"]["code"], "T001");
+    assert_eq!(
+        bad["inferenceError"]["message"],
+        report["diagnostics"][0]["message"]
+    );
+}

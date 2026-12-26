@@ -1,0 +1,83 @@
+# The offline driver supplies Ebobo's investigation/engine.ebo next to this file.
+# Each missed lookup opens one case. Only an issued probe gets a reply.
+...std::prelude.
+...std::rdf::prelude.
+{ null } = std::json.
+live = std::live.
+core = src::engine.
+:: = <urn:investigation:>.
+
+research = snapshot(graph {}, incremental: true).
+messages = pattern(?id, ?scope, ?action, ?value) {
+    ?id scope ?scope.
+    ?id action ?action.
+    ?id value ?value.
+}.
+changes = live::subscribe(research, messages, (initial: false, maxBytes: 65536)).
+
+# Decode the projected terms once. Keep the sender's receipt ID through replay.
+decodeMessage(event) = require(count(event::added) == 1, {
+    row = event::added[0].
+    (
+        revision: event::revision, id: termInfo(row[0])::value,
+        scope: termInfo(row[1])::value, action: termInfo(row[2])::value,
+        value: termInfo(row[3])::value
+    )
+}, message: "expected one incoming investigation message").
+decoded = live::map(decodeMessage, changes).
+
+# Separate new cases from probe replies before consulting the owner's state.
+classifyMessage(m) = if(m::action == "prediction-failure",
+    require(m::value == "lookup-missed",
+        (begin: true, scope: m::scope, revision: m::revision, receipt: null()),
+        message: "unexpected failure"),
+    require(m::action == "cache" | m::action == "source", (
+        begin: false, scope: m::scope, revision: m::revision,
+        receipt: (
+            id: m::id, scope: m::scope, kind: "observation", actionId: m::action,
+            index: if(m::action == "cache", 0, 1), value: m::value
+        )
+    ), message: "receipt does not match the pending probe")
+).
+requests = live::map(classifyMessage, decoded).
+
+# These are predictions about the two probes. Actual observations arrive later.
+task(scope, revision) = (
+    scope: scope, revision: revision, budget: 4, maxActions: 2, allowRisk: false,
+    actions: [
+        (id: "cache", cost: 1, requires: []),
+        (id: "source", cost: 3, requires: [])
+    ],
+    hypotheses: [
+        (id: "index", tier: 0, answer: "stale-index", predictions: ["hit", "present"]),
+        (id: "cache", tier: 0, answer: "cold-cache", predictions: ["miss", "present"]),
+        (id: "source", tier: 1, answer: "missing-source", predictions: ["miss", "absent"])
+    ]
+).
+
+initialState = (
+    pending: "", scope: "", revision: 0, history: [], findings: 0, lastFinding: null()
+).
+handle(s, request) = {
+    scope = request::scope.
+    revision = if(request::begin, request::revision, s::revision).
+    # Unrelated graph edits advance the feed without consuming a probe.
+    history = if(request::begin,
+        require(s::pending == "", [], message: "unexpected failure"),
+        require(s::pending != "" & request::receipt::actionId == s::pending & scope == s::scope,
+            concat(s::history, [(...request::receipt, revision: revision + count(s::history))]),
+            message: "receipt does not match the pending probe")).
+    decision = core::investigate(task(scope, revision), history).
+    accepted = decision::status == "consensus".
+    findings = s::findings + if(accepted, 1, 0).
+    last = if(accepted, (scope: scope, answer: decision::answer), s::lastFinding).
+    (
+        state: (
+            pending: decision::actionId, scope: scope, revision: revision,
+            history: history, findings: findings, lastFinding: last
+        ),
+        output: (scope: scope, findings: findings, lastFinding: last, decision: decision)
+    )
+}.
+
+pub investigator = live::start(handle, requests, (state: initialState, maxStateBytes: 65536)).

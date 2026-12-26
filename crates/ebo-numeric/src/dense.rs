@@ -11,15 +11,39 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-pub(super) trait Real:
-    Copy + Default + Send + Sync + Add<Output = Self> + Mul<Output = Self>
-{
-    /// self * b + c with one rounding.
-    fn fused(self, b: Self, c: Self) -> Self;
-    /// The vendor library's product, if the host asked for one.
-    fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool;
+mod sealed {
+    use super::{Add, Mul, TILE};
+
+    pub trait Real: Copy + Default + Send + Sync + Add<Output = Self> + Mul<Output = Self> {
+        /// self * b + c with one rounding.
+        fn fused(self, b: Self, c: Self) -> Self;
+        /// The vendor library's product, if the host asked for one.
+        fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool;
+    }
+
+    pub trait Cell<T: super::Real>: Copy + Send + Sync {
+        fn get(self) -> T;
+        /// The same cells as numbers in memory, if they already are.
+        fn plain(_: &[Self]) -> Option<&[T]> {
+            None
+        }
+        /// Four rows to columns, widened to the result type.
+        #[inline(always)]
+        fn tile(rows: [&[Self; TILE]; 4]) -> [[T; 4]; TILE] {
+            std::array::from_fn(|h| rows.map(|row| row[h].get()))
+        }
+    }
 }
-impl Real for f32 {
+/// Supported computation types: Float32 and Float64.
+pub trait Real: sealed::Real {}
+impl Real for f32 {}
+impl Real for f64 {}
+
+/// Supported stored cells: native floats or the exact compact byte formats.
+pub trait Cell<T: Real>: sealed::Cell<T> {}
+impl<T: Real, C: sealed::Cell<T>> Cell<T> for C {}
+
+impl sealed::Real for f32 {
     #[inline(always)]
     fn fused(self, b: Self, c: Self) -> Self {
         self.mul_add(b, c)
@@ -28,7 +52,7 @@ impl Real for f32 {
         super::vendor::single(x, w, k, transposed, z)
     }
 }
-impl Real for f64 {
+impl sealed::Real for f64 {
     #[inline(always)]
     fn fused(self, b: Self, c: Self) -> Self {
         self.mul_add(b, c)
@@ -39,19 +63,7 @@ impl Real for f64 {
 }
 
 /// A stored element. Checkpoint bytes need no alignment and no copy.
-pub(super) trait Cell<T: Real>: Copy + Send + Sync {
-    fn get(self) -> T;
-    /// The same cells as numbers in memory, if they already are.
-    fn plain(_: &[Self]) -> Option<&[T]> {
-        None
-    }
-    /// Four rows to columns, widened to the result type.
-    #[inline(always)]
-    fn tile(rows: [&[Self; TILE]; 4]) -> [[T; 4]; TILE] {
-        std::array::from_fn(|h| rows.map(|row| row[h].get()))
-    }
-}
-impl Cell<f64> for f64 {
+impl sealed::Cell<f64> for f64 {
     fn plain(cells: &[f64]) -> Option<&[f64]> {
         Some(cells)
     }
@@ -64,7 +76,7 @@ impl Cell<f64> for f64 {
 /// FP32 storage formats name them where 128-bit vectors always exist.
 macro_rules! cell {
     ($cell:ty, $shuffle:ident, |$c:ident| $value:expr, |$s:ident| $plain:expr) => {
-        impl Cell<f32> for $cell {
+        impl sealed::Cell<f32> for $cell {
             fn plain($s: &[Self]) -> Option<&[f32]> {
                 $plain
             }
@@ -221,7 +233,7 @@ mod shuffle {
 /// A matrix with `k` contraction entries per output column. Stored [k, n],
 /// or [n, k] when transposed.
 #[derive(Clone, Copy)]
-pub(super) struct Matrix<'a, C> {
+pub struct Matrix<'a, C> {
     pub cells: &'a [C],
     pub k: usize,
     pub transposed: bool,
@@ -238,7 +250,8 @@ const GRAIN: usize = 1 << 17;
 const STREAM: usize = 256;
 
 /// Host threads for one kernel. RAYON_NUM_THREADS lowers it.
-pub(super) fn threads() -> usize {
+#[inline]
+pub fn threads() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     if cfg!(target_family = "wasm") {
         return 1;
@@ -268,7 +281,7 @@ macro_rules! vectorized {
                 fn wide<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? {
                     body::<$t, $c, false>($($arg),*)
                 }
-                if super::vendor::fast() && std::is_x86_feature_detected!("fma") {
+                if super::vendor::fast_math_enabled() && std::is_x86_feature_detected!("fma") {
                     if std::is_x86_feature_detected!("avx512f") {
                         // SAFETY: The processor supports these features.
                         return unsafe { widest::<$t, $c>($($arg),*) };
@@ -283,7 +296,7 @@ macro_rules! vectorized {
                     return unsafe { wide::<$t, $c>($($arg),*) };
                 }
             }
-            if cfg!(target_arch = "aarch64") && super::vendor::fast() {
+            if cfg!(target_arch = "aarch64") && super::vendor::fast_math_enabled() {
                 return body::<$t, $c, true>($($arg),*);
             }
             body::<$t, $c, false>($($arg),*)
@@ -312,7 +325,7 @@ fn spread<P: Send>(parts: Vec<P>, work: impl Fn(P) + Sync) {
 const RUN: usize = 512;
 
 /// Replace each number by a function of it.
-pub(super) fn each(values: &mut [f32], f: impl Fn(f32) -> f32 + Sync) {
+pub fn each(values: &mut [f32], f: impl Fn(f32) -> f32 + Sync) {
     let one = |part: &mut [f32]| part.iter_mut().for_each(|v| *v = f(*v));
     let run = RUN.max(values.len().div_ceil(threads() * 4));
     if values.len() < 2 * RUN || threads() == 1 {
@@ -323,13 +336,19 @@ pub(super) fn each(values: &mut [f32], f: impl Fn(f32) -> f32 + Sync) {
 }
 
 /// z = x @ w for row-major x[m, k] and z[m, n].
-pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T]) {
+/// Empty contractions produce zero. Nonempty buffers must have compatible
+/// dimensions; malformed shapes panic before a native math library runs.
+pub fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T]) {
     if x.is_empty() || w.cells.is_empty() || z.is_empty() {
         z.fill(T::default());
         return;
     }
+    assert!(w.k > 0, "nonempty contraction requires a positive width");
     let (m, n) = (x.len() / w.k, w.cells.len() / w.k);
-    assert!(x.len() == m * w.k && w.cells.len() == n * w.k && z.len() == m * n);
+    assert!(
+        x.len() == m * w.k && w.cells.len() == n * w.k && m.checked_mul(n) == Some(z.len()),
+        "incompatible dense product dimensions"
+    );
     if let Some(cells) = C::plain(w.cells)
         && T::vendor(x, cells, w.k, w.transposed, z)
     {
@@ -617,7 +636,7 @@ mod tests {
         product(&[], w, &mut z);
         assert_eq!(z, [0.; 6]);
     }
-    /// cargo test --release -p ebo-runtime dense::tests::speed -- --ignored --nocapture
+    /// cargo test --release -p ebo-numeric dense::tests::speed -- --ignored --nocapture
     #[test]
     #[ignore = "timing only"]
     fn speed() {

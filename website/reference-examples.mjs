@@ -8,6 +8,23 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    subscriptions: make(
+      'Preview a stock update',
+      `...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+live = std::live.
+:: = <urn:shop:>.
+stock = snapshot(graph { cup status ready. }, incremental: true).
+available = pattern(?item) { ?item status ready. }.
+changes = live::subscribe(stock, available, (initial: false, maxBytes: 65536)).
+change(e) = (added: count(e::added), removed: count(e::removed)).
+counts = live::map(change, changes).
+tally(state, c) = (state: state + c::added - c::removed, output: c::added).
+feed = live::start(tally, counts, (state: 1, maxEvents: 8)).
+preview = tally(1, change((added: [[::bowl], [::plate]], removed: [[::cup]]))).
+total = preview::state.`,
+    ),
     trainstep: make(
       'Inspect a training step',
       `W = Float64[[1,0],[0,1]].

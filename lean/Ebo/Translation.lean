@@ -678,7 +678,22 @@ theorem decode_binary {op : Op} (k : n.kind = "Binary") (h : n.children = [a, b]
     (t : operator n.text = some op) :
     decode c (d + 1) n = .bin op (decode c d a) (decode c d b) := by simp [decode, k, h, t]
 theorem decode_index (k : n.kind = "Index") (h : n.children = [a, b]) :
-    decode c (d + 1) n = .index (decode c d a) (decode c d b) := by simp [decode, k, h]
+    decode c (d + 1) n = .index (indexSource c a b (decode c d a)) (decode c d b) := by
+  simp [decode, k, h]
+theorem decode_ordinary_index (k : n.kind = "Index") (h : n.children = [a, b])
+    (ordinary : ∀ s, b.link ≠ .iri s) :
+    decode c (d + 1) n = .index (decode c d a) (decode c d b) := by
+  rw [decode_index k h]
+  unfold indexSource
+  cases eq : b.link <;> try rfl
+  exact (ordinary _ eq).elim
+
+theorem decode_iri_index {s : String} (k : n.kind = "Index") (h : n.children = [a, b])
+    (iri : b.link = .iri s) :
+    decode c (d + 1) n =
+      .index (graphSource c (a, decode c d a)).2 (decode c d b) := by
+  simp only [decode_index k h, indexSource, iri]
+
 theorem decode_items {keys : List Node} (k : n.kind = "Index")
     (h : n.children = a :: b :: e :: keys) :
     decode c (d + 1) n
@@ -699,7 +714,7 @@ theorem decode_tuple (k : n.kind = "Tuple")
 theorem decode_name {i : Nat} (k : n.kind = "Reference") (l : n.link = .node i)
     (m : n.member = "") (f : i ∉ c.files) :
     decode c (d + 1) n = .name i := by
-  simp [decode, k, reference, l, f, m, members, path, splitAt, splitAt.go]
+  simp [decode, k, reference, l, f, m, steps, path, splitAt, splitAt.go]
 
 /-- A call without labels keeps its arguments in their places. -/
 theorem decode_call {args : List Node} {i : Nat} (k : n.kind = "Call")
@@ -708,10 +723,17 @@ theorem decode_call {args : List Node} {i : Nat} (k : n.kind = "Call")
     decode c (d + 1) n = .call (decode c d a) (args.map (decode c d)) := by
   simp [decode, k, h, call, s, p, l, Function.comp_def]
 
+/-- Even a projection on an unshaped path needs the vocabulary of the
+caller. Its child expressions retain their original order. -/
+theorem decode_projection (k : n.kind = "Projection") :
+    decode c (d + 1) n =
+      .other "Projection" n.text (.str (c.base.getD "") :: n.children.map (decode c d)) := by
+  simp [decode, k]
+
 /-- A form without a meaning here stays visible, with its parts. -/
 theorem decode_unknown (k : n.kind ∉ ["Group", "Literal", "Reference", "Select", "Lookup", "Call",
       "Index", "Unary", "Binary", "Choice", "Lambda", "Block", "List", "Tuple", "Record", "Graph",
-      "Pattern"]) :
+      "ShapeField", "Projection", "Pattern"]) :
     decode c (d + 1) n = .other n.kind n.text (n.children.map (decode c d)) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at k
   simp [decode, k, other]

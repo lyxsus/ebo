@@ -82,10 +82,9 @@ pub fn library_doc(args: Vec<String>) -> Result<bool> {
             writeln!(out, "\n### `{title}`\n\n{}", item.comment).unwrap();
         }
     } else {
-        let item = name.rsplit_once("::").and_then(|(path, last)| {
-            standard::resolve(path, last)?;
-            library::entry(last)
-        });
+        let item = name
+            .rsplit_once("::")
+            .and_then(|(path, last)| library::member(path, last));
         let item = item.ok_or_else(|| format!("no standard module or name {name}"))?;
         writeln!(out, "{}", item.text()).unwrap();
     }

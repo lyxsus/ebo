@@ -7,17 +7,23 @@ license-file.workspace = true
 
 [dependencies]
 quick-xml = "0.42"
+rpds = "1.2"
 rayon = "1.12"
 ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true
 ebo-kernel.workspace = true
+ebo-memory.workspace = true
+ebo-numeric.workspace = true
 nalgebra = { version = "0.34.1", default-features = false, features = ["std"] }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-rational = "0.4"
 num-traits = "0.2"
 oxrdf.workspace = true
+oxiri = "0.2.11"
+sparesults = { version = "=0.3.6", features = ["sparql-12"] }
+url = "2"
 oxttl.workspace = true
 ebo-core.workspace = true
 ebo-syntax.workspace = true
@@ -42,9 +48,8 @@ cranelift-jit = { version = "0.138", optional = true }
 cranelift-module = { version = "0.138", optional = true }
 cranelift-native = { version = "0.138", optional = true }
 stacker = "0.1"
-libmimalloc-sys = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
 pollster = { version = "0.4", optional = true }
-wgpu = { version = "31", optional = true, default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12"] }
+wgpu = { version = "31", optional = true, default-features = false, features = ["std", "wgsl", "vulkan", "metal"] }
 naga = { version = "31", optional = true, features = ["wgsl-in"] }
 
 [target.'cfg(unix)'.dependencies]

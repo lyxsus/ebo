@@ -294,6 +294,12 @@ Import a name with `{ name } = std::module.`
 - `parseJson(text) → Value` Decode JSON.
 - `toJson(value) → String` Encode null, booleans, exact numbers, strings, lists and records.
 
+### std::live
+
+- `map(function, stream) → LiveSubscription` Apply a unary Ebo function once per change batch.
+- `start(handler, subscription, limits) → LiveProcess` Define a process for ebo live FILE ENTRY.
+- `subscribe(snapshot, pattern, options) → LiveSubscription` Follow a pattern on an incremental snapshot.
+
 ### std::logic
 
 - `assembleCode(tree, derivation) → String` Serialize supported instruction facts and evidence into a scalar artifact for independent checking.
@@ -304,10 +310,13 @@ Import a name with `{ name } = std::module.`
 - `evidenceFor(derivation, triple) → Evidence` Retrieve positive support for a ground triple or an unknown result.
 - `executeCode(verified) → scalar` Execute code after verification.
 - `extend(theory, result) → execution plan` Make proved shortcuts available while retaining the base theory.
+- `invokeGraph(graph, name, arguments, contract) → value` Run a public function of a program graph in an isolated evaluator.
 - `parseExpression(text) → Syntax` Parse exactly one inert expression without resolving names or running imports.
+- `parseProgram(text) → Syntax` Parse a whole program from text into its syntax.
 - `parseSource(text) → Syntax` Read supported scalar source into a syntax value.
 - `proveRule(theory, clause) → rule proof report` Attempt to derive a proposed rule using the original theory with the clause premises as assumptions.
 - `reflect(value) → Graph` Describe a value as inert RDF that another query can inspect.
+- `reviseProgram(graph, edits) → Graph` Apply text edits to a program graph and return the new program graph.
 - `rule(premises, conclusion) → Clause` Construct a positive rule.
 - `ruleResults(search) → List` Inspect the individual rule proof reports produced by a discovery request.
 - `syntaxRoot(tree) → IRI` Get the identifier for the root of a parsed syntax tree.
@@ -473,6 +482,7 @@ Import a name with `{ name } = std::module.`
 - `editor(value) → List` Derive advisory field descriptors for a form.
 - `equivalent(left, right, profile) → Bool` Compare supported RDF views by mutual simpleEntailment or compare inert descriptions modulo bound names with integerLogic.
 - `exports(resource) → namespace` Inspect public names without opening them.
+- `graphEntries(data) → List` List every graph including empty graphs as kind, name and graph.
 - `identity(value) → IRI` Read the logical module IRI or a unique resource key.
 - `instantiate(module) → module` Create a fresh instance, including fresh blank-node identities for evaluated graph literals.
 - `intersectAll(cases) → Rows` Keep keys present in every result.
@@ -496,6 +506,7 @@ Import a name with `{ name } = std::module.`
 - `selectGraph(data) / selectGraph(data, name) → Graph` Select the default graph or one named graph by IRI.
 - `snapshot(data) → Snapshot` Choose a fixed view of a graph.
 - `syntax(resource) → syntax` Inspect the source structure of a linked Ebo resource.
+- `termComponents(term) → Record` Inspect one RDF term, preserving scoped blanks, lexical forms, text direction and typed children of a quoted triple.
 - `termInfo(term) → Record` Read the kind, spelling, datatype and language of an RDF term, and whether a literal is well formed.
 - `triples(data) → List` Read a default graph or a snapshot as records with subject, predicate and object.
 - `unique(path) → value` Extract a single established endpoint.

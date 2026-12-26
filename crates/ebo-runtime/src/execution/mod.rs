@@ -1,6 +1,8 @@
 //! Compile a finite observation of a resolved pattern, then execute only a
 //! checked decision tree. The plan is inert and never carries read authority.
+pub mod grant;
 mod pool;
+pub mod receipt;
 pub use pool::{PoolPlan, PoolRun, Token};
 mod session;
 pub use session::{Access, Execution, Reply, Request, Session, Step};

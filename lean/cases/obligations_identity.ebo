@@ -1,0 +1,9 @@
+# Distinct RDF keys can have the same JSON value. A repeated triple is one edge.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo { tag cy, "urn:x:cy" }. bo tag cy. }.
+unique(g[::bo]::tag).
+count(g[::bo]::tag).
+g[::bo]::tag.
+g[::bo]::age.

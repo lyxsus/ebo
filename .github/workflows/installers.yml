@@ -4,31 +4,59 @@ permissions:
   contents: read
 jobs:
   package:
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Optimizing across crates makes Ebo about 8% faster and the build twice as long.
-      - run: cargo build --release --locked -p ebo-cli
-        env:
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
-      - if: runner.os != 'Windows'
-        run: |
-          sh scripts/install.sh dist
-          dist/bin/ebo test integration/general/cart.ebo
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./scripts/install.ps1 dist
-          ./dist/bin/ebo.exe test integration/general/cart.ebo
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check archive layouts and rejection cases
+        run: python -m unittest discover -s scripts -p test_package_native.py -v
+      - name: Select the native toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Check path remapping, relocation and fixture repeatability
+        run: python scripts/test_native_paths.py -v
+      - name: Build with remapped source paths
+        run: sh scripts/build_native.sh
+      - name: Package, verify the checksum and test the unpacked CLI and C library
+        run: python scripts/package_native.py --check-paths --out target/native
       - uses: actions/upload-artifact@v4
         with:
-          name: ebo-${{ matrix.os }}
-          path: dist
+          name: ebo-${{ runner.os }}-${{ runner.arch }}-bundle
+          path: target/native/
+          compression-level: 0
           if-no-files-found: error
+  install:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/check_native_archive.py
+            /scripts/native_paths.py
+            /scripts/package_native.py
+            /website/guides/install.md
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ebo-${{ runner.os }}-${{ runner.arch }}-bundle
+          path: bundle
+      - name: Follow the guide and load the relocated library on a fresh runner
+        run: python scripts/check_native_archive.py bundle --revision "$GITHUB_SHA"

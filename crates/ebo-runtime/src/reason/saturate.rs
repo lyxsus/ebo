@@ -56,7 +56,7 @@ impl Agenda {
     fn candidates<'a>(&'a self, graph: &'a Graph, pattern: Atom, b: &Bindings) -> &'a [Edge] {
         let [s, p, o] = pattern.map(|a| resolve(a, b));
         if let Some(p) = p {
-            return graph.index.bucket(s, p, o);
+            return graph.index.bucket(s, p, o).slice();
         }
         if let Some(s) = s
             && !self.subjects.is_empty()
@@ -173,7 +173,7 @@ pub(super) fn run(
     let rules = rules::table(graph, profile);
     let owl = profile == Regime::OwlRl;
     let mut agenda = Agenda::default();
-    for row in &arena.rows {
+    for row in &*arena.rows.shared {
         agenda.push(*graph.index.edge(row).unwrap(), owl)
     }
     let mut pending = Pending {

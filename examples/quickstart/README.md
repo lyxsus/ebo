@@ -62,7 +62,7 @@ $ebo db serve "$tmp/hello.db" examples/quickstart/server.ebo 0 "$tmp/token.txt"
 Port `0` selects a free port. The process prints a loopback URL and stays running. In a second terminal, replace `URL` and `TOKEN_FILE` with the two paths printed above:
 
 ```sh
-curl -H "Authorization: Bearer $(cat TOKEN_FILE)" URL/hello
+curl --noproxy '*' -H "Authorization: Bearer $(cat TOKEN_FILE)" URL/hello
 # {"revision":1,"value":"Hello, world!"}
 ```
 

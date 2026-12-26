@@ -1,5 +1,6 @@
 //! Automatic scheduling of the strict value fragment. Workers evaluate the
 //! original linked bodies. No session, capability or mutable state is shared.
+pub mod dense;
 mod device;
 mod plan;
 mod rdf;

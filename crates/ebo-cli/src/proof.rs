@@ -16,7 +16,12 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
         let src = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
         let (_, program) = link(file, &src)?;
         write_stdout(&match args.len() {
-            2 => ebo_runtime::lean::to_lean(&program)?,
+            2 => match std::env::var_os("EBO_LEAN_INPUT_ROOT") {
+                Some(root) => {
+                    ebo_runtime::lean::to_lean_with_inputs(&program, std::path::Path::new(&root))?
+                }
+                None => ebo_runtime::lean::to_lean(&program)?,
+            },
             _ => ebo_runtime::lean::graph(&program)?,
         })?;
         return Ok(true);

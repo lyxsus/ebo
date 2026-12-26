@@ -5,3 +5,13 @@ a = tensor("Float32", [[1, 2], [3, 4], [5, 6]]).
 [gather(a, [2, 0, 2]), gather(a, [1], 1)].
 # ---
 gather([10, 20, 30], [2, 2, 0]).
+# --- A single list or integer vector selects rows, with repetition and in order.
+...std::types.
+Float32[1, 2][[1, 0]].
+UInt2[[0, 1], [2, 3]][[1, 0, 1]].
+Int16[[10, 11], [20, 21]][UInt2[1, 1, 0]].
+[10, 20, 30][[2, 2, 0]].
+[10, 20, 30, 40][UInt2[2, 0, 3, 1]][UInt2[1, 1, 0, 2]][UInt2[3, 0, 1, 2]].
+# --- A range yields i64 values, even when indexed with a list.
+...std::nn.
+arange(9223372036854775808, 9223372036854775809, 1)[[0]].

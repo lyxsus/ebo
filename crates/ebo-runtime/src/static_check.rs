@@ -5,6 +5,7 @@ mod literals;
 mod numerical;
 mod paths;
 mod products;
+mod schemes;
 use crate::types::Type;
 use ebo_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Site};
 use ebo_modules::{Target, standard::Native};
@@ -18,6 +19,9 @@ type Params = HashMap<String, Sort>;
 #[derive(Default)]
 pub struct Analysis {
     pub bindings: Vec<(BindingId, Sort)>,
+    /// Detailed root signatures when requested. A pure scheme can fail
+    /// even for a valid dynamic definition, e.g. a heterogeneous list.
+    pub schemes: HashMap<BindingId, Result<String, String>>,
     pub diagnostics: Vec<(Site, Problem)>,
     pub deferred: Vec<(Site, String)>,
     /// Potential scorer calls in linked declarations. A branch can remain
@@ -57,48 +61,31 @@ struct Checker<'a> {
     report: Analysis,
 }
 
+/// The evaluator only needs sorts and obligations. Editors and type reports
+/// can also request the complete rank-one signatures of local declarations.
 pub fn analyze(program: &Program) -> Analysis {
-    let mut c = Checker {
-        program,
-        active: HashSet::new(),
-        depth: 0,
-        known: HashMap::new(),
-        report: Analysis::default(),
-    };
+    analyze_with(program, false)
+}
+
+pub fn analyze_types(program: &Program) -> Analysis {
+    analyze_with(program, true)
+}
+
+/// Check a single definition, without rejecting it because another definition
+/// in the file has no principal type.
+pub fn infer(program: &Program, id: BindingId) -> Result<String, String> {
+    let mut c = Checker::new(program);
+    c.check_binding(id, true);
+    c.report
+        .schemes
+        .remove(&id)
+        .unwrap_or_else(|| Err("no definition body".into()))
+}
+
+fn analyze_with(program: &Program, detailed: bool) -> Analysis {
+    let mut c = Checker::new(program);
     for (id, b) in program.bindings() {
-        if let Some(body) = b.body() {
-            let sort = c.infer(id);
-            c.report.bindings.push((id, sort));
-            let mut args = Params::new();
-            for token in b.parameters() {
-                let mut kind = UNKNOWN;
-                if let Some(a) = token.parent().unwrap().first_child() {
-                    kind = c.declared(b.owner, &a, &args);
-                    c.contract(b.owner, &a, &args);
-                    if matches!(kind, UNKNOWN | "Resource") {
-                        c.report.deferred.push((
-                            site(b.owner, &a),
-                            format!(
-                                "{} parameter {} requires a value or graph check",
-                                b.name.text(),
-                                token.text()
-                            ),
-                        ));
-                    }
-                }
-                args.insert(token.text().to_owned(), kind);
-            }
-            c.inspect(b.owner, &body, &args);
-            if let Some(a) = b.annotation() {
-                c.contract(b.owner, &a, &args);
-                c.compare(
-                    (b.owner, &a, &args),
-                    (b.owner, &body, &args),
-                    b.name.text(),
-                    false,
-                );
-            }
-        }
+        c.check_binding(id, detailed && b.owner == 0);
     }
     for (owner, m) in program.modules().iter().enumerate() {
         for n in &m.statements {
@@ -122,6 +109,34 @@ fn operator(n: &Node) -> ebo_syntax::Token {
         .unwrap()
 }
 
+// An exact quotient or a negative power can be fractional. The Int
+// contract checks integrality later. A decimal retains its representation
+// even when its value is an integer.
+fn arithmetic(op: Kind, left: Sort, right: Sort) -> Sort {
+    let scalar = |k| matches!(k, "Int" | "Rational" | "Decimal" | "Float");
+    if [left, right].contains(&"DenseTensor") {
+        return "DenseTensor";
+    }
+    if op == Kind::Plus && left == "String" && right == "String" {
+        return "String";
+    }
+    if op == Kind::Minus && !scalar(left) {
+        return match left {
+            "IRI" | "Type" => "Type",
+            other => other,
+        };
+    }
+    if !scalar(left) || !scalar(right) || (op == Kind::Caret && right == "Decimal") {
+        return UNKNOWN;
+    }
+    match (left, right) {
+        ("Float", _) | (_, "Float") => "Float",
+        ("Decimal", _) | (_, "Decimal") => "Decimal",
+        ("Int", "Int") if !matches!(op, Kind::Slash | Kind::Caret) => "Int",
+        _ => "Rational",
+    }
+}
+
 fn site(module: usize, n: &Node) -> Site {
     Site {
         module,
@@ -129,11 +144,121 @@ fn site(module: usize, n: &Node) -> Site {
     }
 }
 
-impl Checker<'_> {
-    fn builtin(&self, owner: ModuleId, name: &str, params: &Params) -> bool {
-        !params.contains_key(name) && !self.program.module(owner).locals.contains_key(name)
+fn unary(value: Sort) -> Sort {
+    match value {
+        "Int" | "Rational" | "Float" | "Decimal" | "DenseTensor" => value,
+        _ => UNKNOWN,
+    }
+}
+
+/// A declared parameter or return type can accept a different concrete
+/// sort. An exact rational passed to Int still needs an integrality check.
+fn accepts_other(expected: &str, actual: Sort) -> bool {
+    matches!(
+        (expected, actual),
+        ("Rational", "Int")
+            | ("Int", "Rational")
+            | ("Type", "IRI" | "Record" | "Tuple")
+            | ("Term", "Int" | "String" | "Bool" | "IRI")
+    )
+}
+
+fn literal(n: &Node) -> Sort {
+    if n.first_child().is_some() {
+        return "Term";
+    }
+    let t = n.first_token().unwrap();
+    match t.kind() {
+        Kind::Number if t.text().contains(['.', 'e', 'E']) => "Decimal",
+        Kind::Number => "Int",
+        Kind::Bool => "Bool",
+        Kind::StringLit => "String",
+        Kind::ByteLiteral => "Bytes",
+        _ => "Term",
+    }
+}
+
+fn constant_guard(n: &Node) -> Option<bool> {
+    let n = ungroup(n.clone());
+    (n.kind() == Kind::Literal && literal(&n) == "Bool")
+        .then(|| n.first_token().unwrap().text() == "true")
+}
+
+impl<'a> Checker<'a> {
+    fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            active: HashSet::new(),
+            depth: 0,
+            known: HashMap::new(),
+            report: Analysis::default(),
+        }
     }
 
+    fn check_binding(&mut self, id: BindingId, detailed: bool) {
+        let b = self.program.binding(id);
+        let Some(body) = b.body() else { return };
+        let start = self.report.diagnostics.len();
+        let sort = self.infer(id);
+        self.report.bindings.push((id, sort));
+        let mut args = Params::new();
+        for token in b.parameters() {
+            let mut kind = UNKNOWN;
+            if let Some(a) = token.parent().unwrap().first_child() {
+                kind = self.declared(b.owner, &a, &args);
+                self.contract(b.owner, &a, &args);
+                if matches!(kind, UNKNOWN | "Resource") {
+                    self.report.deferred.push((
+                        site(b.owner, &a),
+                        format!(
+                            "{} parameter {} requires a value or graph check",
+                            b.name.text(),
+                            token.text()
+                        ),
+                    ));
+                }
+            }
+            args.insert(token.text().to_owned(), kind);
+        }
+        self.inspect(b.owner, &body, &args);
+        if let Some(a) = b.annotation() {
+            self.contract(b.owner, &a, &args);
+            self.compare(
+                (b.owner, &a, &args),
+                (b.owner, &body, &args),
+                b.name.text(),
+                false,
+            );
+        }
+
+        if detailed {
+            let signature = if let Some((_, problem)) = self.report.diagnostics.get(start) {
+                Err(problem.to_string())
+            } else {
+                self.signature(id, sort)
+            };
+            self.report.schemes.insert(id, signature);
+        }
+    }
+
+    fn signature(&self, id: BindingId, sort: Sort) -> Result<String, String> {
+        let b = self.program.binding(id);
+        if b.kind == KindOfBinding::Value
+            && b.annotation().is_none()
+            && matches!(
+                sort,
+                "Bool" | "Bytes" | "Int" | "Rational" | "Decimal" | "Float" | "String" | "IRI"
+            )
+            && b.body()
+                .is_some_and(|n| matches!(n.kind(), Kind::Literal | Kind::Unary | Kind::Binary))
+        {
+            return Ok(sort.into());
+        }
+        schemes::solve(self.program, id).and_then(|t| t.render())
+    }
+}
+
+impl Checker<'_> {
     fn annotation(&self, owner: ModuleId, ann: &Node, params: &Params) -> Node {
         let body = ann.first_child().unwrap();
         if body.kind() == Kind::Call
@@ -283,6 +408,19 @@ impl Checker<'_> {
         } else {
             UNKNOWN
         };
+        // A closed application may instantiate a polymorphic result that
+        // cannot be read from the callee's declared sort alone.
+        let s = if s == UNKNOWN
+            && b.annotation().is_none()
+            && b.body().is_some_and(|n| {
+                n.kind() == Kind::Call
+                    && n.first_child()
+                        .is_some_and(|head| self.callee(b.owner, &head).is_some())
+            }) {
+            schemes::solve(self.program, id).map_or(UNKNOWN, |t| t.result_sort())
+        } else {
+            s
+        };
         self.active.remove(&id);
         self.known.insert(id, s);
         s
@@ -299,19 +437,31 @@ impl Checker<'_> {
         sort
     }
 
+    fn branch(
+        &mut self,
+        m: ModuleId,
+        mut parts: impl Iterator<Item = Node>,
+        args: &Params,
+    ) -> Sort {
+        let (Some(guard), Some(yes), Some(no)) = (parts.next(), parts.next(), parts.next()) else {
+            return UNKNOWN;
+        };
+        if let Some(value) = constant_guard(&guard) {
+            return self.kind(m, if value { &yes } else { &no }, args);
+        }
+        let left = self.kind(m, &yes, args);
+        let right = self.kind(m, &no, args);
+        if left == right { left } else { UNKNOWN }
+    }
+
     fn expression(&mut self, m: ModuleId, n: &Node, args: &Params) -> Sort {
         let t = n.first_token().unwrap();
         match n.kind() {
             Kind::Quotation => "Syntax",
             Kind::Group => self.kind(m, &n.first_child().unwrap(), args),
-            Kind::Literal if n.first_child().is_none() => match t.kind() {
-                Kind::Number if !t.text().contains(['.', 'e', 'E']) => "Int",
-                Kind::Bool => "Bool",
-                Kind::StringLit => "String",
-                Kind::ByteLiteral => "Bytes",
-                _ => "Term",
-            },
-            Kind::Literal | Kind::Triple => "Term",
+            Kind::Literal => literal(n),
+            Kind::Triple => "Term",
+            Kind::Lambda => "Function",
             Kind::Graph => "Graph",
             Kind::Pattern
                 if n.children()
@@ -334,12 +484,7 @@ impl Checker<'_> {
                     "Module"
                 }
             }
-            Kind::Choice => {
-                let mut arms = n.children().skip(1);
-                let first = self.kind(m, &arms.next().unwrap(), args);
-                let rest = self.kind(m, &arms.next().unwrap(), args);
-                if first == rest { first } else { UNKNOWN }
-            }
+            Kind::Choice => self.branch(m, n.children(), args),
             Kind::Projection | Kind::Lookup | Kind::Select => self.target_sort(m, n, args),
             Kind::Index if self.dense_type(m, n, args).is_some() => "DenseTensor",
             Kind::Index
@@ -381,50 +526,29 @@ impl Checker<'_> {
                     UNKNOWN
                 }
             }
+            Kind::Unary if matches!(t.kind(), Kind::Plus | Kind::Minus) => {
+                unary(self.kind(m, &n.first_child().unwrap(), args))
+            }
             Kind::Binary => {
                 let op = operator(n);
-                if matches!(op.kind(), Kind::At | Kind::Minus)
-                    && n.children()
-                        .any(|v| self.kind(m, &v, args) == "DenseTensor")
-                {
-                    return "DenseTensor";
-                }
                 match op.kind() {
-                    Kind::At
-                        if n.children().any(|v| {
-                            matches!(self.kind(m, &v, args), "Relationship" | "Pattern")
-                        }) =>
-                    {
-                        "Relationship"
+                    Kind::At => {
+                        let a = self.kind(m, &n.first_child().unwrap(), args);
+                        let b = self.kind(m, &n.last_child().unwrap(), args);
+                        match (a, b) {
+                            ("DenseTensor", _) | (_, "DenseTensor") => "DenseTensor",
+                            ("Relationship" | "Pattern", _) | (_, "Relationship" | "Pattern") => {
+                                "Relationship"
+                            }
+                            _ => UNKNOWN,
+                        }
                     }
                     Kind::Compare | Kind::Implies | Kind::In => "Bool",
                     Kind::Range => "Interval",
-                    Kind::Star | Kind::Plus | Kind::Slash | Kind::Caret => {
-                        let kinds = n
-                            .children()
-                            .map(|p| self.kind(m, &p, args))
-                            .collect::<Vec<_>>();
-                        if kinds.contains(&"DenseTensor") {
-                            return "DenseTensor";
-                        }
-                        if op.kind() == Kind::Plus && kinds.iter().all(|k| *k == "String") {
-                            return "String";
-                        }
-                        if kinds.iter().all(|k| *k == "Int")
-                            && matches!(op.kind(), Kind::Star | Kind::Plus)
-                        {
-                            "Int"
-                        } else if kinds.iter().all(|k| matches!(*k, "Int" | "Rational")) {
-                            "Rational"
-                        } else if kinds.contains(&"Float")
-                            && kinds
-                                .iter()
-                                .all(|k| matches!(*k, "Int" | "Rational" | "Float"))
-                        {
-                            "Float"
-                        } else {
-                            UNKNOWN
-                        }
+                    Kind::Star | Kind::Plus | Kind::Minus | Kind::Slash | Kind::Caret => {
+                        let left = self.kind(m, &n.first_child().unwrap(), args);
+                        let right = self.kind(m, &n.last_child().unwrap(), args);
+                        arithmetic(op.kind(), left, right)
                     }
                     Kind::Arrow => "Type",
                     Kind::Pipe | Kind::Amp
@@ -433,12 +557,10 @@ impl Checker<'_> {
                     {
                         "Type"
                     }
-                    Kind::Pipe | Kind::Minus | Kind::Amp => {
-                        match self.kind(m, &n.first_child().unwrap(), args) {
-                            "IRI" | "Type" => "Type",
-                            k => k,
-                        }
-                    }
+                    Kind::Pipe | Kind::Amp => match self.kind(m, &n.first_child().unwrap(), args) {
+                        "IRI" | "Type" => "Type",
+                        k => k,
+                    },
                     _ => UNKNOWN,
                 }
             }
@@ -457,11 +579,15 @@ impl Checker<'_> {
                     return UNKNOWN;
                 }
                 match resolved.as_deref().unwrap() {
+                    "if" => self.branch(m, n.children().skip(1), args),
+                    "variant" => "Record",
                     "modelBundle" => "Bytes",
                     "moduleRevision" => "String",
                     "keyedScores" => "Record",
                     "scoreCards" => "Cards",
                     "dataset" | "selectGraph" => "Graph",
+                    "graphEntries" => "List",
+                    "termComponents" => "Record",
                     "exports" => "Namespace",
                     "syntax" => "Syntax",
                     "observe" => n.children().nth(2).map_or(UNKNOWN, |ty| {
@@ -496,6 +622,8 @@ impl Checker<'_> {
                         .nth(1)
                         .map_or(UNKNOWN, |a| self.kind(m, &a, args)),
                     "watch" | "advance" => "Watch",
+                    "subscribe" | "live::map" => "LiveSubscription",
+                    "start" => "LiveProcess",
                     "cards" | "rankCards" => "Cards",
                     "compilePool" => "PoolPlan",
                     "executeWeights" => "PoolRun",
@@ -753,6 +881,57 @@ impl Checker<'_> {
         true
     }
 
+    // Preflight errors prevent execution. Never turn failure of a lazy
+    // alternative into failure of the whole program. A non-literal guard
+    // leaves the check to evaluation of the selected branch.
+    fn selected(&mut self, m: ModuleId, n: &Node, args: &Params) -> bool {
+        let mut child = n.clone();
+        let mut conditional = false;
+        for parent in n.ancestors().skip(1) {
+            let skip = match parent.kind() {
+                Kind::Choice => 0,
+                Kind::Call if self.named_call(m, &parent, args, "if") => 1,
+                _ => {
+                    child = parent;
+                    continue;
+                }
+            };
+            let mut parts = parent.children().skip(skip);
+            if let (Some(guard), Some(yes), Some(no)) = (parts.next(), parts.next(), parts.next())
+                && (child == yes || child == no)
+            {
+                if let Some(value) = constant_guard(&guard) {
+                    if value != (child == yes) {
+                        return false;
+                    }
+                } else {
+                    conditional = true;
+                }
+            }
+            child = parent;
+        }
+        if conditional {
+            self.report
+                .deferred
+                .push((site(m, n), "check only if this arm is selected".into()));
+        }
+        !conditional
+    }
+
+    fn guard(&mut self, m: ModuleId, guard: &Node, args: &Params) {
+        let kind = self.kind(m, guard, args);
+        if kind == "Bool" || !self.selected(m, guard, args) {
+            return;
+        }
+        match kind {
+            UNKNOWN | "Term" | "Resource" => self.report.deferred.push((
+                site(m, guard),
+                "condition needs a Boolean at runtime".into(),
+            )),
+            _ => self.diagnostic(m, guard, "K001", "a condition must be a Boolean".into()),
+        }
+    }
+
     fn inspect(&mut self, owner: ModuleId, root: &Node, args: &Params) {
         for n in root.descendants() {
             if n.kind() == Kind::Block
@@ -770,6 +949,7 @@ impl Checker<'_> {
             if self.program.unbound(owner, &n)
                 && !ebo_modules::supplied(&name)
                 && self.value_position(owner, &n, args)
+                && self.selected(owner, &n, args)
             {
                 let message = self.program.unknown_name(owner, &n, &name);
                 self.diagnostic(owner, &n, "M003", message);
@@ -790,7 +970,30 @@ impl Checker<'_> {
                 ));
             }
             if n.ancestors().any(|p| p.kind() == Kind::Lambda) {
+                // Resolve the head in its lexical scope. Do not assume the
+                // sort of a lambda parameter from an outer homonym.
+                if n.kind() == Kind::Call
+                    && let Some(head) = n.first_child()
+                    && (self.program.unbound(owner, &head)
+                        || (!self.program.module(owner).explicit()
+                            && head.kind() == Kind::Reference
+                            && head.first_token().unwrap().kind() == Kind::Name
+                            && !ebo_modules::standard::is_builtin(&name)
+                            && self
+                                .program
+                                .lexical(owner, &name, &head)
+                                .is_ok_and(|id| id.is_none())))
+                    && !ebo_modules::supplied(&name)
+                    && !self.captured(&head, &name)
+                    && self.selected(owner, &n, args)
+                {
+                    let problem = self.program.unknown_function(owner, &head, &name);
+                    self.diagnostic(owner, &head, "M003", problem);
+                }
                 continue;
+            }
+            if n.kind() == Kind::Choice {
+                self.guard(owner, &n.first_child().unwrap(), args);
             }
             if n.kind() == Kind::Binary && operator(&n).kind() == Kind::Plus {
                 for child in n.children() {
@@ -799,7 +1002,14 @@ impl Checker<'_> {
                         &child,
                         args,
                         "+",
-                        &["Int", "Rational", "Float", "Decimal", "DenseTensor", "String"],
+                        &[
+                            "Int",
+                            "Rational",
+                            "Float",
+                            "Decimal",
+                            "DenseTensor",
+                            "String",
+                        ],
                     );
                 }
             }
@@ -874,6 +1084,7 @@ impl Checker<'_> {
                         .declarations(&name)
                         .any(|id| self.program.binding(id).kind == KindOfBinding::Rdf)
                     && !self.captured(&head, &name)
+                    && self.selected(owner, &n, args)
                 {
                     self.diagnostic(
                         owner,
@@ -1113,15 +1324,16 @@ impl Checker<'_> {
                 local = &empty;
                 continue;
             }
-            if node.kind() != Kind::Call
-                || node
-                    .first_child()
-                    .is_none_or(|n| n.kind() != Kind::Reference)
-                || !self.builtin(module, name, local)
-            {
+            if node.kind() != Kind::Call {
                 break;
             }
-            match name {
+            let Some(operation) = node
+                .first_child()
+                .and_then(|head| self.program.native(module, &head))
+            else {
+                break;
+            };
+            match operation.as_str() {
                 "snapshot" | "materialize" => {
                     let flag = node.children().find(|n| {
                         n.kind() == Kind::NamedArgument
@@ -1172,6 +1384,72 @@ impl Checker<'_> {
         ));
     }
 
+    // Check visible declarations and fields only. Runtime validation also
+    // covers computed options and handlers passed through a parameter.
+    fn live_call(&mut self, m: ModuleId, name: &str, pos: &[Node], args: &Params) {
+        if matches!(name, "start" | "live::map") {
+            let (arity, message) = if name == "live::map" {
+                (1, "live::map expects a unary Ebo function")
+            } else {
+                (2, "start expects handler(state, event)")
+            };
+            let handler = ungroup(pos[0].clone());
+            let bound = handler.first_token().is_some_and(|t| {
+                let base = ebo_syntax::first_part(t.text());
+                args.contains_key(base) || self.captured(&handler, base)
+            });
+            if !bound && let Some(id) = self.callee(m, &handler) {
+                let b = self.program.binding(id);
+                if b.kind == KindOfBinding::Function
+                    && (b.parameters().len() != arity
+                        || b.statement
+                            .children()
+                            .filter(|n| n.kind() == Kind::Parameters)
+                            .count()
+                            != 1)
+                {
+                    self.diagnostic(m, &handler, "P001", message.into());
+                }
+            }
+        }
+        if name == "live::map" {
+            return;
+        }
+        let Some(fields) = self.record_fields(m, &pos[2]) else {
+            return;
+        };
+        if name == "start" && !fields.contains_key("state") {
+            self.diagnostic(m, &pos[2], "T004", "start requires an initial state".into());
+        }
+        for (field, (owner, value)) in fields {
+            let expected = match (name, field.as_str()) {
+                ("subscribe", "initial") => "Bool",
+                ("subscribe", "by") => "List",
+                ("subscribe", "maxBytes") | ("start", "maxEvents" | "maxStateBytes") => "Int",
+                ("start", "state") => continue,
+                _ => {
+                    self.diagnostic(
+                        owner,
+                        &value,
+                        "T004",
+                        format!("unexpected {name} field {field}"),
+                    );
+                    continue;
+                }
+            };
+            self.require(owner, &value, args, &field, &[expected]);
+            if expected == "Int"
+                && ungroup(value.clone())
+                    .text()
+                    .to_string()
+                    .parse::<i64>()
+                    .is_ok_and(|n| n <= 0)
+            {
+                self.diagnostic(owner, &value, "P001", format!("{field} must be positive"));
+            }
+        }
+    }
+
     fn inspect_builtin(&mut self, m: ModuleId, n: &Node, name: &str, args: &Params) {
         let pos: Vec<_> = n
             .children()
@@ -1198,6 +1476,9 @@ impl Checker<'_> {
             );
             return;
         }
+        if name == "if" {
+            self.guard(m, &pos[0], args);
+        }
         if matches!(name, "caseOf" | "variant") && pos.len() == 3 {
             if let Some(fields) = self.record_fields(m, &pos[0]) {
                 if name == "caseOf" {
@@ -1219,10 +1500,22 @@ impl Checker<'_> {
                             .deferred
                             .push((site(m, n), "dynamic caseOf handlers".into()));
                     }
-                } else if let Some(tag) = ebo_modules::string(&pos[1])
-                    && !fields.contains_key(&tag)
-                {
-                    self.diagnostic(m, &pos[1], "T004", format!("unknown variant {tag}"));
+                } else if let Some(tag) = ebo_modules::string(&ungroup(pos[1].clone())) {
+                    if let Some((owner, ty)) = fields.get(&tag) {
+                        if self.selected(m, n, args) {
+                            let expected = self
+                                .primitive(*owner, &ungroup(ty.clone()), args)
+                                .unwrap_or(UNKNOWN);
+                            let actual = self.kind(m, &pos[2], args);
+                            self.compare_kinds(m, &pos[2], actual, expected, "variant payload");
+                        }
+                    } else if self.selected(m, n, args) {
+                        self.diagnostic(m, &pos[1], "T004", format!("unknown variant {tag}"));
+                    }
+                } else {
+                    self.report
+                        .deferred
+                        .push((site(m, n), "dynamic variant tag and payload".into()));
                 }
             } else {
                 self.report
@@ -1321,8 +1614,11 @@ impl Checker<'_> {
                 "discover requires an explicit edits policy".into(),
             );
         }
-        if matches!(name, "watch" | "advance") {
+        if matches!(name, "watch" | "advance" | "subscribe") {
             self.watch_source(m, &pos[usize::from(name == "advance")], args);
+        }
+        if matches!(name, "subscribe" | "live::map" | "start") {
+            self.live_call(m, name, &pos, args);
         }
         let backward = matches!(
             name,
@@ -1473,6 +1769,8 @@ impl Checker<'_> {
             "dropRows" => &[&["Matrix"], &["Int", "Rational"]],
             "load" => &[&["String"]],
             "snapshot" | "materialize" | "dataset" | "selectGraph" => &[&["Graph", "Module"]],
+            "graphEntries" => &[&["Graph"]],
+            "termComponents" => &[&["Term", "IRI", "String", "Int", "Bool"]],
             "asserted" | "canonicalize" => &[&["Snapshot"]],
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
             "match" => &[
@@ -1484,6 +1782,9 @@ impl Checker<'_> {
             "edge" => &[&["IRI"]],
             "transitive" | "closure" => &[&["Pattern", "Relationship"]],
             "watch" => &[&["Snapshot"], &["Pattern"]],
+            "subscribe" => &[&["Snapshot"], &["Pattern"], &["Record"]],
+            "live::map" => &[&["Function"], &["LiveSubscription"]],
+            "start" => &[&["Function"], &["LiveSubscription"], &["Record"]],
             "atLeast" => &[&["Pattern"], &["Int"]],
             "advance" => &[&["Watch"], &["Snapshot"]],
             "cards" if pos.len() == 2 => &[&["Watch"], &["IRI"]],
@@ -1574,18 +1875,12 @@ impl Checker<'_> {
     }
 
     fn compare_kinds(&mut self, m: ModuleId, n: &Node, actual: Sort, expected: Sort, name: &str) {
-        if (expected == "Rational" && actual == "Int")
-            || (expected == "Int" && actual == "Rational")
-        {
+        if accepts_other(expected, actual) {
             if expected == "Int" {
                 self.report
                     .deferred
                     .push((site(m, n), format!("{name} requires an integral value")))
             }
-            return;
-        }
-        if expected == "Type" && matches!(actual, "IRI" | "Record" | "Tuple") {
-            // The annotation supplies a type context for this class or datatype IRI.
             return;
         }
         if actual == UNKNOWN
@@ -1599,9 +1894,7 @@ impl Checker<'_> {
                 site(m, n),
                 format!("{name} requires a value or graph check"),
             ));
-        } else if expected != actual
-            && !(expected == "Term" && matches!(actual, "Int" | "String" | "Bool" | "IRI"))
-        {
+        } else if expected != actual {
             self.diagnostic(
                 m,
                 n,

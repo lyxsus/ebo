@@ -138,6 +138,10 @@ ebo app io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog inte
 
 Each output row contains the result of `resume(state, reply)` and an RDF receipt for the observed value. Ordinals identify rows within this invocation. Digests cover JSON values, and establish neither source authenticity nor future freshness.
 
+For an exact source check, add `expectedUrl` to a `Page` request. For example, use `(kind: "Page", key: "home", expectedUrl: url, selector: "head > title", state: url)`. The grant for `home` must match that URL exactly. Use a canonical HTTP(S) URL without credentials, a fragment or an empty query delimiter. A mismatch stops the request before the read. Redirects are still refused.
+
+On success `reply::effectiveUrl` is the HTTP client's URL and `reply::value` is the list of selected texts. The recorded value and its digest cover `(effectiveUrl: url, texts: matches)`. Replay checks the URL against the request without fetching the page. Use a trusted recording for provenance. Without `expectedUrl`, the reply and recording keep their original form and the grant URL stays private.
+
 ### Chain observations and replay without grants
 
 ```sh
@@ -390,7 +394,7 @@ The report counts functions that compile as written and functions that would com
 
 Try it in your browser: open [the ranking example](playground.html#math/rank.ebo) and set Mode to GPU rows.
 
-One GPU kernel can compute a `Float32` function for many rows at once. It uses Metal on macOS and WebGPU on Linux and Windows. `--webgpu` uses WebGPU on a Mac too.
+One GPU kernel can compute a `Float32` function for many rows at once. It uses Metal on macOS and WebGPU on Linux. `--webgpu` uses WebGPU on a Mac too.
 
 ```sh
 printf '0.8 3 1 true\n0.2 40 0 false\n' | ebo device gpu examples/math/rank.ebo rank

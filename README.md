@@ -25,15 +25,38 @@ rows = match(ctx, works).
 why(rows, r: bo, w: b1).
 ```
 
-[Documentation](https://lyxsus.github.io/ebo/) · [Playground](https://lyxsus.github.io/ebo/playground.html) · [Vision & Research](https://lyxsus.github.io/ebo/vision.html) · [Interactive experiments](https://lyxsus.github.io/ebo/labs.html)
+**[Run this query in the playground](https://lyxsus.github.io/ebo/playground.html#review).**
+Open **Walkthrough** and choose **Apply edit and run**. Paper b1 loses its
+logic topic. All seven pairs still match. Can you see why?
+
+## Try Ebo
+
+These three experiments run in your browser. Use **Reset** to undo your changes.
+
+| Experiment | Change one thing | What to look for |
+| --- | --- | --- |
+| [Explain a match](https://lyxsus.github.io/ebo/playground.html#review) | Remove the logic topic from b1. | Bo and b1 still match on graphs. Their two explanations become one. |
+| [Edit a program as RDF](https://lyxsus.github.io/ebo/playground.html#logic/rebuild.ebo) | Change the first `op "mul"` to `op "add"` and run. | The rebuilt program computes 4 + 4 instead of 4 × 4. The answer changes from 16 to 8. |
+| [Resume training](https://lyxsus.github.io/ebo/playground.html#training/fit.ebo) | In `iterate(restart, 4, update)`, change 4 to 1 and run. | The resumed run stops at step 5. Its checkpoint no longer matches the eight-step run, so the last value flips from `true` to `false`. |
+
+The [classifier](docs/training.md) trains on four examples. The first two
+values are validation losses on two other examples, before and after the
+full eight steps (about 0.693 and 0.104). They stay fixed when you shorten
+only the resumed run.
+
+[Documentation](https://lyxsus.github.io/ebo/) · [Your first query](https://lyxsus.github.io/ebo/intro.html) · [Vision & Research](https://lyxsus.github.io/ebo/vision.html) · [Interactive experiments](https://lyxsus.github.io/ebo/labs.html)
 
 Ebo is experimental and in alpha. The runtime, the finite controllers and the
 scalar proof checker cover different parts of the language.
 [Reproduce the results and see their limits](docs/research.md).
 
-## Try Ebo
+## Run locally
 
-Run [your first program in the browser](https://lyxsus.github.io/ebo/quickstart.html), with nothing to install. To run the review question on your machine, use stable Rust from the repository root.
+Already have a native build? [Verify its checksum and run a starter project](website/guides/install.md#install-a-native-archive)
+without a Rust toolchain. The [packaging workflow](.github/workflows/installers.yml)
+targets Linux and macOS. Public releases are a separate step.
+
+Start with the [quickstart](https://lyxsus.github.io/ebo/quickstart.html) or run the review query from the repository root with Rust 1.97 or newer and a C compiler. Native packaging uses Rust 1.97.1.
 
 ```sh
 cargo build --locked

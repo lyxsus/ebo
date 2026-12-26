@@ -1,0 +1,29 @@
+...std::types.
+...std::math.
+...std::nn.
+...std::tensor.
+# --- The five formerly open expressions.
+Int8[1] + 1.
+Int8[1] + Int8[1].
+-Int8[1].
+sum(Int8[1]).
+transpose(Int8[[1]]).
+# --- Keep dtype and operand order.
+Int8[-128, 127] + Int8[127, -128].
+255 - UInt8[0, 1, 255].
+Int16[100, -100] - 101.
+Int8[-16, 4, 127] * Int8[8, -2, 1].
+5 * Int32[[-123, 0], [2, 3]].
+-UInt8[0].
+transpose(Int8[[1, -2, 3], [-4, 5, 6]]).
+# --- Sums can cross the output bounds before the last cell.
+sum(Int64[9223372036854775807, 1, -1]).
+sum(Int64[-9223372036854775808, -1, 1]).
+sum(UInt2[3, 3, 1]).
+sum(Int8[[]]).
+# --- The first maximum need not be positive or unique.
+argmax(Int8[-4, -1, -1, -6]).
+argmax(UInt2[2, 2, 2]).
+argmax(Int64[-9223372036854775808]).
+# --- The nonzero factors of an empty shape can just fit in isize.
+sum(reshape(Int8[[]], [0, 9223372036854775807])).

@@ -26,10 +26,17 @@ For one expression, pipe text to the parser. The dash means standard input. The 
 echo 'A @ B @ x + b' | target/debug/ebo inspect tree --start expression -
 ```
 
-With `--json`, `check` and `run` report each error as one JSON object with its
-`code`, `file`, `line`, `column`, `endLine`, `endColumn` and `message`. Lines and
-columns count from 1, columns in characters. A misspelled or unbound name also
-has a `fix`, which replaces the given range with its `text`.
+With `--json`, check the exit status and read both output streams. For a type
+error such as `...std::prelude. a: Int = 1 - 2.5.`, `check --json` writes a
+report with `ok: false` and a `diagnostics` array to standard output.
+`run --json` writes the diagnostic to standard error. A missing final period
+produces a syntax diagnostic on standard error with either command.
+
+A diagnostic includes `code`, `file`, `line`, `column`, `endLine`, `endColumn`
+and `message`. Lines and columns start at 1. Columns count characters.
+When a correction is available, `fix` gives the range and replacement `text`.
+The `bindings` array in a check report can also contain an `inferenceError`
+when the checker cannot infer a type, even if `ok` is true.
 
 ## Edit one definition
 

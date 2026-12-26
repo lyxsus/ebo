@@ -141,4 +141,5 @@ graph give the path of a loaded file inside the project and its digest.
 `load("./review.trig")` reads the file again. Its default graph holds the
 source facts alone, so the same rules can run on it. A loaded proof is a
 description. Run `derive` and `verifyEvidence` again to establish a result.
-TriG readers do not report empty named graphs, so loading drops them.
+Loading TriG preserves empty named graphs, including those named by blank
+nodes. Use `graphEntries` to see the complete list.

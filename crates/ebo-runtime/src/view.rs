@@ -1,4 +1,6 @@
 //! A graph view is built once per snapshot and shared by all pattern leaves.
+mod trig;
+
 use crate::{
     Condition, Graph, Ground,
     algebra::{
@@ -16,15 +18,48 @@ use oxrdf::{
     BlankNode, GraphName, NamedOrBlankNode, Term, Triple, TripleRef,
     vocab::{rdf, rdfs},
 };
-use oxttl::{TriGParser, TurtleParser};
+use oxttl::TurtleParser;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Per graph, by the numbers of a triple in that graph.
-type Origins = HashMap<GraphName, HashMap<Row, Vec<Rc<Origin>>>>;
+type RowOrigins = rpds::HashTrieMap<Row, Vec<Rc<Origin>>>;
+type Origins = HashMap<GraphName, RowOrigins>;
+
+fn row_origins(
+    rows: &mut RowOrigins,
+    row: Row,
+    init: impl FnOnce() -> Vec<Rc<Origin>>,
+) -> &mut Vec<Rc<Origin>> {
+    if !rows.contains_key(&row) {
+        rows.insert_mut(row, init());
+    }
+    rows.get_mut(&row).unwrap()
+}
+
+/// What one `add` or `remove` touched, so that two revisions can be
+/// compared without reading their whole graphs.
+struct Revision {
+    /// The data and the graph before and after this edit.
+    from: (u64, u64),
+    to: (u64, u64),
+    name: GraphName,
+    touched: Vec<Triple>,
+}
+
+/// How many edits back a revision can be compared this way.
+const STEPS: usize = 32;
+
+fn stamp() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The one-based event numbers of each triple in a Turtle file.
 struct Events {
@@ -67,6 +102,10 @@ pub struct Data {
     origins: Rc<Origins>,
     /// The rule program whose conclusions fill the default graph.
     derivation: Option<Rc<crate::logic::Derivation>>,
+    /// Names this data among all others. A copy keeps it.
+    stamp: u64,
+    /// The latest edits that led here, the oldest first.
+    steps: Vec<Rc<Revision>>,
 }
 
 impl std::fmt::Debug for Data {
@@ -86,7 +125,11 @@ pub(crate) struct FrozenGraph {
 
 impl FrozenGraph {
     pub(crate) fn capture(data: &Data) -> Result<Self, String> {
-        if data.original.is_some() || data.events.is_some() || !data.origins.is_empty() {
+        if data.original.is_some()
+            || data.events.is_some()
+            || !data.origins.is_empty()
+            || data.derivation.is_some()
+        {
             return Err("parallel graph requires unmodified literal data".into());
         }
         Ok(Self {
@@ -109,6 +152,8 @@ impl Data {
             events: None,
             origins: Rc::default(),
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 
@@ -137,25 +182,7 @@ impl Data {
             )
             .map_err(|d| format!("[{}] {}", d.code, d.message))?
         } else if source.ends_with(".trig") {
-            let mut blanks = HashMap::<BlankNode, BlankNode>::new();
-            let mut failed = None;
-            let quads = TriGParser::new()
-                .for_slice(bytes)
-                .map_while(|event| event.map_err(|e| failed = Some(e)).ok())
-                .map(|q| {
-                    let mut name = q.graph_name;
-                    if let GraphName::BlankNode(b) = &mut name {
-                        *b = blanks.entry(b.clone()).or_default().clone();
-                    }
-                    let mut t = Triple::new(q.subject, q.predicate, q.object);
-                    scope(&mut t, &mut blanks);
-                    t.in_graph(name)
-                });
-            let dataset = Dataset::from_quads([], quads);
-            match failed {
-                Some(e) => return Err(format!("invalid TriG ({e})")),
-                None => dataset,
-            }
+            trig::load(bytes)?
         } else {
             let mut blanks = HashMap::new();
             let mut failed = None;
@@ -182,6 +209,8 @@ impl Data {
             original: None,
             origins: Rc::default(),
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -225,7 +254,7 @@ impl Data {
                 let target = origins.entry(name.clone()).or_default();
                 for row in graph.rows() {
                     let place = merged.row(graph.triple(row)).expect("merged triple");
-                    let all = target.entry(place).or_default();
+                    let all = row_origins(target, place, Vec::new);
                     for origin in data.origins(name, graph, row, &source) {
                         if !all.iter().any(|old| {
                             old.source == origin.source
@@ -245,6 +274,8 @@ impl Data {
             events: None,
             derivation: None,
             origins: Rc::new(origins),
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 
@@ -302,6 +333,8 @@ impl Data {
             events: None,
             derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -316,13 +349,13 @@ impl Data {
         }
         let dataset = self.dataset.merge(&other.dataset);
         let merged = dataset.default_graph();
-        let mut origins = HashMap::<Row, Vec<Rc<Origin>>>::new();
+        let mut origins = RowOrigins::new();
         for data in [self, other] {
             let source = Rc::from(data.source.as_str());
             let g = data.dataset.default_graph();
             for row in g.rows() {
                 let place = merged.row(g.triple(row)).expect("merged triple");
-                let all = origins.entry(place).or_default();
+                let all = row_origins(&mut origins, place, Vec::new);
                 for origin in data.origins(&GraphName::DefaultGraph, g, row, &source) {
                     if !all.iter().any(|old| old.source == origin.source) {
                         all.push(origin)
@@ -337,6 +370,8 @@ impl Data {
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
             events: None,
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -353,7 +388,10 @@ impl Data {
             .dataset
             .union_at(name, &other.dataset)
             .ok_or("select a single default graph delta")?;
-        let source = Rc::from(self.source.as_str());
+        let source = self
+            .original
+            .clone()
+            .unwrap_or_else(|| Rc::from(self.source.as_str()));
         let extra = Rc::from(other.source.as_str());
         let mut origins = self.origins.clone();
         let bucket = Rc::make_mut(&mut origins).entry(name.clone()).or_default();
@@ -363,8 +401,8 @@ impl Data {
         for row in added.rows() {
             // An edit keeps the numbers of all triples that were there before.
             let place = new.row(added.triple(row)).expect("added triple");
-            let all = bucket.entry(place).or_insert_with(|| {
-                old.filter(|g| g.position(place).is_some())
+            let all = row_origins(bucket, place, || {
+                old.filter(|g| g.ordinal(place).is_some())
                     .map(|g| self.origins(name, g, place, &source))
                     .unwrap_or_default()
             });
@@ -374,13 +412,17 @@ impl Data {
                 }
             }
         }
+        let stamp = stamp();
+        let steps = self.stepped(name, &dataset, stamp, other);
         Ok(Self {
             source: format!("({} {name} + {})", self.source, other.source),
-            original: Some(self.original.clone().unwrap_or(source)),
+            original: Some(source),
             dataset,
             events: self.events.clone(),
             derivation: self.derivation.clone(),
             origins,
+            stamp,
+            steps,
         })
     }
 
@@ -392,16 +434,27 @@ impl Data {
         let mut origins = self.origins.clone();
         let left = dataset.graph(name).expect("edited graph").clone();
         if let Some(known) = Rc::make_mut(&mut origins).get_mut(name) {
-            known.retain(|&row, _| left.position(row).is_some());
+            let old = self.dataset.graph(name).expect("existing graph");
+            for triple in other.dataset.default_graph().triples() {
+                if let Some(row) = old.row(triple) {
+                    known.remove_mut(&row);
+                }
+            }
         }
         if left.is_sparse() {
             dataset.compact(name);
             let new = dataset.graph(name).expect("edited graph");
             if let Some(known) = Rc::make_mut(&mut origins).get_mut(name) {
                 let moved = |(row, all)| (new.row(left.triple(row)).expect("kept triple"), all);
-                *known = std::mem::take(known).into_iter().map(moved).collect();
+                *known = known
+                    .iter()
+                    .map(|(k, v)| (*k, v.clone()))
+                    .map(moved)
+                    .collect();
             }
         }
+        let stamp = stamp();
+        let steps = self.stepped(name, &dataset, stamp, other);
         Ok(Self {
             source: format!("({} {name} - {})", self.source, other.source),
             original: Some(
@@ -413,7 +466,73 @@ impl Data {
             events: self.events.clone(),
             derivation: self.derivation.clone(),
             origins,
+            stamp,
+            steps,
         })
+    }
+
+    /// The edits of a revision made by adding or removing `other`.
+    fn stepped(
+        &self,
+        name: &GraphName,
+        dataset: &Dataset,
+        stamp: u64,
+        other: &Data,
+    ) -> Vec<Rc<Revision>> {
+        let edit = other.dataset.default_graph();
+        let version = |d: &Dataset| d.graph(name).map_or(0, |g| g.version());
+        // A large edit costs as much to remember as to find again.
+        let size = dataset.graph(name).map_or(0, |g| g.rows().len());
+        if edit.rows().len() > 64 + size / 8 {
+            return Vec::new();
+        }
+        let skip = (self.steps.len() + 1).saturating_sub(STEPS);
+        let mut steps = self.steps[skip..].to_vec();
+        steps.push(Rc::new(Revision {
+            from: (self.stamp, version(&self.dataset)),
+            to: (stamp, version(dataset)),
+            name: name.clone(),
+            touched: edit.triples().map(|t| t.into_owned()).collect(),
+        }));
+        steps
+    }
+
+    /// Every triple of graph `name` whose presence or sources can differ
+    /// between `before` and this revision of it, if the edits are known.
+    pub(crate) fn touched_since(
+        &self,
+        before: &Data,
+        name: &GraphName,
+    ) -> Option<HashSet<&Triple>> {
+        let version = |d: &Data| d.dataset.graph(name).map_or(0, |g| g.version());
+        // Sources without an edit of their own carry this label.
+        let kept = before.original.as_deref().unwrap_or(before.source.as_str());
+        if self.original.as_deref() != Some(kept) {
+            return None;
+        }
+        let mut at = (self.stamp, version(self));
+        let mut touched = HashSet::new();
+        for step in self.steps.iter().rev() {
+            if step.to != at {
+                return None;
+            }
+            if step.name == *name {
+                touched.extend(&step.touched);
+            }
+            at = step.from;
+            if at == (before.stamp, version(before)) {
+                return Some(touched);
+            }
+        }
+        None
+    }
+}
+
+/// A term as a view numbers it.
+fn ground(term: Term) -> Ground {
+    match term {
+        Term::NamedNode(iri) => Ground::Iri(Arc::new(iri)),
+        term => Ground::Other(term.to_string().into()),
     }
 }
 
@@ -517,14 +636,17 @@ impl View {
     }
 
     pub fn revise(&self, data: Rc<Data>) -> Result<Self, Fault> {
-        let mut view = Self::build(
-            data,
-            self.profile,
-            self.name.clone(),
-            self.complete.clone(),
-            self.supports().is_some(),
-            Some(&self.arena),
-        )?;
+        let mut view = match self.shared_revision(&data) {
+            Some(view) => view,
+            None => Self::build(
+                data,
+                self.profile,
+                self.name.clone(),
+                self.complete.clone(),
+                self.supports().is_some(),
+                Some(&self.arena),
+            )?,
+        };
         view.schema = self.schema.clone();
         view.paths_closed = self.paths_closed;
         view.scoped = self.scoped.clone();
@@ -533,6 +655,77 @@ impl View {
         } else {
             Ok(view)
         }
+    }
+
+    /// A view of `data` that shares this one's indexes and holds only its
+    /// edits: the same answers as a view built whole, for the cost of the
+    /// edit. Fall back for rules, canonical views and unknown edits.
+    fn shared_revision(&self, data: &Rc<Data>) -> Option<Self> {
+        if self.profile != Regime::None || self.is_canonical() {
+            return None;
+        }
+        // A skipped remove followed by an insert can change order without
+        // changing membership. Fact IDs also determine provenance. For a
+        // batch, rebuild in dataset order and still use the fast watch delta.
+        if data.steps.last()?.from.0 != self.data.stamp {
+            return None;
+        }
+        let selected = data.dataset.graph(&self.name)?;
+        let touched = data.touched_since(&self.data, &self.name)?;
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for triple in touched {
+            let now = selected.row(triple.as_ref());
+            match (self.row_of(triple), now) {
+                (Some(row), None) => removed.push(row),
+                (None, Some(row)) => added.push((selected.ordinal(row)?, triple)),
+                _ => (),
+            }
+        }
+        added.sort_unstable_by_key(|&(position, _)| position);
+        let mut terms = self.graph.terms.revision();
+        for &id in removed.iter().flatten() {
+            terms.remove(id);
+        }
+        let added: Vec<_> = added
+            .into_iter()
+            .map(|(_, triple)| {
+                [
+                    triple.subject.clone().into(),
+                    Term::from(triple.predicate.clone()),
+                    triple.object.clone(),
+                ]
+                .map(|term| terms.add(ground(term)))
+            })
+            .collect();
+        let index = self.graph.index.revised(&removed, &added)?;
+        let terms = Arc::new(terms);
+        let arena = self
+            .arena
+            .revised(data.clone(), terms.clone(), removed.len(), index.order());
+        let graph = Graph {
+            terms,
+            index,
+            occurrences: Vec::new(),
+            rdf_type: self.graph.rdf_type,
+            subclass: self.graph.subclass,
+        };
+        let identity = format!("{} {} {}", data.source, self.name, self.profile.name()).into();
+        Some(Self {
+            data: data.clone(),
+            profile: self.profile,
+            name: self.name.clone(),
+            complete: self.complete.clone(),
+            scoped: BTreeSet::new(),
+            paths_closed: false,
+            graph,
+            identity,
+            axis_identity: Arc::new(()),
+            arena: Rc::new(arena),
+            watch_delta: Default::default(),
+            schema: None,
+            visible: None,
+        })
     }
 
     fn build(
@@ -688,6 +881,23 @@ impl View {
         self.arena.fact(id)
     }
 
+    /// The fact that states `triple`, if there is one.
+    pub(crate) fn find(&self, triple: &Triple) -> Option<Fact<'_>> {
+        let row = self.row_of(triple)?;
+        Some(self.fact(crate::reason::fact_id(&self.graph, &row)?))
+    }
+
+    /// The numbers of a triple that this view states.
+    fn row_of(&self, triple: &Triple) -> Option<[u32; 3]> {
+        let lookup = |term: Term| self.graph.terms.lookup(&ground(term));
+        let row = [
+            lookup(triple.subject.clone().into())?,
+            lookup(triple.predicate.clone().into())?,
+            lookup(triple.object.clone())?,
+        ];
+        self.graph.index.edge(&row).map(|_| row)
+    }
+
     pub fn is_canonical(&self) -> bool {
         self.visible.is_some()
     }
@@ -752,6 +962,8 @@ impl View {
             events: None,
             derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 
@@ -972,5 +1184,127 @@ impl View {
             Rc::strong_count(&self.arena),
             Arc::strong_count(&self.axis_identity),
         ]
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use crate::reason::Basis;
+
+    fn data(source: &str, triples: &[(u32, u32, u32)]) -> Data {
+        let text: String = triples
+            .iter()
+            .map(|(s, p, o)| format!("<urn:s{s}> <urn:p{p}> <urn:o{o}> .\n"))
+            .collect();
+        Data::load(&format!("{source}.ttl"), text.as_bytes()).unwrap()
+    }
+
+    /// Facts in order, with their sources, and every bucket by fact number.
+    fn contents(view: &View) -> (Vec<String>, Vec<Vec<usize>>) {
+        let facts = view.facts().map(|fact| {
+            let sources = match fact.basis() {
+                Basis::Asserted(a) => format!("{:?}", a.origins),
+                Basis::Derived { .. } => unreachable!(),
+            };
+            format!("{:?} {sources}", fact.triple)
+        });
+        let term = |kind, i| {
+            Ground::Iri(Arc::new(oxrdf::NamedNode::new_unchecked(format!(
+                "urn:{kind}{i}"
+            ))))
+        };
+        let mut buckets = Vec::new();
+        for p in 0..3 {
+            let p = format!("urn:p{p}");
+            for s in [None].into_iter().chain((0..14).map(Some)) {
+                for o in [None].into_iter().chain((0..10).map(Some)) {
+                    let (s, o) = (s.map(|s| term("s", s)), o.map(|o| term("o", o)));
+                    let found = view.edges(s.as_ref(), &p, o.as_ref());
+                    buckets.push(found.map(|(id, _)| id).collect());
+                }
+            }
+        }
+        (facts.collect(), buckets)
+    }
+
+    #[test]
+    fn skipped_reinsert_moves_the_fact_and_its_evidence_together() {
+        let view = |d| {
+            View::tracked(d, Regime::None, GraphName::DefaultGraph, Default::default()).unwrap()
+        };
+        let base = view(Rc::new(data("before", &[(0, 0, 0), (1, 0, 0)])));
+        let edit = data("after", &[(0, 0, 0)]);
+        let removed = base.data.remove(&base.name, &edit).unwrap();
+        let changed = Rc::new(removed.add(&base.name, &edit).unwrap());
+        let revised = base.revise(changed.clone()).unwrap();
+        assert_eq!(contents(&revised), contents(&view(changed)));
+    }
+
+    #[test]
+    fn fresh_subject_churn_releases_dead_view_terms() {
+        let mut last = View::tracked(
+            Rc::new(data("base", &[(0, 0, 0)])),
+            Regime::None,
+            GraphName::DefaultGraph,
+            Default::default(),
+        )
+        .unwrap();
+        let start = last.graph.terms.len();
+        for id in 1..100 {
+            let edit = data("next", &[(id, 0, 0)]);
+            let added = last.data.add(&last.name, &edit).unwrap();
+            last = last.revise(added.into()).unwrap();
+            let removed = last.data.remove(&last.name, &edit).unwrap();
+            last = last.revise(removed.into()).unwrap();
+            assert!(!last.graph.index.is_whole());
+            assert!(last.graph.terms.len() <= start + 1);
+        }
+        assert_eq!(last.facts().len(), 1);
+    }
+
+    #[test]
+    fn a_shared_revision_reads_like_a_view_built_whole() {
+        let view = |data: Data, tracked: bool| {
+            let build = if tracked { View::tracked } else { View::new };
+            build(
+                Rc::new(data),
+                Regime::None,
+                GraphName::DefaultGraph,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let mut seed = 1u32;
+        let mut next = move |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % n
+        };
+        let mut shared = 0;
+        for tracked in [false, true] {
+            let all: Vec<_> = (0..120).map(|i| (i % 12, i % 3, i % 8)).collect();
+            let mut last = view(data("start", &all), tracked);
+            // Buckets built early are the ones that revisions share.
+            contents(&last);
+            for step in 0..120 {
+                // A few names are new, and many edits meet facts that are there.
+                let edit: Vec<_> = (0..1 + next(3))
+                    .map(|_| (next(14), next(3), next(10)))
+                    .collect();
+                let edit = data(&format!("e{}", step % 7), &edit);
+                let changed = if next(2) == 0 {
+                    last.data.add(&GraphName::DefaultGraph, &edit)
+                } else {
+                    last.data.remove(&GraphName::DefaultGraph, &edit)
+                };
+                let changed = Rc::new(changed.unwrap());
+                shared += usize::from(last.shared_revision(&changed).is_some());
+                let revised = last.revise(changed.clone()).unwrap();
+                let whole = view((*changed).clone(), tracked);
+                assert_eq!(contents(&revised), contents(&whole), "step {step}");
+                last = revised;
+            }
+        }
+        assert_eq!(shared, 240);
     }
 }

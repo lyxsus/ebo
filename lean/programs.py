@@ -14,6 +14,7 @@ the Rust runtime. It is not a proof about the Rust runtime.
 Each file in lean/cases says by its name what must happen to its programs:
 
 - answers, patterns, tensors: Ebo and Lean give the same answer to every result.
+- obligations: all results proved and compared, including an invalid path obligation.
 - failures: Ebo refuses or fails, and Lean proves that the program fails.
 - unsupported: Lean says that a result is unknown.
 - rejected: Ebo's linker or checker refuses. The linker's refusal means that there
@@ -23,6 +24,7 @@ A line `# ---` separates the programs of one file, and what stands before the
 first one is put before all of them.
 """
 
+from copy import deepcopy
 import argparse
 import collections
 import itertools
@@ -58,13 +60,26 @@ class Program:
         self.counts = collections.Counter()
         self.state = None
         self.problem = None
+        self.blank_report = None
+        self.blank_names = {}
+        self.blank_labels = {}
 
 
 def run(*command, cwd=ROOT):
+    # The benchmark explicitly supplies only its own local RDF inputs.
+    env = None
+    if command[:3] == (EBO, "proof", "lean") and len(command) == 4:
+        env = os.environ.copy()
+        env.pop("EBO_LEAN_INPUT_ROOT", None)
+        source = Path(command[3])
+        examples_dir = (ROOT / "examples").resolve()
+        if (cwd / source).resolve().is_relative_to(examples_dir):
+            env["EBO_LEAN_INPUT_ROOT"] = str(examples_dir)
     try:
         return subprocess.run(
             [str(c) for c in command],
             cwd=cwd,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -130,18 +145,61 @@ def real(parts):
     return -value if parts["neg"] else value
 
 
-def same(expected, answer):
+def path_report(answer):
+    """Distinguish the closed-path observation from an ordinary record with a kind field."""
+    return (
+        isinstance(answer, dict)
+        and answer.get("kind") in ("path", "obligation", "projection")
+        and answer.keys() == {
+            "kind", "operation", "label", "graph", "infer", "min", "max", "complete",
+            "valid", "status", "exists", "keys", "values", "witness_count", "obligations",
+        }
+    )
+
+
+def same(expected, answer, source=None):
     """Whether Ebo's JSON says what Lean's does."""
     if isinstance(expected, list) and isinstance(answer, list):
-        return len(expected) == len(answer) and all(map(same, expected, answer))
+        return len(expected) == len(answer) and all(
+            same(x, y, source) for x, y in zip(expected, answer)
+        )
     if isinstance(expected, dict) and isinstance(answer, dict):
         kind = answer.get("kind")
+        if path_report(answer):
+            # Only the runtime knows the run-local source identity. All other fields
+            # (including ordered keys and values, bounds and reasons) must match.
+            snapshot = expected.get("snapshot")
+            profile = answer["infer"]
+            if profile not in ("none", "subclass", "rdfsClosure", "owlRL"):
+                return False
+            if not isinstance(snapshot, str) or not re.fullmatch(r".+ DEFAULT " + profile, snapshot):
+                return False
+            if source is not None and (profile != "none" or snapshot != f"{source} DEFAULT none"):
+                return False
+            if kind == "projection":
+                source = snapshot.removesuffix(" DEFAULT none")
+            expected = {k: v for k, v in expected.items() if k != "snapshot"}
+        if kind == "keyedMap" and answer.keys() == {"kind", "axis", "values"}:
+            axis = expected.get("axis")
+            if not isinstance(axis, dict) or expected.keys() != answer.keys():
+                return False
+            identity = axis.get("snapshot")
+            if not isinstance(identity, str) or not re.fullmatch(r".+ DEFAULT none", identity):
+                return False
+            if source is not None and identity != f"{source} DEFAULT none":
+                return False
+            expected = {**expected, "axis": {k: v for k, v in axis.items() if k != "snapshot"}}
         if kind == "tensor":
             # Ebo shows the first cells of a large tensor.
             cells, shown = answer["cells"], expected.get("preview", [])
+            if ("axes" in answer) != ("axes" in expected):
+                return False
+            if "axes" in answer and not same(expected["axes"], answer["axes"], source):
+                return False
             return (
-                all(expected.get(k) == answer[k] for k in ("kind", "dtype", "shape"))
-                and (len(shown) == len(cells) or expected["truncated"] and shown)
+                all(same(expected.get(k), answer[k]) for k in ("kind", "dtype", "shape", "bytes"))
+                and len(shown) == min(len(cells), 16)
+                and expected.get("truncated") is (len(cells) > 16)
                 and all(map(same, shown, cells))
             )
         if kind == "rows":
@@ -149,13 +207,33 @@ def same(expected, answer):
                 expected.get("kind") == "rows"
                 and expected["columns"] == answer["columns"]
                 and expected["witness_count"] == answer["witness_count"]
+                and expected.get("unproven", []) == answer.get("unproven", [])
+                and expected.get("rejected", []) == []
                 and matching(answer["keys"], expected["keys"], {})
             )
-        if kind in ("graph", "snapshot", "pattern"):
-            shared = {"triples", "columns", "kind"} & answer.keys()
-            return all(k not in expected or expected[k] == answer[k] for k in shared)
+        if kind == "graph" and answer.keys() in (
+            {"kind", "triples", "blank_nodes"}, {"kind", "triples", "blank_nodes", "facts"}
+        ):
+            # CLI graph summaries include both counts. Positive cases also
+            # compare every listed triple in whole().
+            fields = {"kind", "triples", "blank_nodes"}
+            return (
+                isinstance(expected.get("source"), str)
+                and expected.keys() == fields | {"source"}
+                and all(same(expected[k], answer[k], source) for k in fields)
+            )
+        if kind == "snapshot" and "coverage" in answer:
+            # The run-local source is outside the model. Check the remaining
+            # fields exactly, including profile and closure declarations.
+            return (
+                isinstance(expected.get("source"), str)
+                and expected.keys() == answer.keys() | {"source"}
+                and all(same(expected[k], answer[k], source) for k in answer)
+            )
+        if kind == "pattern":
+            return expected == answer
         keys = expected.keys() == answer.keys()
-        return keys and all(same(expected[k], answer[k]) for k in answer)
+        return keys and all(same(expected[k], answer[k], source) for k in answer)
     if isinstance(answer, dict) and answer.get("kind") == "float":
         return bits(expected) == bits(real(answer))
     # Ebo prints a whole number as text where JSON readers may round it: in a tensor
@@ -225,6 +303,12 @@ def compare(program):
     graph = run(EBO, "proof", "lean", "--graph", program.path).stdout.splitlines()
     if facts(graph) != sorted(program.facts):
         raise Mismatch("the syntax tree in the Lean file is not the graph of the program")
+    if any(f"\n#answers_with_{kind} program inputs\n" in program.lean
+           for kind in ("inputs", "datasets")):
+        program.counts["programs with file inputs"] += 1
+        program.counts["proved with file inputs"] += sum(
+            bool(r.get("proved") and r.get("fileInputs")) for r in program.results.values()
+        )
     program.counts["graphs"] += 1
     results = program.results
     answers = {k: r["answer"] for k, r in results.items() if "answer" in r}
@@ -238,6 +322,16 @@ def compare(program):
 
     ran = run(EBO, "run", "--json", program.path)
     report = json.loads(ran.stdout) if ran.stdout.strip() else None
+    if program.expect == "obligations":
+        # Match every observation, including the ones after an invalid lookup.
+        if ran.returncode or not isinstance(report, dict):
+            raise Mismatch("an obligation must let the program continue")
+        observations = report.get("observations")
+        values = report.get("values")
+        if not isinstance(observations, list) or not isinstance(values, dict):
+            raise Mismatch("missing observations or named values")
+        if results.keys() != values.keys() | {str(i) for i in range(len(observations))}:
+            raise Mismatch("Lean and Ebo report different sets of results")
     if ran.returncode == 0 and failed:
         raise Mismatch(f"Lean proves that the program fails, but it runs: {failed}")
     if ran.returncode and not failed and not open_:
@@ -271,14 +365,60 @@ def compare(program):
     whole(program, {k: a for k, a in answers.items() if not k.isdigit()})
 
 
+def bind_blanks(program, report, expected, answer, paths):
+    """Use one bijection per Rust run, only at Lean's actual blank term positions."""
+    if program.blank_report is not report:
+        program.blank_report = report
+        program.blank_names.clear()
+        program.blank_labels.clear()
+    # Never alter the recorded Lean result or reorder the rows of a list.
+    root = [deepcopy(answer)]
+    for path in paths:
+        ours, theirs, key = root, [expected], 0
+        for step in path:
+            ours, theirs, key = ours[key], theirs[key], step
+            if isinstance(ours, list) and isinstance(theirs, list) and type(key) is int:
+                if 0 <= key < min(len(ours), len(theirs)):
+                    continue
+            if isinstance(ours, dict) and isinstance(theirs, dict) and type(key) is str:
+                if key in ours and key in theirs:
+                    continue
+            raise Mismatch(f"RDF blank at a missing position {path}")
+        old, new = ours[key], theirs[key]
+        if not isinstance(old, str) or not re.fullmatch(r"_:b[0-9]+_[0-9]+", old):
+            raise Mismatch(f"invalid symbolic blank at {path}")
+        if not isinstance(new, str) or not re.fullmatch(r"_:[0-9A-Za-z_]+", new):
+            raise Mismatch(f"missing RDF blank at {path}")
+        if (program.blank_names.setdefault(old, new) != new
+                or program.blank_labels.setdefault(new, old) != old):
+            raise Mismatch(f"inconsistent RDF blank identity at {path}")
+        ours[key] = new
+    return root[0]
+
+
 def check(program, name, report, answer):
     found = report.get("observations" if name.isdigit() else "values", {})
     if not comparable(answer) or not name.isdigit() and name not in found:
         program.counts["not compared"] += 1
         return
     expected = found[int(name)] if name.isdigit() else found[name]
-    if not same(expected, answer):
+    source = None
+    if program.expect == "obligations":
+        # One named graph per fixture. Nested paths must also use its snapshot.
+        graph = report.get("values", {}).get("g")
+        if not isinstance(graph, dict) or graph.get("kind") != "graph":
+            raise Mismatch("missing source graph")
+        source = graph.get("source")
+        if not isinstance(source, str) or not source:
+            raise Mismatch("missing graph identity")
+    paths = program.results[name].get("blankPaths")
+    if paths:
+        answer = bind_blanks(program, report, expected, answer, paths)
+    if not same(expected, answer, source):
         raise Mismatch(f"{name}: Ebo gives {json.dumps(expected)}, Lean {json.dumps(answer)}")
+    if (path_report(answer) and answer["kind"] == "obligation"
+            and answer["status"] == "invalid" and answer["operation"] == "unique"):
+        program.counts["invalid unique"] += 1
     program.counts["compared"] += 1
 
 
@@ -291,7 +431,7 @@ def whole(program, answers):
     asked = "".join(f"std::rdf::triples({name}).\n" for name in names)
     more.write_text(program.path.read_text() + "\n" + asked)
     ran = run(EBO, "run", "--json", more)
-    if not ran.stdout.strip():
+    if not ran.stdout.strip() or (program.expect == "obligations" and ran.returncode):
         raise Mismatch(f"Ebo can't list the triples: {ran.stderr}")
     found = json.loads(ran.stdout)["observations"][-len(names) :]
     for name, triples in zip(names, found):
@@ -306,6 +446,15 @@ def judge(program):
     c = program.counts
     if program.expect in ("answers", "patterns", "tensors"):
         good = program.state == "certified" and not c["failing"] | c["unknown"] | c["limit"]
+    elif program.expect == "obligations":
+        good = (
+            program.state == "certified"
+            and c["invalid unique"] > 0
+            and c["whole graphs"] == 1
+            and c["results"] == c["proved"] == c["compared"]
+            and not (c["failing"] or c["agreed failures"] or c["not compared"]
+                     or c["unknown"] or c["limit"] or c["unproved"])
+        )
     elif program.expect == "failures":
         good = program.state == "certified" and c["agreed failures"] and not c["not compared"]
     elif program.expect == "unsupported":
@@ -389,10 +538,14 @@ def summary(title, programs):
     print(f"  {total['failing']} that `ebo run` ends with an error")
     print(f"  {total['results']} results in Lean:")
     print(f"    {total['proved']} proved, {total['unknown']} unsupported, "
-          f"{total['limit']} at the step limit, {total['unproved']} functions without a theorem")
+          f"{total['limit']} at the step limit, {total['unproved']} values without a theorem")
     print(f"    {total['compared']} answers equal to Ebo's, "
           f"{total['agreed failures']} failures that Ebo shares, "
           f"{total['not compared']} not compared")
+    if total["programs with file inputs"]:
+        conditional = total["proved with file inputs"]
+        print(f"    {total['proved'] - conditional} proved without file inputs, "
+              f"{conditional} proved using explicit RDF inputs")
     if total["whole graphs"]:
         print(f"    {total['whole graphs']} graphs equal triple by triple")
     print(f"  {sum(p.problem is not None for p in programs)} PROBLEMS")

@@ -6,7 +6,7 @@
 ...std::json.
 ...std::encoding.
 { fail, failed, ask, finish, usage, follow, isText, part, same } = src::steps.
-{ acquire } = src::grants.
+{ acquire, boundPage, pageMatches } = src::grants.
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(arguments) = if(
@@ -147,7 +147,24 @@ checked(s, row) = {
         !same(part(row, "program"), s::run::program) | !same(part(row, "request"), s::request) | !same(part(row, "ordinal"), s::ordinal) | !same(part(row, "digest"), digestOf(part(row, "value"))) =>
             fail("receipt mismatch");
         jsonKind(eof) != "boolean" => fail("missing stream marker");
+        boundPage(s::request) => ask(
+            "parseUrl",
+            part(row::value, "effectiveUrl"),
+            (s: s, row: row),
+            checkedPage
+        );
         else => observed(s, part(row, "value"), eof)
+    }
+}.
+
+checkedPage(saved, url) = {
+    value = saved::row::value.
+    texts = part(value, "texts").
+    if {
+        !pageMatches(saved::s::request, value::effectiveUrl, url) => fail("Page URL mismatch");
+        jsonKind(texts) != "array" => fail("invalid Page texts");
+        count([t for t in texts if !isText(t)]) != 0 => fail("invalid Page texts");
+        else => observed(saved::s, value, saved::row::eof)
     }
 }.
 
@@ -174,7 +191,17 @@ observed(s, value, eof) = {
 
 recorded(seen, nothing) = {
     s = seen::s.
-    observation = (value: seen::value, ordinal: s::ordinal, digest: seen::digest).
+    # Keep the text list in reply::value. The digest covers both fields for a bound Page.
+    observation = if(
+        boundPage(s::request),
+        (
+            value: seen::value::texts,
+            ordinal: s::ordinal,
+            digest: seen::digest,
+            effectiveUrl: seen::value::effectiveUrl
+        ),
+        (value: seen::value, ordinal: s::ordinal, digest: seen::digest)
+    ).
     if {
         seen::eof & (s::request::kind != "Lines" | !same(seen::value, "")) =>
             fail("invalid stream end");

@@ -42,12 +42,6 @@ Float16[1].
 ...std::math.
 ...std::nn.
 Bool[true].
-# --- Some indices of a tensor at once.
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-Float32[1, 2][[1, 0]].
 # --- Arithmetic without cells.
 ...std::types.
 ...std::tensor.
@@ -84,33 +78,3 @@ Float32[1e38 * 10].
 # ---
 ...std::types.
 Float32[1e39].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-Int8[1] + 1.
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-Int8[1] + Int8[1].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
--Int8[1].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-sum(Int8[1]).
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-transpose(Int8[[1]]).

@@ -11,7 +11,8 @@ pub enum Native {
     Declaration(Box<String>),
 }
 
-/// The one namespace that declares each name.
+/// The one namespace that declares each identity. Qualify an identity when
+/// its public name is already used for another operation.
 const HOMES: &[(&str, &[&str])] = &[
     ("path", &["extension", "fileName"]),
     ("xml", &["parseXml", "toXml"]),
@@ -22,6 +23,7 @@ const HOMES: &[(&str, &[&str])] = &[
     ),
     ("encoding", &["digest", "fromUtf8", "sha256", "toUtf8"]),
     ("http", &["httpRequest"]),
+    ("live", &["live::map", "start", "subscribe"]),
     (
         "text",
         &[
@@ -359,6 +361,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "editor",
             "equivalent",
             "exports",
+            "graphEntries",
             "identity",
             "instantiate",
             "intersectAll",
@@ -382,6 +385,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "selectGraph",
             "snapshot",
             "syntax",
+            "termComponents",
             "termInfo",
             "triples",
             "unique",
@@ -625,11 +629,20 @@ const HOST: &[&str] = &[
 ];
 type Members = BTreeMap<String, Native>;
 type Library = BTreeMap<String, Members>;
-fn declare(names: &[&str]) -> impl Iterator<Item = (String, Native)> {
-    names
-        .iter()
-        .map(|n| (n.to_string(), Native::Declaration(Box::new(n.to_string()))))
+
+pub(crate) fn label(identity: &str) -> &str {
+    identity
+        .rsplit_once("::")
+        .map_or(identity, |(_, name)| name)
 }
+
+fn declare(names: &[&str]) -> impl Iterator<Item = (String, Native)> {
+    names.iter().map(|&id| {
+        let declaration = Native::Declaration(Box::new(id.to_owned()));
+        (label(id).to_owned(), declaration)
+    })
+}
+
 fn library() -> &'static Library {
     static INDEX: OnceLock<Library> = OnceLock::new();
     INDEX.get_or_init(|| {
@@ -696,14 +709,31 @@ pub fn is_type(name: &str) -> bool {
 }
 
 pub fn is_builtin(name: &str) -> bool {
+    let key = label(name);
     library()
         .values()
-        .any(|ns| matches!(ns.get(name), Some(Native::Declaration(_))))
+        .any(|ns| matches!(ns.get(key), Some(Native::Declaration(id)) if id.as_str() == name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_map_has_a_distinct_identity_from_collection_map() {
+        let live = Native::Declaration(Box::new("live::map".into()));
+        let collection = Native::Declaration(Box::new("map".into()));
+        for path in ["std::live", "std::live::prelude"] {
+            assert_eq!(resolve(path, "map"), Some(live.clone()));
+        }
+        for path in ["std::collections", "std::prelude", "std::rdf::prelude"] {
+            assert_eq!(resolve(path, "map"), Some(collection.clone()));
+        }
+        assert!(is_builtin("live::map"));
+        assert_eq!(home("live::map"), Some("std::live"));
+        assert_eq!(home("map"), Some("std::collections"));
+        assert_eq!(source("map"), Some("std::prelude"));
+    }
 
     #[test]
     fn every_name_has_one_home() {
@@ -727,6 +757,10 @@ mod tests {
         }
         assert_eq!(home("exp"), Some("std::math"));
         assert_eq!(source("sum"), Some("std::prelude"));
+        for name in ["subscribe", "start"] {
+            assert_eq!(source(name), Some("std::live"));
+            assert!(resolve("std::prelude", name).is_none());
+        }
         assert!(resolve("std::nn", "exp").is_none());
         assert!(resolve("std::nn::prelude", "exp").is_some());
     }

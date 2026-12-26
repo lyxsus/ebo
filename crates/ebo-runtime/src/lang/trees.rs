@@ -60,8 +60,6 @@ fn place() -> Option<PathBuf> {
     }
     let shared = if cfg!(target_os = "macos") {
         PathBuf::from(set("HOME")?).join("Library/Caches")
-    } else if cfg!(windows) {
-        set("LOCALAPPDATA")?.into()
     } else if let Some(folder) = set("XDG_CACHE_HOME") {
         folder.into()
     } else {

@@ -22,7 +22,8 @@ static LIBRARY: OnceLock<Library> = OnceLock::new();
 static FAST: AtomicBool = AtomicBool::new(false);
 
 /// Whether the host accepts results that differ in the last bits.
-pub(super) fn fast() -> bool {
+#[inline]
+pub fn fast_math_enabled() -> bool {
     FAST.load(Ordering::Relaxed)
 }
 
@@ -55,6 +56,18 @@ pub(super) fn double(x: &[f64], w: &[f64], k: usize, transposed: bool, z: &mut [
 }
 
 fn multiply<T>(f: Gemm<T>, x: &[T], w: &[T], k: usize, transposed: bool, z: &mut [T]) -> bool {
+    // This safe entrypoint can also be reached through generic numeric
+    // trait bounds. Do not rely on the evaluator to check native strides.
+    if k == 0
+        || x.len() % k != 0
+        || w.len() % k != 0
+        || (x.len() / k).checked_mul(w.len() / k) != Some(z.len())
+        || x.is_empty()
+        || w.is_empty()
+        || z.is_empty()
+    {
+        return false;
+    }
     LIBRARY
         .get()
         .is_some_and(|library| f(library, x, w, k, transposed, z))

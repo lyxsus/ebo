@@ -1,0 +1,30 @@
+# In-memory M45 feed for a keyed consumer. One row per owner and task.
+...std::prelude.
+...std::rdf::prelude.
+live = std::live.
+:: = <urn:tasks:>.
+source = snapshot(graph {
+    t1 { owner ada; tag urgent, review }.
+    t2 { owner bo; tag urgent }.
+}, incremental: true).
+query = pattern(?person, ?task) {
+    ?task owner ?person.
+    ?task tag ?kind.
+}.
+changes = live::subscribe(source, query, (initial: true, maxBytes: 65536)).
+
+iri(term) = {
+    info = termInfo(term).
+    require(info::kind == "iri", info::value, message: "expected an IRI key")
+}.
+key(row) = [iri(row[0]), iri(row[1])].
+rows(e) = (
+    source: "urn:ebo:fixture:m45", query: "urn:ebo:fixture:m45:owners",
+    initial: e::initial, previous: e::previous, revision: e::revision,
+    columns: [(name: "person", kind: "iri"), (name: "task", kind: "iri")],
+    added: map(key, e::added), removed: map(key, e::removed),
+    evidence: map(key, e::evidence), reasons: map(key, e::reasons),
+    completenessChanged: e::completenessChanged
+).
+deliver(s, delta) = (state: delta::revision, output: delta).
+pub owners = live::start(deliver, live::map(rows, changes), (state: 0)).

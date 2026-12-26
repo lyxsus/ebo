@@ -73,6 +73,12 @@ COMMANDS = [
         ]
     ),
     (
+        path: "live",
+        usage: "FILE ENTRY",
+        about: "Run a live process, reading one JSON graph edit per line from stdin",
+        options: []
+    ),
+    (
         path: "check",
         usage: "[OPTIONS] [FILE|-]",
         about: "Find syntax errors, type errors and likely mistakes",

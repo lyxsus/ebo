@@ -240,9 +240,11 @@ fn http(value: &Value) -> Result<Value> {
     };
     let response = response.map_err(err)?;
     let status = Value::Integer(response.status().into());
+    let effective_url = text(response.get_url());
     let body = bounded(response.into_reader(), size(field(value, "limit")?)?, false)?;
     Ok(record([
         ("status", status),
+        ("effectiveUrl", effective_url),
         ("text", field(&body, "text")?.clone()),
         ("whole", field(&body, "whole")?.clone()),
     ]))
@@ -641,8 +643,13 @@ impl Host for System {
                 return bounded(file, limit, primitive == "readBytes");
             }
             "parseUrl" => {
-                let url = url::Url::parse(word(&value)?).map_err(err)?;
+                let input = word(&value)?;
+                let url = url::Url::parse(input).map_err(err)?;
+                // Fragments and empty query delimiters do not reach the HTTP server.
+                let exact =
+                    input == url.as_str() && url.fragment().is_none() && url.query() != Some("");
                 return Ok(record([
+                    ("exact", Value::Bool(exact)),
                     ("scheme", text(url.scheme())),
                     ("user", text(url.username())),
                     ("password", Value::Bool(url.password().is_some())),

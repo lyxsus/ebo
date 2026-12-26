@@ -1012,6 +1012,13 @@ There are 924 routes, but only 48 distinct squares to work out.
 Shrink the grid to 2 by 2. You can draw all six routes by hand.
 > ways(6, 6) ~~ ways(2, 2) ~~ 6
 
+## ref/subscriptions Preview a stock update
+One cup is ready. Two more items arrive and the cup leaves. How many items are ready now?
+`subscribe` describes the rows to follow. `start` pairs them with a handler. The browser constructs the process and calls the handler directly with one sample update. No background listener runs.
+The handler adds two arrivals and subtracts one departure. The total goes from one to two.
+Keep the cup by removing its departure from the sample update. The total becomes three.
+> removed: [[::cup]] ~~ removed: [] ~~ total = 3
+
 ## ref/roster Who opens the shop?
 Bo and Cy are ready for work. Who comes first on the official roster?
 The snapshot declares that everyone ready is listed. Compare the alphabetical list with a shuffled rotation.
@@ -1461,8 +1468,8 @@ Test the register naming function with the seventh index. It produces v7.
 Can a program made entirely of RDF facts compute a square?
 The two operand ports point to one literal. The compiler emits a single definition and reads it twice.
 The reconstructed source computes four times four. The verified result is 16.
-Change the input literal to seven. The same wiring now computes 49.
-> number 4 ~~ number 7 ~~ answer = 49
+Change the first `op "mul"` to `op "add"`. The same two references now give 4 + 4. The separate square function still returns 9, 16 and 25.
+> op "mul" ~~ op "add" ~~ answer = 8
 
 ## scopes/fetch Call a web service
 How does a program read from a web service?

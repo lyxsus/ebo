@@ -1,0 +1,21 @@
+# Force a partial stdout write with a small edit and a bounded result.
+...std::prelude.
+...std::rdf::prelude.
+live = std::live.
+:: = <urn:tasks:>.
+source = snapshot(graph {}, incremental: true).
+items = pattern(?task, ?value) { ?task tag ?value. }.
+changes = live::subscribe(source, items, (maxBytes: 274433)).
+
+# JSON for 4096 strings of 64 bytes takes 4096 * 67 + 1 bytes.
+twice(xs, i) = concat(xs, xs).
+report(n, event) = {
+    word = if(n == 0,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ).
+    block = iterate([word], 12, twice).
+    value = if(count(event::added) == 2, concat(block, ["x"]), block).
+    (state: n + 1, output: value)
+}.
+pub pressure = live::start(report, changes, (state: 0, maxEvents: 3)).

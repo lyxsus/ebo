@@ -14,4 +14,14 @@ test -x "$build/ebo" && test -f "$build/$lib" && test -f include/ebo.h || {
 mkdir -p "$prefix/bin" "$prefix/lib" "$prefix/include"
 install -m 755 "$build/ebo" "$prefix/bin/ebo"
 install -m 755 "$build/$lib" "$prefix/lib/$lib"
+if [ "$lib" = libebo_ffi.dylib ]; then
+    # Leave a correctly linked and signed distribution byte-identical.
+    # Ordinary Cargo builds can still carry an absolute install name.
+    if [ "$(otool -D "$prefix/lib/$lib" | tail -n 1)" != "@rpath/$lib" ]; then
+        install_name_tool -id "@rpath/$lib" "$prefix/lib/$lib"
+    fi
+    if ! codesign --verify --strict "$prefix/lib/$lib" 2>/dev/null; then
+        codesign --force --sign - --timestamp=none "$prefix/lib/$lib"
+    fi
+fi
 install -m 644 include/ebo.h "$prefix/include/ebo.h"

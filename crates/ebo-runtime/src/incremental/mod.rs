@@ -23,12 +23,13 @@ use positive::Positive;
 pub use delta::Delta;
 pub(crate) use delta::SharedDelta;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 pub type Row = [Ground; 3];
-type Assignments = BTreeMap<Key, BTreeSet<Rc<Key>>>;
+type Witnesses = rpds::RedBlackTreeSet<Rc<Key>>;
+type Assignments = rpds::RedBlackTreeMap<Key, Witnesses>;
 type Result<T> = std::result::Result<T, Fault>;
 fn err(s: impl Into<String>) -> Fault {
     Fault::new("J001", s)
@@ -245,7 +246,7 @@ impl Watch {
     }
     pub fn counts(&self) -> &BTreeMap<Key, usize> {
         match &self.state {
-            State::Positive(p) => &p.index.counts,
+            State::Positive(p) => p.counts(),
             State::Policy(p) => p.counts(),
             State::Reference { counts, .. } => counts,
         }
@@ -276,10 +277,7 @@ impl Watch {
     pub fn rejections(&self) -> BTreeMap<&Key, Rejection<'_>> {
         match &self.state {
             State::Positive(_) => BTreeMap::new(),
-            State::Policy(p) => p
-                .rejected()
-                .map(|(key, reason)| (key, reason.into()))
-                .collect(),
+            State::Policy(p) => p.rejections(),
             State::Reference { rows, .. } => rows
                 .rejected
                 .iter()
@@ -329,12 +327,13 @@ impl Watch {
         }
         let expected = fresh.evaluate(&self.plan)?;
         let actual = self.rows();
+        let keys = self.keys();
         if self.counts() != &counts(&expected, &self.group)
             || self.witness_count() != expected.witness_count()
-            || !self
-                .keys()
-                .cloned()
-                .eq(expected.keys.keys().map(|key| key.to_vec()))
+            || keys.len() != expected.keys.len()
+            || keys
+                .zip(expected.keys.keys())
+                .any(|(key, row)| !key.iter().eq(row))
             || actual.columns != expected.columns
             || actual.predicates != expected.predicates
             || actual.unproven() != expected.unproven()
@@ -390,5 +389,62 @@ fn compare_reference(before: &Rows, after: &Rows, delta: &mut Changes) {
         if before.reason(key).map(refusal) != after.reason(key).map(refusal) {
             delta.reason_changed.insert(key.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::*;
+    use crate::{
+        program::{Engine, Value},
+        reason::Regime,
+        view::Data,
+    };
+    use ebo_modules::{Program, Source};
+    use oxrdf::GraphName;
+
+    #[test]
+    fn a_positive_edit_reuses_untouched_witness_sets() {
+        let source = Source::new(
+            "watch.ebo",
+            ":: = <urn:test:>. goal = pattern(?s){?s p ?o.}.",
+        );
+        let program = Program::link(source, |_, _| panic!()).unwrap();
+        let Value::Pattern(plan) = Engine::new(&program, &mut |_, _| panic!())
+            .select("goal")
+            .unwrap()
+        else {
+            panic!()
+        };
+        let data = Data::load(
+            "base.ttl",
+            b"<urn:x> <urn:test:p> <urn:a>, <urn:b>. <urn:y> <urn:test:p> <urn:b>.",
+        )
+        .unwrap();
+        let view = View::tracked(
+            data.into(),
+            Regime::None,
+            GraphName::DefaultGraph,
+            Default::default(),
+        )
+        .unwrap();
+        let original = Watch::new(view.into(), *plan, &[]).unwrap();
+        let edit = Data::load("remove.ttl", b"<urn:y> <urn:test:p> <urn:b>.").unwrap();
+        let smaller = original
+            .view
+            .data
+            .remove(&original.view.name, &edit)
+            .unwrap();
+        let next = original
+            .advance(original.view.revise(smaller.into()).unwrap().into())
+            .unwrap();
+        let (State::Positive(a), State::Positive(b)) = (&original.state, &next.state) else {
+            panic!()
+        };
+        let (key, remaining) = b.index.keys.iter().next().unwrap();
+        assert_eq!(remaining.size(), 2);
+        assert!(a.index.keys.get(key).unwrap().ptr_eq(remaining));
+        original.verify().unwrap();
+        next.verify().unwrap();
     }
 }

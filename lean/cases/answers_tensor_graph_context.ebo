@@ -1,0 +1,42 @@
+# Keep the original graph binding and imports for each promoted tensor expression.
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a p b. b p c. }.
+# --- Some indices of a tensor at once.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][[1, 0]].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] + 1.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] + Int8[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+-Int8[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+sum(Int8[1]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+transpose(Int8[[1]]).

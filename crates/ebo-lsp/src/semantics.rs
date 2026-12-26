@@ -228,7 +228,7 @@ impl Session {
                 return vec![Insight::new(span, note!("text", problem), diagnostic)];
             }
         };
-        let info = static_check::analyze(&program);
+        let info = static_check::analyze_types(&program);
         let mut items = Vec::new();
         if program.module(0).explicit() {
             let ids = program
@@ -283,6 +283,11 @@ impl Session {
         for (id, kind) in info.bindings {
             let binding = program.binding(id);
             if program.root_module(binding.owner) == 0 && binding.statement.kind() != Kind::Open {
+                let kind = info
+                    .schemes
+                    .get(&id)
+                    .and_then(|s| s.as_deref().ok())
+                    .unwrap_or(kind);
                 let span = range(file, binding.name.text_range());
                 items.push(Insight::new(
                     span,

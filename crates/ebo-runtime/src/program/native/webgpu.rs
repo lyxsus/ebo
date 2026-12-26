@@ -1,5 +1,5 @@
 //! Run a compiled function over many rows with WebGPU, which reaches the GPUs
-//! of macOS, Linux and Windows. A browser runs the same shader itself.
+//! on macOS and Linux. A browser runs the same shader itself.
 use super::{
     Function, Input, Type,
     gpu::{Answers, shader_answers, shader_input},

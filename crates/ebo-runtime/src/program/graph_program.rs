@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 type Result<T> = std::result::Result<T, String>;
 pub(super) const ITEMS: usize = 16_384;
+pub(super) const TRANSFER_BYTES: usize = 1_048_576;
 const CELLS: usize = 65_536;
 const MAX_FUEL: usize = 100_000;
 pub(super) const DEPTH: usize = 256;
@@ -77,6 +78,8 @@ pub(super) fn allowed(name: &str) -> bool {
             | "rowRecords"
             | "triples"
             | "termInfo"
+            | "graphEntries"
+            | "termComponents"
             | "selectGraph"
             | "isomorphic"
             | "schema"
@@ -137,6 +140,9 @@ pub(super) fn shallow_bound(v: &Value) -> Result<()> {
     let n = match v {
         Value::List(xs) | Value::Tuple(xs) => xs.len(),
         Value::Record(xs) => xs.len(),
+        Value::Graph(g) if g.dataset.graphs().len() > ITEMS => {
+            return Err("graph program graph header budget exceeded".into());
+        }
         Value::Graph(g) => g.dataset.triple_count(),
         Value::Snapshot(g) => g.facts().len(),
         Value::Rows(r) => r.keys.len(),
@@ -160,13 +166,15 @@ struct TransferBudget {
     items: usize,
     bytes: usize,
     cells: usize,
+    headers: usize,
     triples: usize,
 }
 impl TransferBudget {
     fn new() -> Self {
         Self {
             items: ITEMS,
-            bytes: 1_048_576,
+            headers: ITEMS,
+            bytes: TRANSFER_BYTES,
             cells: CELLS,
             triples: ITEMS,
         }
@@ -237,8 +245,9 @@ fn transfer(v: &Value, remaining: &mut TransferBudget, depth: usize) -> Result<V
                 .collect::<Result<BTreeMap<_, _>>>()?
                 .into(),
         ),
-        // Only dataset assertions travel; no engine-specific caches or captures.
+        // Transfer all graph headers, including empty ones, and their assertions.
         Value::Graph(g) => {
+            TransferBudget::spend(&mut remaining.headers, g.dataset.graphs().len())?;
             TransferBudget::spend(&mut remaining.triples, g.dataset.triple_count())?;
             TransferBudget::spend(&mut remaining.bytes, g.source.len())?;
             for (name, gr) in g.dataset.graphs() {
@@ -434,4 +443,25 @@ pub(super) fn invoke(
         .map_err(err)?;
     check(&value, output)?;
     transfer(&value, &mut TransferBudget::new(), 0)
+}
+
+#[test]
+fn empty_headers_are_charged_across_graph_arguments() {
+    use ebo_data::Dataset;
+    use oxrdf::{GraphName, NamedNode};
+
+    let graph = |named| {
+        let names = (0..named)
+            .map(|i| GraphName::NamedNode(NamedNode::new(format!("urn:empty:{i}")).unwrap()));
+        Value::Graph(Rc::new(Data::new(
+            "g".into(),
+            Dataset::from_quads(names, []),
+        )))
+    };
+    let mut budget = TransferBudget::new();
+    let half = graph(ITEMS / 2 - 1);
+    transfer(&half, &mut budget, 0).unwrap();
+    transfer(&half, &mut budget, 0).unwrap();
+    assert!(transfer(&graph(0), &mut budget, 0).is_err());
+    assert!(shallow_bound(&graph(ITEMS)).is_err());
 }

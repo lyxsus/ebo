@@ -8,6 +8,8 @@ use ebo_data::{Format, RdfVersion};
 use ebo_modules::Program;
 use std::rc::Rc;
 
+mod inputs;
+
 const TRANSLATE: &str = include_str!("../../../lean/translate.ebo");
 
 pub fn to_lean(program: &Program) -> Result<String, String> {
@@ -17,6 +19,12 @@ pub fn to_lean(program: &Program) -> Result<String, String> {
         Value::String(text) => Ok(text.to_string()),
         _ => Err("the translation is not text".into()),
     }
+}
+
+/// Translate the same linked syntax and state any local RDF inputs explicitly.
+/// Only call this with a directory whose data the caller intends to include.
+pub fn to_lean_with_inputs(program: &Program, root: &std::path::Path) -> Result<String, String> {
+    Ok(inputs::with_inputs(program, to_lean(program)?, root))
 }
 
 /// The program's graph as N-Triples. A checker compares it with the tree that

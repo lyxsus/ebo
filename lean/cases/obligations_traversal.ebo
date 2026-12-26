@@ -1,0 +1,38 @@
+# A closed graph. Three walks reach two tags, two walks reach one name.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+g = graph {
+    bo { friend cy, di }.
+    cy { tag "z", "a"; name "same" }.
+    di { tag "a"; name "same" }.
+}.
+# --- Count distinct keys, retain witnesses and continue after an invalid observation.
+unique(g[::bo]::friend::tag).
+count(g[::bo]::friend::tag).
+unique(g[::bo]::friend::name).
+40 + 2.
+# --- Established absence permits fallback, ambiguity does not. Unused defaults are lazy.
+otherwise(g[::bo]::friend::tag, 1 / 0).
+otherwise(g[::bo]::friend::name, 1 / 0).
+otherwise(g[::bo]::age, 42).
+# --- Observers cannot silently turn an invalid request into a successful answer.
+bad = unique(g[::bo]::age).
+unique(bad).
+known(bad).
+complete(bad).
+exists(bad).
+otherwise(bad, 1 / 0).
+count(bad).
+unique(count(bad)).
+# --- A record with a kind field is still a record.
+unique(g[::bo]::age).
+(kind: "obligation", value: 17).
+# --- The original invalid observation also survives within a list.
+unique(g[::bo]::age).
+[unique(g[::bo]::friend::tag), count(unique(g[::bo]::age))].
+known(g[::bo]::friend::tag).
+complete(g[::bo]::age).
+exists(g[::bo]::age).
+exists(g[::bo]::friend).

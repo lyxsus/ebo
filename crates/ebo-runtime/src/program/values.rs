@@ -509,6 +509,11 @@ impl Value {
         match self {
             Self::Function(i, _) | Self::Module(i) | Self::ResourceRoot(i, _) => out.push(*i),
             Self::Partial(p) => p.frame.reach(out)?,
+            Self::LiveSubscription(source) => source.reach(out)?,
+            Self::LiveProcess(p) => {
+                p.handler.reach(out)?;
+                p.source.reach(out)?;
+            }
             Self::Remembered(memo) => memo.function.reach(out)?,
             Self::List(xs) | Self::Tuple(xs) => {
                 let plain = xs.buffer.head();

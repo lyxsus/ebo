@@ -8,11 +8,19 @@ Use stable Rust and Node 24. From the website directory run
 rustup target add wasm32-wasip1
 npm ci
 npm run release
-SWEEP=1 node browser.mjs
+node node_modules/playwright-core/cli.js install webkit
+npm run test:browser
 python3 -m http.server 8080 --directory dist
 ```
 
 The release build compiles the local language crates in an isolated Cargo workspace. It reuses the CLI result renderer, bundles CodeMirror and the WASI shim, copies licensed fonts and renders the guides. Build inputs include docs, example index, labs, Ebo and Turtle samples and CPU fixtures. The public site needs only static files.
+
+The browser tests require installed Google Chrome and Playwright WebKit. Run
+`npm run test:browser` after the release build. It starts its own loopback
+servers, runs the complete inline lesson sweep in Chrome, then checks the
+catalog and failed downloads in both browsers. Run `npm run test:browser:live`
+separately to send the Berlin and Paris queries to public DBpedia from both
+browsers. Neither command deploys the site.
 
 ## Browsing Playground examples
 
@@ -46,7 +54,7 @@ New Markdown reports in `docs/` get a page under Project even before they have a
 - For a new builtin, include the positional arguments, result, purpose and a working example key. For a new example, use the path as its walkthrough key. Follow it with a question, how the program works, the expected result, a change to try and a line of the form `> original ~~ replacement ~~ expected output`. An optional fourth field selects a project file. Run the release to execute the original and the change.
 
 - After the first release build, run `npm test` to regenerate the pages, check local links and execute every rendered Ebo example and catalog entry against the WASM file. Rebuild WASM when Rust changes. `assets.mjs` supplies a common version for scripts, styles, workers and both WASM modules. The browser test checks that the editor and evaluator request the same release.
-- `node browser.mjs` launches Chrome and a temporary loopback server. It tests desktop and mobile widths, the diagram, search, edits, evidence changes, compilation, diagnostics, data export, modules and neural training. Set `SWEEP=1` to run every inline program. Pass a URL with trailing slash to test a deployment.
+- `node browser.mjs` launches Chrome and a temporary loopback server. It tests desktop and mobile widths, the diagram, search, edits, evidence changes, compilation, diagnostics, data export, modules and neural training. Use `--sweep` or set `SWEEP=1` to check every published lesson ID once, including blog posts. Pass a URL with trailing slash to test a deployment.
 - Build the native CLI first with `cargo build --locked` from the repository root, then run `node parity.mjs` from here. Use EBO_BIN to override the binary path. The comparison supplies the same source identity to each evaluator. It compares the review program's keys across two output formats, diagnostic codes on rejected files, TriG for datasets and JSON otherwise. It checks the same number of timing samples instead of wall-clock equality. It renames blank nodes consistently and aligns unordered assertion lists in two fixtures. These are checks on the examples, not a general equivalence proof.
 
 ## Browser capabilities
@@ -67,7 +75,7 @@ The release build also compiles the native Ebo language server and a browser ada
 
 Each page loads the server lazily in a worker. The active document and its import closure come from in-memory project files. Document revisions reject stale replies. The server uses UTF-16 offsets for CodeMirror. Formatting is an ordinary undoable edit. Use Ctrl+Space for completion, Shift+Alt+F for formatting and F8 to visit diagnostics. The Types button controls inferred hints.
 
-After building the site, run `node browser-cold.mjs chromium` and `node browser-cold.mjs webkit` with Chrome and Playwright WebKit installed. These tests delay both WebAssembly responses for 16 seconds, then check the real DBpedia lesson, repeated execution, failed downloads and recovery. Set `WEBKIT_EXECUTABLE_PATH` to use an installed WebKit launcher outside Playwright’s default location.
+To isolate startup checks, run `node browser-cold.mjs chromium` and `node browser-cold.mjs webkit`. These tests delay both WebAssembly responses for 16 seconds and run the offline DBpedia lesson twice. They return HTTP 503 for the evaluator, the language server and both together. Each case checks that the user can edit during the outage, retry without reloading and see the new warehouse name in the result alongside working diagnostics. A final reload checks the original lesson.
 
 Run `node lsp-test.mjs` to check the compiled language server or `SWEEP=1 node browser.mjs` to include the editor on every inline example.
 

@@ -326,7 +326,7 @@ pub(super) fn reduction(v: &Value, policy: &str) -> Result<Value> {
     };
     let p = precision(t)?;
     let value = match policy {
-        "left" | "wide" if super::vendor::fast() => unordered_sum(t, p)?,
+        "left" | "wide" if super::dense::fast_math_enabled() => unordered_sum(t, p)?,
         "left" | "wide" => {
             let mut sum = 0.;
             for i in 0..t.len() {

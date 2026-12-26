@@ -258,12 +258,30 @@ pub fn execute(
 }
 
 pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
-    let result = ebo_runtime::static_check::analyze(program);
+    let result = ebo_runtime::static_check::analyze_types(program);
     let mut text = String::new();
     let site = |s: &ebo_modules::Site| program.module(s.module).source.site(s.range);
     let ok = result.diagnostics.is_empty();
     if json {
-        let types:Vec<_>=result.bindings.iter().map(|(id,sort)|json!({"site":program.site(*id),"binding":program.signature(*id),"type":sort})).collect();
+        let types: Vec<_> = result
+            .bindings
+            .iter()
+            .map(|(id, sort)| {
+                let mut value =
+                    json!({"site":program.site(*id),"binding":program.signature(*id),"type":sort});
+                match result.schemes.get(id) {
+                    Some(Ok(signature)) => value["inferred"] = json!(signature),
+                    Some(Err(reason)) => {
+                        // Static diagnostics already carry a machine-readable
+                        // record. Pure type unification failures carry text.
+                        value["inferenceError"] = serde_json::from_str(reason)
+                            .unwrap_or_else(|_| json!({"message":reason}));
+                    }
+                    None => {}
+                }
+                value
+            })
+            .collect();
         let deferred: Vec<_> = result
             .deferred
             .iter()
@@ -290,7 +308,12 @@ pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
         writeln!(text, "{report}").unwrap();
     } else {
         for (id, sort) in &result.bindings {
-            writeln!(text, "{} · {sort}", program.signature(*id)).unwrap();
+            let ty = result
+                .schemes
+                .get(id)
+                .and_then(|s| s.as_deref().ok())
+                .unwrap_or(sort);
+            writeln!(text, "{} · {ty}", program.signature(*id)).unwrap();
         }
         for (s, msg) in &result.deferred {
             writeln!(text, "{} · deferred · {msg}", site(s)).unwrap();

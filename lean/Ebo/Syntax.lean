@@ -156,17 +156,41 @@ their first parameters. -/
 structure Context where
   files : List Nat
   definitions : List (Nat × List String)
-  /-- The graph of the facts of each file that has one. -/
-  graphs : List (Nat × Graph)
+  /-- Each linked resource shares a blank scope across all of its graphs. -/
+  graphs : List (Nat × Rdf.Dataset)
+  aliases : List (Nat × Nat)
+  publicNames : List (Nat × List (String × Nat))
+  base : Option String
+  implicitMath : Bool
 
 def other (sub : List Expr) (n : Node) : Expr := .other n.kind n.text sub
 
 def members (e : Expr) (p : String) : Expr := (path p).foldl .member e
 
+/-- The vocabulary that `:: = <…>` declares, in a single source file. -/
+def defaultBase (files : List Node) : Option String :=
+  let declared := ((allOf files).filter (·.kind = "Namespace")).filterMap fun n =>
+    match n.text.data with
+    | ':' :: ':' :: ' ' :: '=' :: ' ' :: '<' :: rest => some ⟨rest.takeWhile (· != '>')⟩
+    | _ => none
+  match files, declared with
+  | [_], [b] => some b
+  | _, _ => none
+
+/-- `e::a::b`, where the names may also be predicates. -/
+def steps (base : Option String) (e : Expr) (p : String) : Expr :=
+  (path p).foldl (init := e) fun e name => match base with
+    | some b => .step e name (b ++ name)
+    | none => .member e name
+
 def literal (n : Node) (otherwise : Expr) : Expr :=
   match n.value, n.children with
+  | some v, _ :: _ => .term (.literal v)
+  | some (.tagged s l d), [] => .term (.literal (.tagged s l d))
   | some (.typed s d), [] =>
-    if d = xsd "integer" then match digits s with
+    if d = xsd "integer" then
+      if s.utf8ByteSize > 5000 then otherwise else
+      match digits s with
       | some i => .int i
       | none => otherwise
     else if d = xsd "boolean" then .bool (s == "true")
@@ -268,16 +292,32 @@ def triples (deep : Nat) (n : Node) : Option Graph := do
     | .iri p => some (more ++ ⟨s, p, o⟩ :: rest)
     | _ => none
 
-/-- The triples that a file states outside of any graph. None if it names a graph or
-states something that has no meaning here. -/
-def fileTriples (deep : Nat) (root : Node) : Option Graph := do
-  if root.children.any (·.kind = "NamedGraph") then none else
-  let s : Scope := ⟨root.index, labels root⟩
-  let facts ← (root.children.filter (·.kind = "Fact")).mapM fun f =>
+private def stated (deep : Nat) (s : Scope) (facts : List Node) : Option Graph := do
+  let rows ← facts.mapM fun f =>
     atoms (resource s) (object s deep) (.iri (rdf "type")) f
-  facts.flatten.foldrM (init := []) fun (s, p, o, more) rest => match p with
-    | .iri p => some (more ++ ⟨s, p, o⟩ :: rest)
+  rows.flatten.foldrM (init := []) fun (subj, p, o, more) rest => match p with
+    | .iri iri => some (more ++ ⟨subj, iri, o⟩ :: rest)
     | _ => none
+
+/-- A named graph shares the file's blank labels. Keep repeated graph
+declarations in order. Selection will union the blocks with the same name. -/
+def fileDataset (deep : Nat) (root : Node) : Option Rdf.Dataset := do
+  let s : Scope := ⟨root.index, labels root⟩
+  let g ← stated deep s (root.children.filter (·.kind = "Fact"))
+  let named ← (root.children.filter (·.kind = "NamedGraph")).mapM fun n => do
+    let [name, body] := n.children | none
+    let k ← iri name
+    return (Term.iri k, ← stated deep s body.children)
+  return ⟨g, named⟩
+
+/-- Only an unannotated, direct reference to a root is a file alias. -/
+def fileAlias (roots : List Nat) (d : Node) : Option (Nat × Nat) := do
+  guard (d.kind == "Definition")
+  let [ref] := d.children | none
+  guard (ref.kind == "Reference" && ref.member == "")
+  let .node file := ref.link | none
+  guard (roots.contains file)
+  return (d.index, file)
 
 /-! ### Expressions -/
 
@@ -288,41 +328,77 @@ def reference (c : Context) (n : Node) (sub : List Expr) : Expr :=
   match n.link with
   | .iri s => .iri s
   | .standard s => members (.std s) n.member
-  -- A link to a file is the module itself. What its members mean is not said here.
-  | .node i => if c.files.contains i then
-      if n.member = "" then .std "urn:ebo:module" else other sub n
-    else members (.name i) n.member
+  -- The module instance stays opaque. Its explicitly public definitions
+  -- already have entries in the program's global declaration table.
+  | .node i => if n.kind = "Lookup" ∧ n.member = "" ∧ i ∉ c.files ∧
+        n.children.all (·.kind != "Literal") ∧ sub.length = 1 then
+      .other "Computed" "" (.name i :: sub)
+    else if n.member = "" then
+      if c.files.contains i then .std "urn:ebo:module" else .name i
+    else match lookup c.publicNames ((lookup c.aliases i).getD i) with
+      | some names => steps c.base (.exports [] names) n.member
+      | none => steps c.base (.name i) n.member
   | .none => match n.kind, sub with
-    | "Select", [e] => members e n.text
-    | "Reference", [] => if starts n.text '?' then .variable n.text else other sub n
+    | "Select", [e] => steps c.base e n.text
+    | "Reference", [] => if starts n.text '?' then .variable n.text
+      else if c.implicitMath && n.text == "i" then .std "urn:ebo:implicit:imaginary"
+      else other sub n
     | _, _ => other sub n
 
 /-- A subject, predicate or object in a pattern. -/
 def port (c : Context) (n : Node) : Option Expr := match n.kind, n.children with
   | "Literal", _ => n.value.map (.term ∘ .literal)
+  | "Triple", [s, p, o] => do
+    guard ([s, p, o].all fun item => item.kind == "Reference" && item.children.isEmpty)
+    return .term (.quoted (.iri (← iri s)) (← iri p) (.iri (← iri o)))
   | "Reference", [] => match reference c n [] with
     | .other .. => none
-    | e => some e
+    | e => some (if starts n.text '$' then .other "Capture" "" [e] else e)
   | _, _ => none
 
-/-- `pattern(…) { … }` without types in its signature. -/
+/-- Keep the linked annotation separate from the facts of the pattern. -/
+def promise (c : Context) (p : Node) : Option (List Expr) := do
+  match p.children with
+  | [] => return []
+  | [a] =>
+    guard (a.kind == "Annotation")
+    let [ty] := a.children | none
+    guard (ty.kind == "Reference" && ty.children.isEmpty)
+    guard (ty.link != .none)
+    return [.tuple [.str p.name, reference c ty [], .int ty.index]]
+  | _ => none
+
+/-- Output annotations constrain the candidates after matching. -/
 def pattern (c : Context) (n : Node) : Option Expr := do
   let outputs := n.children.filter (·.kind = "Output")
   let facts ← (n.children.filter (·.kind ≠ "Output")).mapM
     (atoms (port c) (port c) (.iri (rdf "type")))
-  if outputs.all (·.children.isEmpty) then
-    some (.pattern (outputs.map (·.text)) (facts.flatten.map fun (s, p, o) => .tuple [s, p, o]))
-  else none
+  let hints := (← outputs.mapM (promise c)).flatten
+  let body := Expr.pattern (outputs.map Node.name)
+    (facts.flatten.map fun (s, p, o) => .tuple [s, p, o])
+  return if hints.isEmpty then body else .other "Promised" "" (body :: hints)
 
-/-- What a function that reads triples gets for a file: the graph of its facts. -/
-def given (c : Context) (f : String) (a : Node × Expr) : Node × Expr :=
-  if (ends f "#snapshot" || ends f "#subjects") && a.1.kind = "Reference" && a.1.member = "" then
+/-- A file used as an RDF source contributes its graph of facts. -/
+def graphSource (c : Context) (a : Node × Expr) : Node × Expr :=
+  if a.1.kind = "Reference" && a.1.member = "" then
     match a.1.link with
-    | .node i => match lookup c.graphs i with
-      | some g => (a.1, .graph g)
+    | .node i => match lookup c.graphs ((lookup c.aliases i).getD i) with
+      | some d => (a.1, if d.named.isEmpty then .graph d.default else .dataset d)
       | none => a
     | _ => a
   else a
+
+def given (c : Context) (f : String) (a : Node × Expr) : Node × Expr :=
+  if ends f "#snapshot" || ends f "#subjects" || ends f "#dataset" ||
+      ends f "#selectGraph" || ends f "#match" || ends f "#materialize" ||
+      ends f "#equivalent" || ends f "#conforms" then graphSource c a else a
+
+/-- Indexing a file by an IRI starts a traversal of its graph. Module
+lookups using other keys keep their usual meaning. -/
+def indexSource (c : Context) (a b : Node) (e : Expr) : Expr :=
+  match b.link with
+  | .iri _ => (graphSource c (a, e)).2
+  | _ => e
 
 /-- Read a call once its parts are read. -/
 def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
@@ -339,9 +415,35 @@ def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
       | .standard s => args.map (given c s)
       | _ => args
     let sub := f :: args.map (·.2)
-    if !few ["Spread"] (args.map (·.1)) then other sub n
+    if !few ["Spread"] (args.map (·.1)) then
+      match head.link, head.member, args.map (·.2) with
+      | .node i, "", [.other "Spread" _ [source]] => match lookup c.definitions i with
+        | some (p :: ps) => .spreadCall f (p :: ps) source
+        | _ => other sub n
+      | _, _, _ => other sub n
     else if few ["NamedArgument"] (args.map (·.1)) then
       match head.link, args.map (·.2) with
+      | .standard "urn:ebo:std:collections#applyDelta", [base, patch] =>
+        .other "ApplyPatch" "" [base, patch]
+      | .standard "urn:ebo:std:rdf#materialize", [source, mode] =>
+        match args with
+        | [_, (word, _)] =>
+          if word.kind == "Reference" &&
+              ["none", "subclass", "rdfs", "rdfsClosure", "owlRL"].contains word.text then
+            .call (.std "urn:ebo:std:rdf#snapshot(infer)") [source, .str ("infer:" ++ word.text)]
+          else .call f [source, mode]
+        | _ => .call f [source, mode]
+      | .standard "urn:ebo:std:rdf#equivalent", [a, b, mode] =>
+        match args with
+        | [_, _, (word, _)] =>
+          if word.kind == "Reference" && word.text == "simpleEntailment" then
+            .other "SimpleEntailment" "" [a, b]
+          else .call f [a, b, mode]
+        | _ => .call f [a, b, mode]
+      | .standard "urn:ebo:std:logic#reflect", [arg] =>
+        .other "ReflectRules" "" [.int n.index, arg]
+      | .standard "urn:ebo:std:relations#subjects", [src, selector] =>
+        .other "Subjects" "" [.int n.index, src, selector]
       | .standard s, [a, b, c] =>
         if ends s "#if" then .ite a b c else .call f [a, b, c]
       | _, es => .call f es
@@ -415,7 +517,7 @@ def decode (c : Context) : Nat → Node → Expr
     | "Literal", _ => literal n (other sub n)
     | "Reference", _ | "Select", _ | "Lookup", _ => reference c n sub
     | "Call", parts => call c n (parts.map fun p => (p, ex p))
-    | "Index", [a, b] => .index (ex a) (ex b)
+    | "Index", [a, b] => .index (indexSource c a b (ex a)) (ex b)
     | "Index", a :: b :: c :: keys => .items (ex a) (ex b :: ex c :: keys.map ex)
     | "Unary", [a] => match n.text with
       | "!" => .not (ex a)
@@ -432,6 +534,12 @@ def decode (c : Context) : Nat → Node → Expr
         | [e] => .block ((parts.filter (·.kind = "Definition")).map
             fun d => (d.index, definition ex d)) (ex e)
         | _ => other sub n
+      | [], true =>
+        let offered := parts.filter fun d => d.kind = "Definition" && d.pub
+        if !offered.isEmpty then
+          .exports ((parts.filter (·.kind = "Definition")).map fun d => (d.index, definition ex d))
+            (byName (offered.map fun d => (d.name, d.index)))
+        else other sub n
       | _, _ => other sub n
     | "List", parts =>
       if few ["Generator"] parts then
@@ -449,6 +557,10 @@ def decode (c : Context) : Nat → Node → Expr
     | "Graph", _ => match triples d n with
       | some facts => .graph facts
       | none => other sub n
+    | "Projection", _ =>
+      .other "Projection" n.text (.str (c.base.getD "") :: sub)
+    | "ShapeField", property :: _ =>
+      .other "ShapeField" n.text (.str property.text :: .str (c.base.getD "") :: sub)
     | "Pattern", _ => (pattern c n).getD (other sub n)
     | _, _ => other sub n
 
@@ -466,10 +578,24 @@ def parameters (n : Node) : List String :=
 /-- How deep syntax may nest. -/
 def deep : Nat := 1000
 
+/-- A bare linked math name in a file with no imports or namespace
+declarations identifies the implicit prelude. A shadowed `i` already has
+a link, so the fallback below never changes it. -/
+def implicitMath (files : List Node) : Bool :=
+  let nodes := allOf files
+  files.length == 1 && few ["Namespace", "Open", "Import", "Destructure", "Expose"] nodes &&
+    nodes.any fun n => n.kind == "Reference" && match n.link with
+      | .standard s => ["vec", "matrix"].contains n.text && s == "urn:ebo:std:math#" ++ n.text
+      | _ => false
+
 def context (files : List Node) : Context :=
   ⟨files.map (·.index), ((allOf files).filter (·.kind = "Definition")).map
     fun d => (d.index, parameters d),
-    files.filterMap fun f => (fileTriples deep f).map (f.index, ·)⟩
+    files.filterMap fun f => (fileDataset deep f).map (f.index, ·),
+    (allOf files).filterMap (fileAlias (files.map (·.index))),
+    files.map (fun f => (f.index, byName ((f.children.filter fun d =>
+      d.kind == "Definition" && d.pub).map fun d => (d.name, d.index)))),
+    defaultBase files, implicitMath files⟩
 
 /-- The program of some files. The first one is the program that runs. -/
 def program (files : List Node) : Program :=

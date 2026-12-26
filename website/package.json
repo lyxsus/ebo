@@ -6,6 +6,8 @@
     "preflight": "node preflight.mjs && node release-test.mjs",
     "build": "node assets.mjs",
     "test": "node test.mjs && node lsp-test.mjs",
+    "test:browser": "node browser.mjs --sweep && node browser-catalog.mjs chromium && node browser-catalog.mjs webkit && node browser-cold.mjs chromium && node browser-cold.mjs webkit",
+    "test:browser:live": "node browser-dbpedia.mjs chromium && node browser-dbpedia.mjs webkit",
     "wasm": "node wasm.mjs",
     "release": "npm run preflight && npm run wasm && npm test"
   },

@@ -98,6 +98,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "archery"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
+dependencies = [
+ "triomphe",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1123,6 +1132,7 @@ dependencies = [
  "indexmap",
  "oxrdf",
  "oxttl",
+ "rpds",
  "serde_json",
 ]
 
@@ -1145,6 +1155,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ebo-memory"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libmimalloc-sys",
+]
+
+[[package]]
 name = "ebo-modules"
 version = "0.1.0"
 dependencies = [
@@ -1161,6 +1179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ebo-numeric"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libm",
+ "rayon",
+]
+
+[[package]]
 name = "ebo-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1174,12 +1201,13 @@ dependencies = [
  "ebo-core",
  "ebo-data",
  "ebo-kernel",
+ "ebo-memory",
  "ebo-modules",
+ "ebo-numeric",
  "ebo-skill",
  "ebo-syntax",
  "libc",
  "libm",
- "libmimalloc-sys",
  "md-5",
  "naga",
  "nalgebra",
@@ -1190,6 +1218,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-metal",
+ "oxiri",
  "oxrdf",
  "oxttl",
  "pollster",
@@ -1198,13 +1227,16 @@ dependencies = [
  "regex",
  "regex-automata",
  "regex-syntax",
+ "rpds",
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
+ "sparesults",
  "stacker",
  "tempfile",
+ "url",
  "wgpu",
 ]
 
@@ -1598,7 +1630,6 @@ dependencies = [
  "log",
  "presser",
  "thiserror",
- "windows",
 ]
 
 [[package]]
@@ -1850,6 +1881,12 @@ dependencies = [
  "futures-util",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "json-event-parser"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "574b0cd5e90ee2ba03a66d0611fc9a09c9a0c28b2ecc2dc8a181dd31a53ca5d7"
 
 [[package]]
 name = "lexical-core"
@@ -2834,12 +2871,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
-name = "range-alloc"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
-
-[[package]]
 name = "rangemap"
 version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3003,6 +3034,16 @@ dependencies = [
  "hashbrown 0.14.5",
  "rustc-hash 1.1.0",
  "text-size",
+]
+
+[[package]]
+name = "rpds"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e025feb26210bc196b908e72deb063b1b4000754304341cbc168a1e72c857ebc"
+dependencies = [
+ "archery",
+ "smallvec",
 ]
 
 [[package]]
@@ -3288,6 +3329,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
+name = "sparesults"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c55e88191c738d82672b35c0ff1765b4e780535e5628ae537e9a75bd06788c77"
+dependencies = [
+ "json-event-parser",
+ "memchr",
+ "oxrdf",
+ "quick-xml",
+ "thiserror",
+]
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3548,6 +3602,12 @@ checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "pin-project-lite",
 ]
+
+[[package]]
+name = "triomphe"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d15f4f5898bcfc5d8a8e45ed30b2f108d710c1a2e5489dbf80e078f707181bc"
 
 [[package]]
 name = "ttf-parser"
@@ -3917,7 +3977,6 @@ dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
- "bit-set 0.11.1",
  "bitflags 2.13.1",
  "block2",
  "bytemuck",
@@ -3938,7 +3997,6 @@ dependencies = [
  "objc2-quartz-core",
  "ordered-float",
  "profiling",
- "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",

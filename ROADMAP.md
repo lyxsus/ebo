@@ -25,9 +25,11 @@ Priorities:
 - Make a clean checkout, native CLI, browser playground and editor a consistent
   first experience, with visible versions, readable diagnostics and examples
   that reproduce their advertised results.
-- Qualify portable builds and native distributions. Keep the reference
-  evaluator and independent verification paths clear; publish only tested
-  artifacts with exact version and source identity.
+- Qualify portable builds and [native distributions](CONTRIBUTING.md#package-native-tools).
+  Verify [installation from an archive](website/guides/install.md#install-a-native-archive)
+  on clean Linux and macOS hosts. Keep the reference evaluator and
+  independent verification paths clear. Publish only tested artifacts with
+  exact version and source identity.
 - Keep the syntax expressive, the formatter stable, and all generated programs
   readable. Preserve lexical scope and release local execution state on normal
   completion, error and cancellation.

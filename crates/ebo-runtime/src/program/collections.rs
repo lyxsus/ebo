@@ -37,15 +37,27 @@ fn triple([s, p, o]: [Ground; 3]) -> Value {
         ("object", term(o)),
     ])
 }
-/// The parts of an RDF term, for programs that check terms themselves.
 /// Short terms whose parts are remembered.
 const TERMS: usize = 4096;
+thread_local! {
+    static KNOWN: RefCell<HashMap<Ground, Value>> = RefCell::default();
+}
+
+/// A resident handler may see an unlimited stream of distinct term IDs.
+/// Share repeated lookups inside this call and release them when it ends.
+pub(super) fn local_terms<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(HashMap<Ground, Value>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            KNOWN.replace(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(KNOWN.take());
+    work()
+}
 
 /// The parts of a term. Programs ask for the same terms again and again.
 fn term_info(term: &Ground) -> Result<Value> {
-    thread_local! {
-        static KNOWN: RefCell<HashMap<Ground, Value>> = RefCell::default();
-    }
     if term.text().len() > 256 {
         return term_parts(term);
     }
@@ -60,6 +72,27 @@ fn term_info(term: &Ground) -> Result<Value> {
         known.insert(term.clone(), info.clone());
     });
     Ok(info)
+}
+
+#[test]
+fn local_terms_release_event_keys_and_preserve_the_outer_cache() {
+    use std::sync::Arc;
+    let key = |id| Ground::Iri(Arc::new(oxrdf::NamedNode::new(id).unwrap()));
+    let outer = key("urn:outer");
+    term_info(&outer).unwrap();
+    for fail in [false, true] {
+        let Ground::Iri(id) = key("urn:transient") else {
+            unreachable!()
+        };
+        let weak = Arc::downgrade(&id);
+        let result = local_terms(move || {
+            term_info(&Ground::Iri(id)).unwrap();
+            if fail { Err(()) } else { Ok(()) }
+        });
+        assert_eq!(result.is_err(), fail);
+        assert!(weak.upgrade().is_none());
+        assert!(KNOWN.with_borrow(|cache| cache.contains_key(&outer)));
+    }
 }
 
 fn term_parts(term: &Ground) -> Result<Value> {

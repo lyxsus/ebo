@@ -1,0 +1,12 @@
+# Preserve RDF spellings in keys and decode the endpoint values.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo { flag true; amount 1.5; delta -2; percent -0.25 }. }.
+g[::bo]::flag.
+g[::bo]::amount.
+g[::bo]::delta.
+unique(g[::bo]::flag).
+unique(g[::bo]::amount).
+unique(g[::bo]::delta).
+unique(g[::bo]::percent).

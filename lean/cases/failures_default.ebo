@@ -1,0 +1,6 @@
+# Established absence forces the fallback, including its error.
+:: = <urn:x:>.
+...std::prelude.
+...std::rdf::prelude.
+g = graph { bo tag "a". }.
+otherwise(g[::bo]::age, 1 / 0).

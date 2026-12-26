@@ -2,6 +2,7 @@
 //! work, the parser that loads every program among them.
 mod boot;
 mod editor;
+pub mod federation;
 mod host;
 mod package;
 mod print;

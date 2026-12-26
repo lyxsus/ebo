@@ -90,6 +90,24 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:reasoning/terms>
 }.
 
+<urn:ebo:std:rdf#graphEntries>: ebo::Function {
+    rdfs::label "graphEntries";
+    rdfs::comment "List every graph including empty graphs as kind, name and graph. The default has a null name. Named entries keep the IRI or scoped blank. Call triples on each selected graph.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "graphEntries(data) → List";
+    ebo::example <urn:ebo:example:data/sources>
+}.
+
+<urn:ebo:std:rdf#termComponents>: ebo::Function {
+    rdfs::label "termComponents";
+    rdfs::comment "Inspect one RDF term, preserving scoped blanks, lexical forms, text direction and typed children of a quoted triple. The kind is iri, blank, literal or triple.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "termComponents(term) → Record";
+    ebo::example <urn:ebo:example:data/sources>
+}.
+
 <urn:ebo:std:rdf#termInfo>: ebo::Function {
     rdfs::label "termInfo";
     rdfs::comment "Read the kind, spelling, datatype and language of an RDF term, and whether a literal is well formed.";

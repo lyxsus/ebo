@@ -1,6 +1,6 @@
 //! Enumerate the assignments of a pattern body. A search too large for one
 //! core is split into ordered parts, so its answers keep the sequential order.
-use crate::graph::{Edge, Graph, Id, Index, Terms, Triple};
+use crate::graph::{Bucket, Edge, Edges, Graph, Id, Index, Terms, Triple};
 use ebo_core::{Iri, Pattern, Port};
 use std::{
     ops::ControlFlow::{self, Break, Continue},
@@ -76,8 +76,9 @@ impl Condition {
             object: Argument::compile(object, terms),
         }
     }
-    fn candidates<'a>(&self, index: &'a Index, bindings: &Bindings) -> &'a [Edge] {
-        index.bucket(
+    fn candidates<'a, R: Source<'a>>(&self, index: &'a Index, bindings: &Bindings) -> R {
+        R::find(
+            index,
             self.subject.get(bindings),
             self.predicate,
             self.object.get(bindings),
@@ -93,9 +94,55 @@ impl Condition {
     }
 }
 
-struct Frame<'a> {
+/// The rows that can meet a condition. A search of a whole graph reads plain
+/// slices, and only a search of a revision looks out for edits.
+trait Source<'a>: Copy + Send + Sync + 'a {
+    type Edges: Iterator<Item = &'a Edge>;
+    fn find(index: &'a Index, s: Option<Id>, p: Id, o: Option<Id>) -> Self;
+    fn count(self) -> usize;
+    fn edges(self) -> Self::Edges;
+    /// Pieces of about `grain` rows that give the same rows in order.
+    fn pieces(self, grain: usize) -> impl Iterator<Item = Self>;
+}
+
+impl<'a> Source<'a> for &'a [Edge] {
+    type Edges = slice::Iter<'a, Edge>;
+    #[inline]
+    fn find(index: &'a Index, s: Option<Id>, p: Id, o: Option<Id>) -> Self {
+        index.whole(s, p, o)
+    }
+    #[inline]
+    fn count(self) -> usize {
+        self.len()
+    }
+    #[inline]
+    fn edges(self) -> Self::Edges {
+        self.iter()
+    }
+    fn pieces(self, grain: usize) -> impl Iterator<Item = Self> {
+        self.chunks(grain)
+    }
+}
+
+impl<'a> Source<'a> for Bucket<'a> {
+    type Edges = Edges<'a>;
+    fn find(index: &'a Index, s: Option<Id>, p: Id, o: Option<Id>) -> Self {
+        index.bucket(s, p, o)
+    }
+    fn count(self) -> usize {
+        self.len()
+    }
+    fn edges(self) -> Self::Edges {
+        self.iter()
+    }
+    fn pieces(self, grain: usize) -> impl Iterator<Item = Self> {
+        Bucket::pieces(self, grain)
+    }
+}
+
+struct Frame<'a, R: Source<'a>> {
     condition: usize,
-    remaining: slice::Iter<'a, Edge>,
+    remaining: R::Edges,
     checkpoint: usize,
 }
 
@@ -133,7 +180,21 @@ pub(crate) fn visit_seeded(
     anchor: Option<(usize, Triple)>,
     mut emit: impl FnMut(&Bindings) -> bool,
 ) {
-    let mut start = Start::new(bindings, conditions.len());
+    if graph.index.is_whole() {
+        seeded::<&[Edge]>(graph, conditions, bindings, anchor, &mut emit);
+    } else {
+        seeded::<Bucket>(graph, conditions, bindings, anchor, &mut emit);
+    }
+}
+
+fn seeded<'a, R: Source<'a>>(
+    graph: &'a Graph,
+    conditions: &[Condition],
+    bindings: Vec<Option<Id>>,
+    anchor: Option<(usize, Triple)>,
+    emit: &mut impl FnMut(&Bindings) -> bool,
+) {
+    let mut start = Start::<R>::new(bindings, conditions.len());
     if let Some((index, [s, p, o])) = anchor {
         let atom = &conditions[index];
         let changes = &mut Vec::new();
@@ -156,14 +217,14 @@ pub(crate) fn visit_seeded(
 /// A partial assignment, the row used for each closed condition, the
 /// conditions left open and, once chosen, the next of them with its rows.
 #[derive(Clone)]
-struct Start<'a> {
+struct Start<R> {
     bindings: Vec<Option<Id>>,
     used: Vec<u32>,
     pending: Vec<usize>,
-    first: Option<(usize, &'a [Edge])>,
+    first: Option<(usize, R)>,
 }
 
-impl Start<'_> {
+impl<R> Start<R> {
     fn new(bindings: Vec<Option<Id>>, conditions: usize) -> Self {
         Self {
             bindings,
@@ -175,17 +236,17 @@ impl Start<'_> {
 }
 
 /// The open condition with the fewest rows, or the earliest of equals.
-fn narrowest<'a>(
+fn narrowest<'a, R: Source<'a>>(
     graph: &'a Graph,
     conditions: &[Condition],
     pending: &[usize],
     bindings: &Bindings,
-) -> Option<(usize, &'a [Edge])> {
+) -> Option<(usize, R)> {
     pending
         .iter()
         .enumerate()
-        .map(|(at, &i)| (at, i, conditions[i].candidates(&graph.index, bindings)))
-        .min_by_key(|(_, i, rows)| (rows.len(), *i))
+        .map(|(at, &i)| (at, i, conditions[i].candidates::<R>(&graph.index, bindings)))
+        .min_by_key(|(_, i, rows)| (rows.count(), *i))
         .map(|(at, _, rows)| (at, rows))
 }
 
@@ -212,10 +273,10 @@ impl<F: FnMut(&Bindings) -> bool> Visitor for Each<F> {
 
 /// The pending conditions and the current assignment are shared by the search
 /// stack, including for long flat bodies.
-fn search(
-    graph: &Graph,
+fn search<'a, R: Source<'a>>(
+    graph: &'a Graph,
     conditions: &[Condition],
-    start: Start,
+    start: Start<R>,
     visitor: &mut impl Visitor,
 ) -> ControlFlow<()> {
     let Start {
@@ -225,7 +286,7 @@ fn search(
         mut first,
     } = start;
     let mut changes = Vec::new();
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack: Vec<Frame<R>> = Vec::new();
     loop {
         let next = first
             .take()
@@ -233,7 +294,7 @@ fn search(
         if let Some((position, rows)) = next {
             stack.push(Frame {
                 condition: pending.swap_remove(position),
-                remaining: rows.iter(),
+                remaining: rows.edges(),
                 checkpoint: changes.len(),
             });
         } else {
@@ -382,6 +443,23 @@ fn matches_on(
     columns: &[usize],
     limit: usize,
 ) -> Result<Found, Halt> {
+    let run = if graph.index.is_whole() {
+        matches_in::<&[Edge]>
+    } else {
+        matches_in::<Bucket>
+    };
+    run(cores, alone, graph, conditions, slots, columns, limit)
+}
+
+fn matches_in<'a, R: Source<'a>>(
+    cores: usize,
+    alone: usize,
+    graph: &'a Graph,
+    conditions: &[Condition],
+    slots: usize,
+    columns: &[usize],
+    limit: usize,
+) -> Result<Found, Halt> {
     let shared = Shared {
         graph,
         columns,
@@ -390,7 +468,7 @@ fn matches_on(
         stop: AtomicBool::new(false),
         halt: Mutex::new(None),
     };
-    let collect = |start, patience| {
+    let collect = |start: Start<R>, patience| {
         let mut visitor = Collect {
             shared: &shared,
             found: Found::default(),
@@ -401,7 +479,7 @@ fn matches_on(
             && visitor.report().is_continue();
         done.then_some(visitor.found)
     };
-    let start = Start::new(vec![None; slots], conditions.len());
+    let start = Start::<R>::new(vec![None; slots], conditions.len());
     let patience = if cores > 1 { alone } else { usize::MAX };
     if let Some(found) = collect(start.clone(), patience) {
         return Ok(found);
@@ -457,12 +535,12 @@ fn matches_on(
 
 /// Cut a search into about `want` parts. Searching them in order visits the
 /// same assignments in the same order as the whole.
-fn split<'a>(
+fn split<'a, R: Source<'a>>(
     graph: &'a Graph,
     conditions: &[Condition],
-    start: Start<'a>,
+    start: Start<R>,
     want: usize,
-) -> Vec<Start<'a>> {
+) -> Vec<Start<R>> {
     let mut level = vec![start];
     loop {
         for start in &mut level {
@@ -470,7 +548,7 @@ fn split<'a>(
         }
         // Every start of a level has the same number of open conditions.
         let done = level.iter().all(|start| start.first.is_none());
-        let rows = |start: &Start| start.first.map_or(1, |(_, rows)| rows.len());
+        let rows = |start: &Start<R>| start.first.map_or(1, |(_, rows)| rows.count());
         let size: usize = level.iter().map(rows).sum();
         if done || size >= want {
             let grain = size.div_ceil(want).max(1);
@@ -480,7 +558,7 @@ fn split<'a>(
                     parts.push(start);
                     continue;
                 };
-                parts.extend(rows.chunks(grain).map(|rows| Start {
+                parts.extend(rows.pieces(grain).map(|rows| Start {
                     first: Some((position, rows)),
                     ..start.clone()
                 }));
@@ -490,7 +568,7 @@ fn split<'a>(
         let mut deeper = Vec::with_capacity(size);
         for start in &level {
             let (position, rows) = start.first.unwrap();
-            for edge in rows {
+            for edge in rows.edges() {
                 let mut next = start.clone();
                 let condition = next.pending.swap_remove(position);
                 let atom = &conditions[condition];

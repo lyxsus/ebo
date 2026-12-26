@@ -10,10 +10,13 @@ function issue(message) {
   failures++
 }
 try {
-  const calls = Object.values(builtins()).filter((entry) => entry.group)
-  for (const call of calls)
-    if (call.demo && !Object.hasOwn(demos, call.demo))
+  const calls = Object.entries(builtins()).filter(([, entry]) => entry.group)
+  for (const [name, call] of calls) {
+    if (!call.demo && name !== 'binaryResource')
+      issue('library · add an ebo::example for ' + call.detail)
+    else if (call.demo && !Object.hasOwn(demos, call.demo))
       issue('library · missing example ' + call.demo + ' for ' + call.detail)
+  }
   console.log('Checked ' + calls.length + ' reference entries against the runtime.')
 } catch (err) {
   issue(

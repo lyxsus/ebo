@@ -820,3 +820,21 @@ fn standard_names_show_their_documentation() {
         assert!(result.contains("Replace literal occurrences."), "{result}");
     }
 }
+
+#[test]
+fn inlay_types_preserve_inferred_list_elements() {
+    let uri = "file:///inferred.ebo";
+    let messages = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":"...std::prelude.\na = map(x => x - 1 / 2, [1,2])."}}}),
+        json!({"id":2,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":uri},"range":{"start":{"line":1,"character":0},"end":{"line":2,"character":0}}}}),
+        json!({"id":3,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let reply = messages.iter().find(|r| r["id"] == 2).unwrap();
+    assert_eq!(
+        reply["result"],
+        json!([{"position":{"line":1,"character":1},"kind":1,"label":": List(Rational)"}])
+    );
+}

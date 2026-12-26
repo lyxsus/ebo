@@ -1,0 +1,6 @@
+...std::types.
+...std::math.
+...std::nn.
+...std::tensor.
+# --- First maximum after conversion to the runtime precision.
+argmax(Float32[1, 2]).

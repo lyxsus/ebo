@@ -16,6 +16,7 @@ requires it. Keep the language implementation in this repository.
 | [ebo-modules](../crates/ebo-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/ebo-modules/tests/link.rs) |
 | [ebo-data](../crates/ebo-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/ebo-data/tests/data.rs) |
 | [ebo-analysis](../crates/ebo-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/ebo-analysis/tests/database.rs) |
+| [ebo-memory](../crates/ebo-memory/src/lib.rs) | Opt-in heap accounting and per-request allowances, shared through `ebo_runtime::memory` | [Allocator and evaluator tests](../crates/ebo-runtime/tests/memory_leaf.rs) and [CLI limits](../crates/ebo-cli/tests/memory.rs) |
 | [ebo-runtime](../crates/ebo-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence, module instances and exact constraints | [Review](../crates/ebo-runtime/tests/review.rs), [modules](../crates/ebo-runtime/tests/modules.rs) and [reasoning](../crates/ebo-runtime/tests/reasoning.rs), [solving](../crates/ebo-runtime/tests/solving.rs) |
 | [ebo-lsp](../crates/ebo-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/ebo-cli/tests/lsp.rs) |
 | [ebo-cli](../crates/ebo-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/ebo-cli/tests/run.rs) and [module tests](../crates/ebo-cli/tests/modules.rs) |
@@ -40,8 +41,8 @@ supplied source. It never opens an external graph or executes an import.
 
 `ebo` also keeps the syntax tree of each file that it parsed without mistakes,
 so that the next run reads the tree instead of parsing. The trees live in the
-`ebo/trees` folder of your cache directory: `~/.cache` on Linux,
-`~/Library/Caches` on macOS and `%LOCALAPPDATA%` on Windows. Set `EBO_CACHE` to
+`ebo/trees` folder of your cache directory. The default cache directory is
+`~/.cache` on Linux and `~/Library/Caches` on macOS. Set `EBO_CACHE` to
 use another folder, or to `off`. A tree is named after the hash of its source
 and of the parser, and carries a checksum, so a changed file, a damaged tree or
 another version of Ebo only means parsing again. After an edit, only the
@@ -151,7 +152,16 @@ point only to earlier facts. Matching, type checks and the
 that index. A trace holds the arena and root IDs. Iterative postorder
 traversal recovers a proof even when the schema has cycles.
 
-By default graph edits rebuild the closure. Tracked views can reuse grounded
+For direct edits to raw views without inference, the original index stays
+shared. Persistent maps store changed buckets. The [fact order](../crates/ebo-runtime/src/graph/order.rs)
+maps stable entries to dense proof positions and back. It stores only removed
+base positions and live additions. Each changed path has at most 32 forks.
+Extra terms are reference counted by occurrence within a revision, so a new
+term can reuse a vacant slot while older revisions keep their meanings.
+Skipped revisions, large untracked changes and canonical views can still
+require a rebuild.
+
+With inference, graph edits rebuild the closure. Tracked views can reuse grounded
 supports across revisions. Canonical IRI projection uses another
 index over the same evidence. Validation keeps a separate shapes arena
 so each result can explain both the rule it checks and the observed
@@ -423,7 +433,27 @@ can reuse one [support comparison](../crates/ebo-runtime/src/incremental/delta.r
 across watches from the same predecessor instance. A weak reference keeps
 the comparison from retaining old views. Clean verification bypasses it.
 
-The ordinary and partitioned paths use the same relational operators.
+When a watch ends in `atLeast` over a positive input, the grouping columns
+and distinct column may cover the entire public key. If the distinct column
+is outside the grouping columns, [the bucket size](../crates/ebo-runtime/src/incremental/policy/threshold.rs)
+then gives the exact count. Multiple private assignments for one member
+contribute separate proofs and count once. The watch checks the proof
+budget on each update and resolves members only when an explanation or
+the full result is requested. An additional public column can repeat a
+member, so that case still groups the rows explicitly.
+
+A [nested threshold](../crates/ebo-runtime/src/incremental/policy/nested.rs)
+can reuse the same count when its grouping columns match the partition
+in order. For an accepted group, the watch maintains the number of
+supporting assignments and records changes to membership and evidence.
+A join or exclusion can then use the group without enumerating its
+members. Each use still consumes the full proof budget. Explanations
+resolve the members from the current revision. Groups below threshold
+and inputs with extra public columns use ordinary grouping, which also
+builds the rejection evidence. The [reviewer benchmark](../crates/ebo-runtime/examples/nested_cost.rs)
+compares changes to a conflict with changes to a qualifying work.
+
+The general partitioned path uses the ordinary relational operators.
 [Evidence recipes](../crates/ebo-runtime/src/incremental/proof.rs)
 retain input numbers, body indexes and RDF bindings. Only the current
 view resolves them into traces. Repeated products share those traces

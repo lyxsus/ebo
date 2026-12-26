@@ -15,6 +15,7 @@ mod executable;
 mod generate;
 mod host;
 mod infer;
+mod live;
 mod macho;
 mod model;
 mod modules;
@@ -141,6 +142,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         | ("package", "std")
         | ("inspect", "coverage" | "debug" | "bench") => tools::run(op, args),
         ("", "apply") => app::apply(args),
+        ("", "live") => live::run(&args),
         ("", "edit") => edit::run(args),
         ("", "save") => save::run(args),
         ("", "chat") => system::model("chat", &args),

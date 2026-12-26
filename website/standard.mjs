@@ -50,7 +50,8 @@ export function standardLibrary({ revision, scopes }) {
       }
     }
   }
-  const qualify = (path, key) => [path, ...aliases.get(path)].map((p) => p + '::' + key)
+  const qualify = (path, key) =>
+    [path, ...aliases.get(path)].map((p) => p + '::' + key.split('::').at(-1))
 
   function tree() {
     const branch = (path) =>
@@ -76,12 +77,13 @@ export function standardLibrary({ revision, scopes }) {
       const terms = [...aliases.get(path)]
       sections.push([id(path), path, label + ' ' + members.get(path).join(' '), null, terms])
       const links = members.get(path).map((key) => {
-        const entry = api[key]
+        const target = scopes[path][key].name
+        const entry = api[target]
         const fn = entry?.type === 'function'
         const hint = fn ? entry.detail : '{ ' + key + ' } = ' + path + '.'
         const spellings = qualify(path, key)
         if (!fn) terms.push(...spellings)
-        const tag = fn ? `a href="functions.html#fn-${key}"` : 'span'
+        const tag = fn ? `a href="functions.html#fn-${target}"` : 'span'
         return `<${tag} data-group="${path}" data-item="${spellings.join(' ')}" title="${esc(hint)}"><code>${key}</code></${fn ? 'a' : 'span'}>`
       })
       return `<section class="std-group" id="${id(path)}" data-category>
@@ -100,7 +102,11 @@ export function standardLibrary({ revision, scopes }) {
     const paths = origins.get(name)
     if (!paths) return ''
     // project is also a sealed root. A projection opens its callable without rebinding the root.
-    const statement = name === 'project' ? '...std::rdf::{project}.' : `{ ${name} } = ${paths[0]}.`
+    const statement = name.includes('::')
+      ? `${name.split('::')[0]} = ${paths[0]}.`
+      : name === 'project'
+        ? '...std::rdf::{project}.'
+        : `{ ${name} } = ${paths[0]}.`
     return `<div class="import-paths">Available from ${paths
       .map((path) => `<a href="std.html#${id(path)}"><code>${path}</code></a>`)
       .join(' ')}

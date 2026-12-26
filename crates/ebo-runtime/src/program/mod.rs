@@ -44,8 +44,8 @@ fn memory_cells() -> usize {
     }
 }
 pub(crate) mod binary;
-mod vendor;
-pub use vendor::{use_fast_math, use_vendor_math};
+use ebo_numeric::{self as dense, math32};
+pub use ebo_numeric::{use_fast_math, use_vendor_math};
 mod calls;
 mod capabilities;
 mod cards;
@@ -59,15 +59,13 @@ mod tree;
 pub use packed::{Packed, Short};
 pub use texts::{Store, Stores, date, moment, pack_texts};
 mod computation;
-mod dense;
 mod discovery;
 mod fuse;
-mod hands;
 mod integers;
 mod json;
 mod keys;
 mod linalg;
-mod math32;
+pub mod live;
 mod remember;
 mod scopes;
 mod scoring;
@@ -265,6 +263,8 @@ pub enum Value {
         rows: Rc<Rows>,
         selection: Box<Rc<crate::algebra::Selection>>,
     },
+    LiveSubscription(Rc<live::Source>),
+    LiveProcess(Rc<live::Definition>),
 }
 const _: () = assert!(size_of::<Value>() == 24);
 
@@ -352,6 +352,8 @@ impl Value {
             Self::Description(_) => "description",
             Self::Snapshot(_) => "snapshot",
             Self::Watch(_) => "watch",
+            Self::LiveSubscription(_) => "liveSubscription",
+            Self::LiveProcess(_) => "liveProcess",
             Self::Cards(_) => "cards",
             Self::Selection(..) => "selection",
             Self::Interaction(_) => "interaction report",

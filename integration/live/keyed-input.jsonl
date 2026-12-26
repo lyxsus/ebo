@@ -1,0 +1,6 @@
+{"inspect":true}
+{"base":0,"remove":"<urn:tasks:t1> <urn:tasks:tag> <urn:tasks:urgent> ."}
+{"base":1,"add":"<urn:other> <urn:unrelated> 1 ."}
+{"base":2,"remove":"<urn:tasks:t1> <urn:tasks:tag> <urn:tasks:review> ."}
+{"base":1,"add":"<urn:tasks:t1> <urn:tasks:tag> <urn:tasks:review> ."}
+{"cancel":true}

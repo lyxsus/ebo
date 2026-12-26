@@ -1,6 +1,6 @@
 //! Retain only input coordinates across revisions. Materialization resolves
 //! those coordinates in the *current* view, including nested rejection proofs.
-use super::{Key, MAX_PROOF_STEPS, PROOF_LIMIT, Result, Rows, Step, err, positive::Positive};
+use super::{Key, MAX_PROOF_STEPS, PROOF_LIMIT, Result, Rows, Step, err, policy::Inputs};
 use crate::algebra::{Evidence, Groups, Proof, Reason, listed};
 use ebo_core::Iri;
 use std::{
@@ -14,6 +14,14 @@ pub(super) enum Recipe {
         input: usize,
         body: usize,
         values: Rc<Key>,
+    },
+    Indexed {
+        input: usize,
+        group: Key,
+        distinct: usize,
+        required: usize,
+        version: u64,
+        steps: usize,
     },
     Group {
         column: String,
@@ -39,30 +47,35 @@ impl Evidence for Rc<Recipe> {
     }
 }
 
+pub(super) fn charge_steps(used: &mut usize, n: usize) -> Result<()> {
+    *used = used.saturating_add(n);
+    if *used > MAX_PROOF_STEPS {
+        return Err(err(PROOF_LIMIT));
+    }
+    Ok(())
+}
+
 /// A shared group can appear in many product rows. Account for the work
 /// needed to expand it in an explanation, even if its storage is shared.
 pub(super) fn charge(rows: &Rows<Rc<Recipe>>, used: &mut usize) -> Result<()> {
-    fn add(used: &mut usize, n: usize) -> Result<()> {
-        *used = used.saturating_add(n);
-        if *used > MAX_PROOF_STEPS {
-            return Err(err(PROOF_LIMIT));
-        }
-        Ok(())
-    }
     fn proof(used: &mut usize, steps: &[Rc<Recipe>]) -> Result<()> {
-        add(used, steps.len())?;
+        charge_steps(used, steps.len())?;
         for step in steps {
-            if let Recipe::Group { groups, .. } = step.as_ref() {
-                for nested in groups.values().flatten() {
-                    proof(used, nested)?;
+            match step.as_ref() {
+                Recipe::Indexed { steps, .. } => charge_steps(used, *steps)?,
+                Recipe::Group { groups, .. } => {
+                    for nested in groups.values().flatten() {
+                        proof(used, nested)?;
+                    }
                 }
+                _ => (),
             }
         }
         Ok(())
     }
     proof(used, rows.keys.steps())?;
     for reason in rows.rejected.values() {
-        add(used, 1)?;
+        charge_steps(used, 1)?;
         match reason {
             Reason::Excluded { witnesses, .. } => {
                 for p in witnesses {
@@ -82,20 +95,21 @@ pub(super) fn charge(rows: &Rows<Rc<Recipe>>, used: &mut usize) -> Result<()> {
 
 // Only changes to a retained proof can invalidate its evidence. In particular,
 // touching an unrelated right-hand candidate is not a change to an absence.
-pub(super) fn touched(steps: &[Rc<Recipe>], inputs: &[Positive]) -> bool {
+pub(super) fn touched(steps: &[Rc<Recipe>], inputs: &Inputs) -> bool {
     steps.iter().any(|step| match step.as_ref() {
         Recipe::Body { input, values, .. } => {
-            let source = &inputs[*input];
+            let source = &inputs.sources[*input];
             source
                 .changes
                 .evidence
                 .contains(&values[..source.plan.columns.len()])
         }
+        Recipe::Indexed { input, group, .. } => inputs.origins_changed(*input, group),
         Recipe::Group { groups, .. } => groups.values().flatten().any(|p| touched(p, inputs)),
         Recipe::Absent { .. } => false,
     })
 }
-pub(super) fn reason_touched(r: &Reason<Rc<Recipe>>, inputs: &[Positive]) -> bool {
+pub(super) fn reason_touched(r: &Reason<Rc<Recipe>>, inputs: &Inputs) -> bool {
     match r {
         Reason::Excluded { witnesses, .. } => witnesses.iter().any(|p| touched(p, inputs)),
         Reason::Count { groups, .. } => groups.values().flatten().any(|p| touched(p, inputs)),
@@ -107,7 +121,7 @@ pub(super) fn reason_touched(r: &Reason<Rc<Recipe>>, inputs: &[Positive]) -> boo
 /// this immutable partition. All recipe pointers stay alive until the
 /// materialization ends and are used solely as map keys.
 struct Resolver<'a> {
-    inputs: &'a [Positive],
+    inputs: &'a Inputs,
     steps: HashMap<*const Recipe, Step>,
 }
 
@@ -122,7 +136,18 @@ impl<'a> Resolver<'a> {
                 input,
                 body,
                 values,
-            } => self.inputs[*input].body(*body, values),
+            } => self.inputs.sources[*input].body(*body, values),
+            Recipe::Indexed {
+                input,
+                group,
+                distinct,
+                required,
+                ..
+            } => Step::group(
+                self.inputs.sources[*input].plan.columns[*distinct].clone(),
+                *required,
+                self.inputs.group_proofs(*input, group, *distinct),
+            ),
             Recipe::Group {
                 column,
                 required,
@@ -175,7 +200,7 @@ pub(super) fn extend(
     out: &mut Rows,
     keys: &mut BTreeMap<Key, Vec<Proof>>,
     rows: &Rows<Rc<Recipe>>,
-    inputs: &[Positive],
+    inputs: &Inputs,
     key: Option<&Key>,
 ) {
     let mut resolver = Resolver {
@@ -202,7 +227,7 @@ pub(super) fn extend(
     }
 }
 
-pub(super) fn empty(rows: &Rows<Rc<Recipe>>, inputs: &[Positive]) -> Rows {
+pub(super) fn empty(rows: &Rows<Rc<Recipe>>, inputs: &Inputs) -> Rows {
     let mut out = Rows::new(rows.columns.clone());
     out.predicates = rows.predicates.clone();
     out.fallback = Resolver {

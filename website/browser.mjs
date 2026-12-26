@@ -30,7 +30,9 @@ const server = createServer((req, res) => {
   }
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-const base = process.argv[2] || 'http://127.0.0.1:' + server.address().port + '/'
+const args = process.argv.slice(2)
+const sweep = process.env.SWEEP || args.includes('--sweep')
+const base = args.find((arg) => arg !== '--sweep') || 'http://127.0.0.1:' + server.address().port + '/'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true })
 try {
   const p = await browser.newPage()
@@ -51,7 +53,11 @@ try {
     const url = new URL(req.url())
     if (url.href.startsWith(base)) requests.set(url.pathname.split('/').pop(), url.search)
   })
-  p.on('pageerror', (e) => console.log('Page error', e.message))
+  const pageErrors = []
+  p.on('pageerror', (e) => {
+    console.error('Page error', p.url(), e)
+    pageErrors.push(`${p.url()} ${e.stack || e.message}`)
+  })
   p.on('console', (m) => {
     if (m.type() === 'error') console.log(m.text())
   })
@@ -133,7 +139,21 @@ try {
   assert.match(await p.innerText('#inspect'), /7 rows/)
   console.log('Filtered function lookup and example transfer passed')
 
+  for (const name of ['subscribe', 'start']) {
+    await p.goto(base + 'playground.html#call/' + name)
+    await p.locator(`#example[data-active="call/${name}"]`).waitFor({ state: 'attached' })
+    await result('Evaluated')
+    assert.match(await p.innerText('#inspect'), /total = 2/)
+  }
+  if (await p.locator('#apply-edit').isHidden()) await p.click('#walk-toggle')
+  await p.click('#apply-edit')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /total = 3/)
+  await p.click('#walk-toggle')
+  console.log('Subscription reference links and handler preview passed')
+
   await p.goto(base + 'playground.html')
+  await p.locator('#example[data-active="review"]').waitFor({ state: 'attached' })
   await result('7 answers')
   assert.match(await p.locator('#meta').innerText(), /9 witnesses · 2/)
   await p.click('#walk-toggle')
@@ -304,7 +324,9 @@ try {
   for (const name of ['samples.js', 'lsp-worker.js', 'worker.js', 'ebo.wasm', 'ebo-lsp.wasm'])
     assert.equal(requests.get(name), version, name)
   await result('Evaluated')
-  assert.match(await p.innerText('#inspect'), /0,1,2,3,0,1,2,3/)
+  const generated = (await p.innerText('#inspect')).match(/^generated = (\[.*\])$/m)
+  assert(generated, 'Missing generated token IDs')
+  assert.deepEqual(JSON.parse(generated[1]), [0, 1, 2, 3, 0, 1, 2, 3])
   await chooseExample('data.ebo')
   await p.waitForFunction(() => document.querySelector('#result').innerText.includes('triples'))
   await chooseExample('review.ebo')
@@ -336,7 +358,25 @@ try {
   assert.equal(await snip.locator('.cm-editor').count(), 0)
   await p.goto(base + 'intro.html')
   const first = p.locator('[data-lesson="intro/1"]')
-  await first.locator('[data-edit]').click()
+  const lesson = await first.locator('pre code').textContent()
+  const runBook = async (book) => {
+    await first.locator('[data-run]').click()
+    const output = first.locator('.inline-result details[open] > pre').first()
+    await output.waitFor()
+    const text = await output.innerText()
+    assert.match(text, /books · 1 row · 1 witness/)
+    const binding = text.split('\n').find((line) => line.trim().startsWith('?book'))
+    assert.equal(binding?.trim(), '?book = ::' + book)
+  }
+  await runBook('atlas')
+  assert(lesson.includes('ada likes maps.'))
+  const edited = lesson.replace('ada likes maps.', 'ada likes music.')
+  await setEditor(first.locator('.cm-content'), edited)
+  await runBook('songs')
+  await first.getByRole('button', { name: 'Reset', exact: true }).click()
+  await first.locator('.cm-content').waitFor({ state: 'detached' })
+  await runBook('atlas')
+  console.log('First query, edit and reset passed: atlas → songs → atlas')
   await setEditor(first.locator('.cm-content'), 'answer = 12 * 7.')
   await first.locator('.open-example').click()
   await p.waitForURL('**/playground.html#lesson/intro/1')
@@ -364,6 +404,7 @@ try {
     for (const name of [
       'index',
       'intro',
+      'install',
       'playground',
       'labs',
       'examples',
@@ -410,15 +451,19 @@ try {
       }
     }
   }
-  if (process.env.SWEEP) {
-    let count = 0
+  if (sweep) {
+    const visited = []
     await p.setViewportSize({ width: 1280, height: 900 })
+    await p.goto(base + 'playground.html#main')
+    const expected = await p.evaluate(() => Object.keys(window.lessons))
+    assert(expected.length >= 117)
     await p.goto(base + 'overview.html')
     const pages = await p
       .locator('#book a')
       .evaluateAll((links) => links.map((a) => a.getAttribute('href').split('.')[0]))
     assert(pages.length >= 49)
-    for (const slug of pages) {
+    // Articles have runnable lessons too, but are outside the book sidebar.
+    for (const slug of new Set([...pages, ...expected.map((id) => id.split('/')[0])])) {
       await p.goto(base + slug + '.html')
       const snippets = p.locator('.snippet[data-program]')
       const n = await snippets.count()
@@ -445,11 +490,12 @@ try {
         )
         assert(await node.locator('button:text-is("Format")').count())
         await node.locator('[data-edit]').click()
-        count++
+        visited.push(await node.getAttribute('data-lesson'))
+        if (visited.length % 25 === 0) console.log(visited.length, 'of', expected.length, 'snippets')
       }
     }
-    console.log(count + ' browser snippets passed')
-    assert(count >= 117)
+    assert.deepEqual(visited.sort(), expected.sort(), 'Every published lesson must run exactly once')
+    console.log(visited.length + ' browser snippets passed')
   }
   await p.goto(base + 'playground.html#training/session.ebo')
   await p.waitForSelector('#observation')
@@ -485,6 +531,7 @@ try {
   await p.getByText('Replay checkpoint', { exact: true }).click()
   await p.waitForFunction(() => document.querySelector('#result').textContent === 'Replay verified')
   assert.equal(await p.locator('[data-checkpoint]').count(), 4)
+  assert.deepEqual(pageErrors, [], 'Uncaught browser exceptions')
   console.log('Passed', base)
 } finally {
   await browser.close()

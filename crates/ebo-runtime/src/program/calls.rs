@@ -1,3 +1,4 @@
+mod rdf;
 use super::{Engine, Env, Named, Value, fast::Quick};
 use crate::types::Type;
 use ebo_modules::{BindingId, ModuleId, Problem, Result};
@@ -29,7 +30,7 @@ pub(crate) fn builtin_signature(
         "Cardinality" => (3, &[]),
         "identity" | "location" | "properties" | "validators" | "describe" | "editor"
         | "numericFields" => (1, &[]),
-        "schema" | "exports" | "syntax" => (1, &[]),
+        "schema" | "exports" | "syntax" | "graphEntries" | "termComponents" => (1, &[]),
         "dataset" => (positional.max(1), &[]),
         "selectGraph" if positional == 2 => (2, &[]),
         "selectGraph" => (1, &[]),
@@ -49,6 +50,8 @@ pub(crate) fn builtin_signature(
         "equivalent" => (3, &[]),
         "atLeast" => (2, &["by", "distinct"]),
         "watch" => (2, &["by"]),
+        "subscribe" | "start" => (3, &[]),
+        "live::map" => (2, &[]),
         "cards" if positional == 2 => (2, &[]),
         "advance" => (2, &[]),
         "current" | "verifyWatch" => (1, &[]),
@@ -575,6 +578,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if matches!(name, "subscribe" | "start" | "live::map") {
+            return self.live_builtin(env, node, name, args);
+        }
         if matches!(
             name,
             "identity"
@@ -635,6 +641,14 @@ impl Engine<'_> {
         }
         if super::labeled::signature(name).is_some() {
             return self.labeled_builtin(env, node, name, args);
+        }
+        if matches!(name, "graphEntries" | "termComponents") {
+            let value = self.eval(env, &args.positional[0])?;
+            return if name == "graphEntries" {
+                self.graph_entries(env, node, value)
+            } else {
+                self.term_components(env, node, value)
+            };
         }
         if matches!(name, "dataset" | "exports" | "syntax" | "selectGraph") {
             return self.facet(env, node, name, args);
