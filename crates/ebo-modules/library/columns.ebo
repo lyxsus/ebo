@@ -108,6 +108,15 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:binary/columns>
 }.
 
+<urn:ebo:std:columns#joinPairs>: ebo::Function {
+    rdfs::label "joinPairs";
+    rdfs::comment "Equal Int64 key pairs, with duplicates in original left then right row order.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "joinPairs(leftKeys, rightKeys) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
 <urn:ebo:std:columns#packColumn>: ebo::Function {
     rdfs::label "packColumn";
     rdfs::comment "Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange reads it like a plain column.";

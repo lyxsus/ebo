@@ -206,6 +206,7 @@ Import a name with `{ name } = std::module.`
 - `equalRange(sorted, wanted, low, high) → Record` For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column.
 - `expandRanges(low, high) → Record` Every position of every range as at, with the number of its range as parent.
 - `findText(stores, texts) → Tensor` The row of each text in a list of text stores that count as one, or -1.
+- `joinPairs(leftKeys, rightKeys) → Record` All equal Int64 key pairs in original left then right row order, including duplicates. The record contains left and right row-index columns and the selected algorithm. Both lists of key columns must be nonempty and have equal arity; no special interpretation of negative identifiers is implied.
 - `matchTexts(stores, rows, mode, pattern) → Tensor` Test stored string literals for "contains", "starts", "ends", "regex" or "language".
 - `packColumn(column) → Record` Store a whole-number column in fewer bytes, as the first row of each value or as short codes.
 - `packTexts(texts) → Record` Store texts end to end as heap, starts and a table of prefixes, keeping each shared IRI prefix once.

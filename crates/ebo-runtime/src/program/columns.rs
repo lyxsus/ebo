@@ -9,6 +9,8 @@ use ebo_binary::{Bytes, DType, Scalar, Tensor};
 use rayon::prelude::*;
 use std::{cmp::Ordering, mem::size_of};
 
+mod join;
+
 type Checked<T> = std::result::Result<T, String>;
 /// Below this many rows a second thread costs more than it saves.
 const PARALLEL: usize = 1 << 15;
@@ -18,7 +20,7 @@ const BLOCKS: usize = 16;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "series" | "whereTrue" | "sortIndex" | "runningSum" | "columnSum" => (1, &[]),
-        "repeated" | "expandRanges" | "rangeSums" => (2, &[]),
+        "repeated" | "expandRanges" | "rangeSums" | "joinPairs" => (2, &[]),
         "packColumn" | "columnValues" => (1, &[]),
         "readColumn" | "columnAt" => (3, &[]),
         "packTexts" | "textIndex" => (1, &[]),
@@ -661,6 +663,23 @@ fn ids(cells: Vec<i64>) -> Checked<Value> {
     pack("Int64", cells.into_iter().map(i64::to_le_bytes).collect())
 }
 
+/// Exact identifier-key pairs; query-language treatment of unbound cells
+/// and compatible solutions is deliberately outside the numeric primitive.
+fn join_pairs(left: &[Value], right: &[Value]) -> Checked<Value> {
+    let left = left.iter().map(ints).collect::<Checked<Vec<_>>>()?;
+    let right = right.iter().map(ints).collect::<Checked<Vec<_>>>()?;
+    let left: Vec<_> = left.iter().map(Cells::raw).collect();
+    let right: Vec<_> = right.iter().map(Cells::raw).collect();
+    let pairs = join::pairs(&left, &right, |bytes| {
+        memory::lacks(bytes).map_or(Ok(()), Err)
+    })?;
+    Ok(record([
+        ("left", pack("Int64", pairs.left)?),
+        ("right", pack("Int64", pairs.right)?),
+        ("algorithm", Value::String(pairs.algorithm.into())),
+    ]))
+}
+
 fn strings(list: &[Value]) -> Checked<Vec<&str>> {
     fn read(v: &Value) -> Checked<&str> {
         match v {
@@ -701,6 +720,9 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("runningSum", [values]) => running_sum(values),
         ("columnSum", [values]) => column_sum(values),
         ("rangeSums", [values, bounds]) => range_sums(values, bounds),
+        ("joinPairs", [Value::List(left), Value::List(right)]) => {
+            join_pairs(left.as_slice(), right.as_slice())
+        }
         ("packColumn", [cells]) => {
             let cells = ints(cells)?;
             room(cells.raw().len())?;
@@ -1045,6 +1067,7 @@ mod tests {
             expanded = expandRanges(tensor("Int64", [0, 7]), tensor("Int64", [70000, 7])).
             total = columnSum(expanded::at).
             groups = rangeSums(expanded::at, tensor("Int64", [0, 3, 70000])).
+            pairs = joinPairs([tensor("Int64", [2, 1, 2])], [tensor("Int64", [1, 2, 2])]).
         "#;
         let mut read = |_: &str, _: &str| Err("unexpected resource".into());
         let program = Program::link(Source::new("columns-test.ebo", source), &mut read).unwrap();
@@ -1052,6 +1075,8 @@ mod tests {
         let value = |name| &report.values.iter().find(|(n, _)| n == name).unwrap().1;
         assert!(matches!(value("total"), Value::Integer(2_449_965_000)));
         assert_eq!(self::read(value("groups")), [3, 2_449_964_997]);
+        assert_eq!(part(value("pairs"), "left"), [0, 0, 1, 2, 2]);
+        assert_eq!(part(value("pairs"), "right"), [1, 2, 0, 1, 2]);
     }
 
     #[test]

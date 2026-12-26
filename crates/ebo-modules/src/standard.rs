@@ -104,6 +104,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "equalRange",
             "expandRanges",
             "findText",
+            "joinPairs",
             "matchTexts",
             "packColumn",
             "packTexts",
