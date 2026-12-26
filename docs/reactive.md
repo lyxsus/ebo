@@ -87,9 +87,18 @@ the process. A write failure after acceptance cannot roll back an edit.
 
 ## Composing stages
 
-Replace the handler and process in the counter above with this pipeline.
+The same counter can be expressed as a pipeline of small transformations.
 
 ```ebo
+...std::prelude.
+...std::rdf::prelude.
+live = std::live.
+:: = <urn:tasks:>.
+
+source = snapshot(graph {}, incremental: true).
+items = pattern(?task, ?value) { ?task tag ?value. }.
+changes = live::subscribe(source, items, (initial: false)).
+
 counts(e) = (plus: count(e::added), minus: count(e::removed)).
 net(c) = c::plus - c::minus.
 sizes = live::map(counts, changes).
