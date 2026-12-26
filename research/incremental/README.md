@@ -1,5 +1,11 @@
 # Incremental dependencies (development prototype)
 
+The native successor is the explicit
+[dependency scheduler](../../crates/ebo-runtime/src/incremental/dependency.rs),
+documented in [implementation architecture](../../docs/architecture.md#explicit-dependency-revisions).
+The original Ebo implementation and its qualification remain here as the
+semantics baseline.
+
 A pure, topologically ordered dependency graph with a supplied evaluator.
 The snapshot stores the full graph definition, an evaluator-version token
 and all observable values. An input revision may replace only input nodes.

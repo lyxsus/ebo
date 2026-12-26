@@ -535,3 +535,61 @@ checks the wire with this crate alone. It links `ebo-runtime` only for the
 parser, which is written in Ebo. Both paths invoke the same logical kernel.
 Only verified code can run. A new policy needs independent review before
 it can change what the checker accepts.
+
+## Explicit dependency revisions
+
+The [dependency scheduler](../crates/ebo-runtime/src/incremental/dependency.rs)
+maintains an explicitly declared directed, acyclic graph of pure computations.
+It complements pattern watches: a watch maintains RDF query/evidence results,
+while the scheduler can maintain arbitrary typed values returned by pure
+operators, including source contracts and proof-bearing results.
+
+An embedding validates a topologically ordered definition once, then pins its
+version and evaluator. Inputs and operator arguments have stable positions;
+operators also have descriptive identities. An immutable snapshot retains its
+exact in-process revision token, its values and the delta of the most recent
+transaction. For example, in a Rust host using Ebo's runtime:
+
+```rust
+use ebo_runtime::incremental::dependency::{Dependencies, Node};
+use std::convert::Infallible;
+
+let graph = Dependencies::new(
+    "scaling-v1",
+    vec![
+        Node::input("measurement"),
+        Node::derived("doubled", vec![0]),
+    ],
+    |_, args: &[&i64]| Ok::<_, Infallible>(*args[0] * 2),
+)?;
+let initial = graph.rebuild([(0, 4)])?;
+let next = initial.advance(initial.revision(), [(0, 7)])?;
+assert_eq!(next.value(1), Some(&14));
+assert_eq!(next.changes().evaluated, vec![1]);
+assert_eq!(initial.value(1), Some(&8));
+```
+
+An embedding can call a linked Ebo program with `program::offline_call` in the
+pinned evaluator rather than using a Rust arithmetic function. The
+[qualification](../crates/ebo-runtime/tests/dependency.rs) executes actual Ebo
+operators, validates and compares typed output records, and independently
+checks each new revision against a full reference computation.
+
+An edit validates the whole batch against its exact base. Only input values
+may change. The reverse-edge index and ordered dirty frontier schedule each
+affected operator at most once, after its changed dependencies settle. Equality
+compares entire observable values, not just answers: two identical conclusions
+with different witness sets are different observations. A node whose output does
+not change stops propagation. The persistent vector shares untouched values and
+paths with the prior snapshot. An evaluator error returns no new snapshot. Two
+sibling revisions at the same sequence number still have different identities.
+
+The API validates graphs, declared effects, and transaction edits, but cannot
+prove an arbitrary host evaluator pure or determine whether a caller's equality
+omits important evidence. These are explicit contracts: provide immutable
+values and a deterministic evaluator of only the supplied arguments; when code
+or configuration changes, construct a new definition and rebuild. This is not
+a change to evaluation of arbitrary Ebo language expressions, a distributed
+scheduler, an external revision serialization or a persistent result catalogue.
+A consumer may combine the scheduler's changed positions with the evidence of
+RDF watches or a subscription, using its own transaction/publication boundary.

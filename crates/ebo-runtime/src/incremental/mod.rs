@@ -2,6 +2,7 @@
 //! policy only for affected partitions. No numeric fact IDs cross revisions.
 pub(crate) mod compile;
 mod delta;
+pub mod dependency;
 mod policy;
 mod positive;
 mod proof;
