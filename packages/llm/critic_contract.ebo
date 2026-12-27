@@ -1,0 +1,105 @@
+# Bounded, transport-neutral contract for blinded visual-critique requests.
+# This module validates intent and receipts. Trusted host code still owns
+# image bytes, grants, transport and durable budget reservation.
+...std::prelude.
+...std::collections.
+{ matchesRegex, codepoints } = std::text.
+{ jsonKind } = std::json.
+core = src::contracts.
+
+pub ImageRef = (id: String, sha256: String, mediaType: String, byteLength: Int).
+pub Candidate = (blindId: String, image: ImageRef, occurrences: List).
+pub Budget = (maxRequests: Int, maxImages: Int, maxBytes: Int, maxCritiques: Int).
+pub Grant = (id: String, requestId: String, imageDigests: List, maxBytes: Int, valid: Bool).
+pub Usage = (requests: Int, images: Int, bytes: Int, critiques: Int, requestIds: List).
+
+exact(value, names) = jsonKind(value) == "object"
+    & count(entries(value)) == count(names)
+    & count([e for e in entries(value) if !(e::key in names)]) == 0.
+
+boundedText(s, limit) = core::nonempty(s) & count(codepoints(s)) <= limit.
+digest(s) = core::nonempty(s) & matchesRegex(s, "^[a-f0-9]{64}$").
+validImage(image) = exact(image, ["id", "sha256", "mediaType", "byteLength"])
+    & core::identifier(image::id) & digest(image::sha256)
+    & image::mediaType in ["image/png", "image/jpeg", "image/webp"]
+    & core::positive(image::byteLength) & image::byteLength <= 8388608.
+
+validCandidate(c) = exact(c, ["blindId", "image", "occurrences"])
+    & core::identifier(c::blindId) & validImage(c::image)
+    & jsonKind(c::occurrences) == "array" & count(c::occurrences) > 0 & count(c::occurrences) <= 512
+    & count([x for x in c::occurrences if !core::identifier(x)]) == 0 & core::unique(c::occurrences).
+
+validBudget(b) = exact(b, ["maxRequests", "maxImages", "maxBytes", "maxCritiques"])
+    & core::positive(b::maxRequests) & core::positive(b::maxImages) & b::maxImages >= 2
+    & core::positive(b::maxBytes) & core::positive(b::maxCritiques).
+
+# The order is fixed by the caller's recorded permutation. The validator
+# verifies blindness and exact pair coverage but does not claim entropy.
+pub Request = (id: String, pairId: String, candidates: List, order: List, prompt: String, budget: Budget).
+pub requestProblems(r) = if {
+    !exact(r, ["id", "pairId", "candidates", "order", "prompt", "budget"]) => ["malformed-request"];
+    !core::identifier(r::id) | !core::identifier(r::pairId) => ["invalid-request-identity"];
+    jsonKind(r::candidates) != "array" | count(r::candidates) != 2 => ["pair-must-have-two-candidates"];
+    count([c for c in r::candidates if !validCandidate(c)]) > 0 => ["invalid-candidate"];
+    !core::unique([c::blindId for c in r::candidates]) => ["candidate-identities-not-blinded"];
+    jsonKind(r::order) != "array" | r::order != [c::blindId for c in r::candidates] => ["invalid-recorded-order"];
+    !boundedText(r::prompt, 4096) => ["invalid-critic-prompt"];
+    !validBudget(r::budget) => ["invalid-budget"];
+    else => []
+}.
+
+# Only a separately supplied host grant is eligible for correspondence checks.
+pub authorize(r, grant) = count(requestProblems(r)) == 0
+    & exact(grant, ["id", "requestId", "imageDigests", "maxBytes", "valid"])
+    & core::identifier(grant::id) & grant::requestId == r::id & grant::valid == true
+    & core::positive(grant::maxBytes) & jsonKind(grant::imageDigests) == "array"
+    & grant::imageDigests == [c::image::sha256 for c in r::candidates]
+    & sum([c::image::byteLength for c in r::candidates]) <= grant::maxBytes.
+
+validUsage(u) = exact(u, ["requests", "images", "bytes", "critiques", "requestIds"])
+    & jsonKind(u::requestIds) == "array"
+    & count([id for id in u::requestIds if !core::identifier(id)]) == 0
+    & count([n for n in [u::requests, u::images, u::bytes, u::critiques]
+        if jsonKind(n) != "integer" | n < 0]) == 0.
+
+pub mayMaterialize(r, grant, used) = authorize(r, grant) & validUsage(used)
+    & !(r::id in used::requestIds)
+    & used::requests < r::budget::maxRequests & used::images + 2 <= r::budget::maxImages
+    & used::bytes + sum([c::image::byteLength for c in r::candidates]) <= r::budget::maxBytes
+    & used::critiques < r::budget::maxCritiques.
+
+# Adapters must explicitly advertise image input. Text-only capability is
+# never interpreted as image support, and model self-description is ignored.
+pub canSendImages(capabilities) = jsonKind(capabilities) == "object"
+    & core::option(capabilities, "images", false) == true.
+
+pub repeatedRequest(r, used) = r::id in used::requestIds.
+
+validFinding(f, r) = exact(f, ["blindId", "occurrenceId", "dimension", "text"])
+    & core::identifier(f::occurrenceId) & core::identifier(f::blindId)
+    & count([c for c in r::candidates if c::blindId == f::blindId & f::occurrenceId in c::occurrences]) == 1
+    & f::dimension in ["hierarchy", "typography", "spacing", "grouping", "density", "alignment", "affordance", "accessibility", "responsive", "semantic"]
+    & boundedText(f::text, 1000).
+
+pub critiqueProblems(r, response) = if {
+    count(requestProblems(r)) > 0 => ["invalid-request"];
+    !exact(response, ["pairId", "decision", "confidence", "rationale", "findings"]) => ["malformed-critique"];
+    response::pairId != r::pairId => ["pair-mismatch"];
+    !(response::decision in ["prefer-first", "prefer-second", "tie", "refuse"]) => ["invalid-decision"];
+    !(jsonKind(response::confidence) in ["integer", "number"])
+        | response::confidence < 0 | response::confidence > 1 => ["invalid-confidence"];
+    !boundedText(response::rationale, 2000) => ["invalid-rationale"];
+    jsonKind(response::findings) != "array" => ["malformed-critique"];
+    count([f for f in response::findings if !validFinding(f, r)]) > 0 => ["invalid-or-unknown-occurrence"];
+    else => []
+}.
+
+# A receipt records transport identities only. It carries no authority and
+# cannot turn a model assertion into a grant or an image digest match.
+pub Receipt = (requestId: String, requestDigest: String, transportDigest: String, responseId: String, status: String, bodyDigest: String).
+pub validReceipt(r, receipt, expectedTransportDigest) = count(requestProblems(r)) == 0
+    & exact(receipt, ["requestId", "requestDigest", "transportDigest", "responseId", "status", "bodyDigest"])
+    & receipt::requestId == r::id
+    & receipt::requestDigest == core::hash(r) & receipt::transportDigest == expectedTransportDigest
+    & digest(receipt::transportDigest) & core::identifier(receipt::responseId)
+    & receipt::status in ["completed", "refused", "failed"] & digest(receipt::bodyDigest).
