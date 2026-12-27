@@ -2714,6 +2714,53 @@ article .example-card h3 a:hover:after {
   border-radius: 14px;
   background: var(--paper);
 }
+/* Interactive research figures keep their recorded cases in the article. */
+.research-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 242px), 1fr));
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.research-choices {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+.research-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 15px;
+  color: var(--ink);
+}
+.research-choices input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+@supports selector(:has(:checked)) {
+  .research-choices label:has(:checked) {
+    border-color: var(--accent);
+    font-weight: 650;
+  }
+  .research-choices ~ .state {
+    display: none;
+  }
+  .research-choices:has(label:nth-child(1) :checked) ~ .s0,
+  .research-choices:has(label:nth-child(2) :checked) ~ .s1,
+  .research-choices:has(label:nth-child(3) :checked) ~ .s2,
+  .research-choices:has(label:nth-child(4) :checked) ~ .s3,
+  .research-choices:has(label:nth-child(5) :checked) ~ .s4 {
+    display: block;
+  }
+}
+
 .plot .canvas {
   overflow-x: auto;
 }
