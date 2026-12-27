@@ -1,7 +1,7 @@
 # Read a graph as data: every triple, and the parts of each term.
 ...std::prelude.
 ...std::rdf::prelude.
-{ triples, termInfo, graphEntries, termComponents } = std::rdf.
+{ triples, fromTriples, termInfo, graphEntries, termComponents } = std::rdf.
 
 :: = <https://example.org/terms/>.
 
@@ -18,6 +18,23 @@ properties = [t::predicate for t in rows].
 objects = [termInfo(t::object) for t in rows].
 kinds = [o::kind for o in objects].
 spelled = [o::value for o in objects].
+
+# Add a fact using IRIs as values, then compare with graph union.
+friend = (
+    subject: <https://example.org/terms/bo>,
+    predicate: <https://example.org/terms/knows>,
+    object: <https://example.org/terms/cy>
+).
+rebuilt = fromTriples(concat(rows, [friend])).
+
+expected = dataset(
+    source,
+    graph {
+        bo knows cy.
+    }
+).
+
+sameGraph = isomorphic(rebuilt, expected).
 
 # The lossless inventory and structural term components preserve identity.
 entries = graphEntries(source).
