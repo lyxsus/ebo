@@ -372,6 +372,56 @@ pub struct Packed {
     split: u64,
     values: Short,
     by: By,
+    plain: bool,
+}
+
+/// A forward reader over a packed column. Each batch decodes only the rows
+/// supplied by its caller, and compressed block errors are returned to it.
+pub struct PackedCursor<'a> {
+    column: &'a Packed,
+    at: usize,
+}
+impl PackedCursor<'_> {
+    pub fn len(&self) -> usize {
+        self.column.len()
+    }
+    pub fn position(&self) -> usize {
+        self.at
+    }
+    pub fn is_empty(&self) -> bool {
+        self.at >= self.len()
+    }
+    pub fn advance(&mut self, count: usize) {
+        self.at = self.at.saturating_add(count).min(self.len());
+    }
+    /// Seek to the first row whose value is at least `target`.
+    pub fn seek(&mut self, target: i64) -> Checked<usize> {
+        // The plain Int64 representation stores signed cells directly. Its
+        // unsigned code order differs from signed value order around zero.
+        let (mut low, mut high) = (self.at, self.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.column.at_checked(mid)? < target {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        self.at = low;
+        Ok(self.at)
+    }
+    /// Decode no more than `out.len()` rows and advance past those rows.
+    pub fn read_batch(&mut self, out: &mut [i64]) -> Checked<usize> {
+        let count = out.len().min(self.len().saturating_sub(self.at));
+        for (dst, cell) in out[..count]
+            .iter_mut()
+            .zip(self.column.span(self.at, self.at + count)?.iter())
+        {
+            *dst = i64::from_le_bytes(*cell);
+        }
+        self.at += count;
+        Ok(count)
+    }
 }
 impl Packed {
     pub fn read(v: &Value) -> Checked<Self> {
@@ -383,6 +433,7 @@ impl Packed {
                 split: u64::MAX,
                 values: cells.clone(),
                 by: By::Cells(cells),
+                plain: true,
             });
         };
         let bad = || "expected a packed column".to_string();
@@ -395,6 +446,7 @@ impl Packed {
                 split: u64::MAX,
                 values: dummy,
                 by: By::Segments(Box::new(segments)),
+                plain: false,
             });
         }
         let number = |name: &str| match r.get(name) {
@@ -433,6 +485,7 @@ impl Packed {
             split,
             values,
             by,
+            plain: false,
         })
     }
     pub fn len(&self) -> usize {
@@ -441,7 +494,16 @@ impl Packed {
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
+    pub fn cursor(&self) -> PackedCursor<'_> {
+        PackedCursor {
+            column: self,
+            at: 0,
+        }
+    }
     fn value(&self, code: u64) -> i64 {
+        if self.plain || self.split == u64::MAX {
+            return self.base.wrapping_add(code as i64);
+        }
         if code < self.split {
             self.base.wrapping_add(code as i64)
         } else {
@@ -469,6 +531,9 @@ impl Packed {
         (code, code + u64::from(there))
     }
     fn value_checked(&self, code: u64) -> Checked<i64> {
+        if self.plain || self.split == u64::MAX {
+            return Ok(self.base.wrapping_add(code as i64));
+        }
         if code < self.split {
             Ok(self.base.wrapping_add(code as i64))
         } else {
@@ -509,6 +574,38 @@ impl Packed {
         }
         if let By::Segments(s) = &self.by {
             return s.find(x, from, to);
+        }
+        if self.plain {
+            let By::Cells(cells) = &self.by else {
+                unreachable!()
+            };
+            let cells = cells.view();
+            let low = boundary(from, to, |i| (cells.at(i) as i64) < x);
+            let high = boundary(low, to, |i| (cells.at(i) as i64) <= x);
+            return Ok((low, high));
+        }
+        if self.split == u64::MAX {
+            let mut low = from;
+            let mut high = to;
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if self.at_checked(mid)? < x {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            let start = low;
+            high = to;
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if self.at_checked(mid)? <= x {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            return Ok((start, low));
         }
         let (low, high) = self.codes(x);
         Ok(match &self.by {
@@ -576,23 +673,79 @@ impl Packed {
             cells.par_iter().map(read).collect()
         }
     }
-    /// The distinct values of a sorted column.
+    /// Stream adjacent distinct values from a sorted column using a bounded
+    /// decode window. `keep_going` is checked before the first decode and
+    /// after every window, including while a duplicate group spans windows.
+    /// Returns `false` when cancelled and `true` after exhausting the column.
+    pub fn for_each_key_bounded(
+        &self,
+        batch_size: usize,
+        mut keep_going: impl FnMut() -> bool,
+        mut emit: impl FnMut(i64) -> bool,
+    ) -> Checked<bool> {
+        if batch_size == 0 {
+            return Err("packed key batch size must be positive".into());
+        }
+        if !keep_going() {
+            return Ok(false);
+        }
+        if let By::Starts(starts) = &self.by {
+            let starts = starts.view();
+            for code in 0..starts.len().saturating_sub(1) {
+                if !keep_going() {
+                    return Ok(false);
+                }
+                if starts.at(code) < starts.at(code + 1) {
+                    if !emit(self.value(code as u64)) || !keep_going() {
+                        return Ok(false);
+                    }
+                }
+            }
+            return Ok(true);
+        }
+        let mut cursor = self.cursor();
+        let mut batch = Vec::new();
+        let capacity = batch_size.min(self.len());
+        batch
+            .try_reserve_exact(capacity)
+            .map_err(|_| "packed key batch allocation failed".to_string())?;
+        batch.resize(capacity, 0);
+        let mut prior = None;
+        loop {
+            let count = cursor.read_batch(&mut batch)?;
+            for &value in &batch[..count] {
+                if prior != Some(value) {
+                    prior = Some(value);
+                    if !emit(value) {
+                        return Ok(false);
+                    }
+                }
+            }
+            if !keep_going() {
+                return Ok(false);
+            }
+            if count == 0 {
+                return Ok(true);
+            }
+        }
+    }
+    /// The values of a sorted column, collected through the bounded consumer.
     pub fn keys(&self) -> Checked<Vec<[u8; 8]>> {
-        Ok(match &self.by {
-            By::Starts(s) => {
-                let s = s.view();
-                (0..s.len() - 1)
-                    .filter(|i| s.at(*i) < s.at(i + 1))
-                    .map(|i| self.value(i as u64).to_le_bytes())
-                    .collect()
-            }
-            By::Cells(_) | By::Blocks(_) => {
-                let mut out = self.span(0, self.count)?;
-                out.dedup();
-                out
-            }
-            By::Segments(s) => return s.keys(),
-        })
+        // Segments already stream their source windows and keep boundary keys
+        // across segments; retain that specialized path.
+        if let By::Segments(segments) = &self.by {
+            return segments.keys();
+        }
+        let mut out = Vec::new();
+        self.for_each_key_bounded(
+            4096,
+            || true,
+            |key| {
+                out.push(key.to_le_bytes());
+                true
+            },
+        )?;
+        Ok(out)
     }
 }
 
