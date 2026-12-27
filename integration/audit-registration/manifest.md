@@ -1,0 +1,55 @@
+# Ebo audit registration manifest
+
+This is a source inventory for serial integration. Worker ownership follows the confirmed roster below. A01 is an upstream prerequisite rather than a W01 deliverable.
+
+## Confirmed worker roster and integration gates
+
+| Worker | Scope | Source status and shared prerequisites |
+| --- | --- | --- |
+| W01 | A02–03 RDF | Constructor and graph-entry helper source exists. Wire child modules, signatures, evaluator arms and RDF homes in `calls.rs` and `standard.rs`. Preserve existing graph/term projections and A01 `fromTriples`. Review portable admission separately. |
+| W02 | B01/B03 inventory and migration | Idiom inventory and qualification fixtures exist. Connect the tooling to linked-program inventory and verify CLI fixtures. Migrate affected call sites after each target identity and compatibility fixture pass. No new native ID. |
+| W03 | B02 ranges | Existing NN range and packed column series implementations. Add the collections re-export of the NN identity in `standard.rs`. Verify both opening orders and list/tensor results. No dispatcher addition. |
+| W04 | B04–06 predicates | Traversal engine source exists. Register collection homes and wire callable-aware evaluator dispatch and static signatures. Test pause/resume and guarded evaluation before any portable admission. |
+| W05 | C01–02 records | Record helper source exists. Wire module, collection declarations, signatures and strict value dispatch. Check round trips, duplicates and receipt protection. |
+| W06 | C06 typed boundaries | CLI and package fixtures on existing contracts. Run qualification and duplicate/contract rejection cases through the current consumer path. No new native ID. |
+| W07 | D01–03 columns | Operator and selection helper source exists. Wire column child modules, homes, signatures and apply arms. Keep `columns::add` distinct from RDF `add`. Test column/reference equivalence, overflow and selection routes. |
+| W08 | E01 effect descriptors | Host-side descriptor source and tests exist. Connect module and host effect path, then verify authorization before dispatch and reply/receipt validation. No Ebo native declaration identified. |
+| W09 | E02–03 events and channels | Event identity and channel-limit tests cover existing runtime paths. Coordinate event identity with W12 and effect lifecycle with W08, then check channel limit enforcement at runtime boundaries. No Ebo native declaration identified. |
+| W10 | E04 placement | Placement parity tests and diamond fixture exercise existing paths. Run the fixture through the supported execution placements after shared runtime integration. No Ebo native declaration identified. |
+| W11 | F01–02 imports and editor | Analysis and LSP source exists. Wire crate modules and diagnostics/actions consumers against linked scope. Verify alias deduplication, qualified collisions and checked edits. No native registration. |
+| W12 | F04–05 identity | Host identity source and contract fixtures exist. Wire its module and approved callers, and verify role separation, fixed vectors and frozen evidence compatibility. No Ebo native declaration identified. |
+
+## Native declarations
+
+A proposed identity below is the declaration ID, distinct from the public namespace path. Strict inputs are evaluated in the caller environment, with reached evaluator errors and suspensions propagated. Pure value helpers perform no reads. Once registered, verify both qualified lookup and opened lookup, first-class dispatch if supported, and static arity/type checking. A portable signature is a separate promise and requires a corresponding value dispatcher, graph-program admission and bounded execution.
+
+| Public name | Identity and implementation | Call contract and prerequisites | Fixture |
+| --- | --- | --- | --- |
+| `std::rdf::fromTriples` | Existing `fromTriples`, `collections::run` | Strict unary list of exact subject/predicate/object records, deduplicated default graph. Validate RDF positions, budgets and term decoding before publication. Home and portable signature/value dispatch exist. Preserve graph-program policy independently. | `from_triples.rs` and Ebobo/Eboscope includes. Consumer migration follows native acceptance. |
+| `std::collections::arange`, `std::nn::arange` | Existing `arange`, `transformer::arange` including existing fast dispatch | W03/B02. Strict one or three integer positions, positive step, nonnegative increasing half-open range under the existing bound. List result. Keep one NN home and export the same ID to collections before deriving its prelude. Both opening orders must bind the shared ID. Existing portability/fast paths use that ID. | `collection_range.rs` in both crates and `integration/collection-range/{main.ebo,registry.patch}`. |
+| `std::columns::series` | Existing `series`, `columns::apply` | Strict unary count. Dense Int64 tensor and existing size checks. Compatibility control for arange. | `collection_range.rs`. |
+| `std::collections::{any,all,one}` | Proposed `any`, `all`, `one`, `Engine::predicate_traversal` with corresponding Quantifier | Two positional arguments, callable first and list second. Use evaluator application and shared call budget. Traverse left to right and stop at a decisive result; empty results false/true/false. Preserve reached errors and pauses, guarded residuals and deferred failures. N001 for call/budget, P001 for input, K001 for result type and K004 for residual depth. Wire into evaluator with caller node and environment. A portable eager-value adapter alone cannot implement these semantics. | `collection_predicates.rs`, integration main and control. |
+| `std::collections::{revise,fromEntries}` | Proposed `revise`, `fromEntries`, `records::{revise,from_entries}` | Strict binary record+changes and strict unary list respectively. Validate keys, receipt protection, entry shape and duplicates before returning a record. Preserve null values. Dispatch must unwrap inputs and wrap Fields as Value::Record. Verify existing entries round trip and no binding collisions before any prelude export. | `record_revision.rs`, `record_entries.rs`, parser/interaction fixtures. |
+| `std::columns::{ge,lt,add}` | Proposed `ge`, `lt`, `columns::add`, `columns/operators.rs` | Strict binary typed wrappers using existing column operations. Route qualified add ID through column signature/apply with B001 failures and existing integer overflow behavior. RDF add keeps ID `add`. Scope can carry both distinct declarations; qualify the call where both are open. | `column_operators.rs`, column algebra fixtures. |
+| `std::columns::{select,restore}` | Proposed `select`, `restore`, `columns/selection.rs` | Strict binary values/mask and selection/positions. Select preserves order. Restore follows explicit positions. Verify mask normalization, bounds, duplicates and missing routes. Use column signature/apply and B001. | `column_selection.rs`, `integration/column-algebra/layers.ebo`. |
+| `std::rdf::fromGraphEntries` | Proposed `fromGraphEntries`, `Engine::rdf_from_graph_entries` | Strict unary list. Validate all entries before construction; preserve default/named/empty graphs and existing blank-node scopes. Register with evaluator and use existing `graphEntries` as projection control. Graph-program admission needs separate budget review. | `rdf_entries.rs` and existing `rdf_projection.rs`. |
+| `std::rdf::{iri,literal,quoted}` | Proposed `iri`, `literal`, `quoted`, `Engine::rdf_{iri,literal,quoted}` | IRI takes one text and validates absolute RDF IRI. Literal takes one lexical text and exactly one named datatype or language; validate IRI or language tag and reject lang-string datatypes in the datatype overload. Quoted takes three terms; validate subject and predicate positions, total term bytes and nesting (32). Retain RDF terms, lexical forms and blank identity. R003 signature, D004 invalid terms, M009 size checks where the helper reports them. Use evaluator signature and dispatch so named argument evaluation and errors are preserved. | `rdf_terms.rs`, with term projection as a control. |
+
+## Registration sequence
+
+1. Inventory `standard.rs` HOMES, BUNDLES and local binding collisions. Add each approved new identity in exactly one home. Keep aliases as re-exports. Check that the NN identity and RDF add still resolve as before. A namespace prelude inherits its home exports, so adding a home member also changes the corresponding namespace prelude. Treat root/RDF prelude changes as explicit decisions.
+2. Wire Rust module visibility in `program/mod.rs`, `calls.rs` and `columns.rs` as applicable. Update native signatures and evaluator dispatch together. Records and columns have value helpers; RDF handlers perform evaluation themselves. For higher-order predicates exercise callback errors, suspension, trace specialization and decisive short circuit through the regular evaluator.
+3. Check static contracts, fast evaluation and reflective/native dispatch against the canonical ID. Use `portable.rs` signature and value dispatch only for a verified portable implementation. Review `graph_program.rs` admission/fuel separately. Update native declaration documentation in the owning standard library, including overload labels and result types.
+4. Rust files under crate tests are Cargo-discovered. Run them after serial wiring, plus existing RDF projection, native dispatch and mixed namespace controls. Fixture execution, bootstrap and consumer migration follow that gate. This manifest records source observations only.
+
+## Work that does not require an Ebo native declaration
+
+| Owned files | Classification and integration dependency |
+| --- | --- |
+| `ebo-analysis/src/imports.rs`, `ebo-lsp/src/import_actions.rs`, import-analysis fixture and LSP tests | Tooling source awaiting module/consumer wiring. Use linked scope, canonical native identities and checked edits. Check ambiguity on both add identities and deduplication of arange. |
+| `tools/idioms/`, `integration/idioms/`, CLI idiom tests | Inventory/qualification tooling and fixtures. W11 consumes linked-program inventory. Verify CLI integration independently. |
+| `program/{identity,effect_descriptor}.rs`, identity and descriptor fixtures | Host/runtime source awaiting or requiring integration review. Identity contracts and historical vectors, typed effect request authorization, dispatch, reply validation and recorded replay. Host API wiring is distinct from Ebo native declarations. |
+| Formatter, conditional editor, typed boundary, channel limit and placement parity tests/fixtures | Test or fixture coverage on existing interfaces. Exercise in the relevant formatter, CLI, parser/runtime or placement gate. |
+| Ebobo and Eboscope from-triples includes plus record/column integration consumers | Migration witnesses. Compare old and new paths after native qualification. |
+
+The RDF term, dataset entry, record, predicate and column helper proposals require serial runtime wiring. Existing artifacts can establish source contracts and expected outputs; integrated runtime and portable behavior require their own verification.
