@@ -127,6 +127,175 @@ pub fn boundary(mut low: usize, mut high: usize, below: impl Fn(usize) -> bool) 
     low
 }
 
+/// A test-only prototype for a borrowed, ordered view with a forward cursor.
+/// Reads are infallible because this prototype borrows an in-memory slice.
+/// A future packed-storage adapter must surface decode errors explicitly.
+#[cfg(test)]
+pub(super) mod ordered_cursor {
+    use super::boundary;
+    use std::cmp::Ordering;
+
+    /// A borrowed, ordered view with an explicit forward cursor.
+    /// Implementations own no rows and values must be nondecreasing. `read_at`
+    /// returns `None` outside `0..len()` and `Some` for every in-range row.
+    pub trait OrderedCursor<T: Copy + Ord> {
+        fn len(&self) -> usize;
+        fn position(&self) -> usize;
+        fn read_at(&self, index: usize) -> Option<T>;
+        fn set_position(&mut self, index: usize);
+        fn is_empty(&self) -> bool {
+            self.position() >= self.len()
+        }
+        fn peek(&self) -> Option<T> {
+            self.read_at(self.position())
+        }
+        fn advance(&mut self, count: usize) {
+            self.set_position(self.position().saturating_add(count).min(self.len()));
+        }
+        /// Seek to the first value greater than or equal to `target`.
+        fn seek(&mut self, target: T) {
+            let at = boundary(self.position(), self.len(), |i| {
+                self.read_at(i).is_some_and(|value| value < target)
+            });
+            self.set_position(at);
+        }
+        /// Fill at most the caller-provided buffer, advancing by the number read.
+        fn read_batch(&mut self, out: &mut [T]) -> usize {
+            let start = self.position();
+            let count = out.len().min(self.len().saturating_sub(start));
+            for (offset, slot) in out[..count].iter_mut().enumerate() {
+                *slot = self.read_at(start + offset).expect("cursor range checked");
+            }
+            self.advance(count);
+            count
+        }
+    }
+
+    /// Ordered cursor over a borrowed slice. The slice remains owned by its caller.
+    pub struct SliceCursor<'a, T> {
+        values: &'a [T],
+        at: usize,
+    }
+    impl<'a, T: Copy + Ord> SliceCursor<'a, T> {
+        pub fn new(values: &'a [T]) -> Self {
+            Self { values, at: 0 }
+        }
+    }
+    impl<T: Copy + Ord> OrderedCursor<T> for SliceCursor<'_, T> {
+        fn len(&self) -> usize {
+            self.values.len()
+        }
+        fn position(&self) -> usize {
+            self.at
+        }
+        fn read_at(&self, index: usize) -> Option<T> {
+            self.values.get(index).copied()
+        }
+        fn set_position(&mut self, index: usize) {
+            self.at = index.min(self.values.len());
+        }
+    }
+
+    /// Stream a sorted multiset merge, preserving every input occurrence.
+    /// Cancellation is observed at each emitted value.
+    pub fn merge<T: Copy + Ord, A: OrderedCursor<T>, B: OrderedCursor<T>>(
+        a: &mut A,
+        b: &mut B,
+        mut emit: impl FnMut(T) -> bool,
+    ) {
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            if x <= y {
+                a.advance(1);
+                if !emit(x) {
+                    return;
+                }
+            } else {
+                b.advance(1);
+                if !emit(y) {
+                    return;
+                }
+            }
+        }
+        while let Some(value) = a.peek() {
+            a.advance(1);
+            if !emit(value) {
+                return;
+            }
+        }
+        while let Some(value) = b.peek() {
+            b.advance(1);
+            if !emit(value) {
+                return;
+            }
+        }
+    }
+
+    /// Stream sorted multiset intersection with minimum duplicate multiplicity.
+    /// Cancellation is observed when a match is emitted. Finding a match can scan
+    /// disjoint input prefixes first, and no callback occurs when there is no match.
+    pub fn intersect<T: Copy + Ord, A: OrderedCursor<T>, B: OrderedCursor<T>>(
+        a: &mut A,
+        b: &mut B,
+        mut emit: impl FnMut(T) -> bool,
+    ) {
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            match x.cmp(&y) {
+                Ordering::Less => a.advance(1),
+                Ordering::Greater => b.advance(1),
+                Ordering::Equal => {
+                    a.advance(1);
+                    b.advance(1);
+                    if !emit(x) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stream sorted multiset difference, subtracting counts from `b` from `a`.
+    /// Cancellation is observed when an unmatched left value is emitted.
+    pub fn difference<T: Copy + Ord, A: OrderedCursor<T>, B: OrderedCursor<T>>(
+        a: &mut A,
+        b: &mut B,
+        mut emit: impl FnMut(T) -> bool,
+    ) {
+        while let Some(x) = a.peek() {
+            match b.peek() {
+                Some(y) if y < x => b.advance(1),
+                Some(y) if y == x => {
+                    a.advance(1);
+                    b.advance(1);
+                }
+                _ => {
+                    a.advance(1);
+                    if !emit(x) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reduce adjacent equal values and emit each key with its multiplicity.
+    /// Cancellation is observed after the current group has been scanned.
+    pub fn reduce_groups<T: Copy + Ord, C: OrderedCursor<T>>(
+        cursor: &mut C,
+        mut emit: impl FnMut(T, usize) -> bool,
+    ) {
+        while let Some(key) = cursor.peek() {
+            let mut count = 0;
+            while cursor.peek().is_some_and(|value| value == key) {
+                cursor.advance(1);
+                count += 1;
+            }
+            if !emit(key, count) {
+                break;
+            }
+        }
+    }
+}
+
 struct BlockCells(BlockBytes);
 impl BlockCells {
     fn read(v: &Value, count: usize) -> Checked<Self> {
@@ -687,6 +856,9 @@ pub fn read_span(column: &Value, low: &Value, high: &Value) -> Checked<Vec<[u8; 
 
 #[cfg(test)]
 mod tests {
+    use super::ordered_cursor::{
+        OrderedCursor, SliceCursor, difference, intersect, merge, reduce_groups,
+    };
     use super::*;
 
     fn plain(cells: Vec<[u8; 8]>) -> Vec<i64> {
@@ -841,5 +1013,116 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ordered_cursor_batches_are_bounded_and_equivalent() {
+        for mut values in [
+            Vec::new(),
+            vec![7i64],
+            (0..4117).map(|x| x as i64 / 3).collect(),
+        ] {
+            values.sort_unstable();
+            for batch_size in [64, 256, 1024, 4096, 16384] {
+                let mut cursor = SliceCursor::new(&values);
+                cursor.seek(7);
+                assert_eq!(cursor.peek(), values.iter().copied().find(|x| *x >= 7));
+                cursor.set_position(0);
+                let mut batch = vec![0; batch_size];
+                let mut copied = Vec::new();
+                loop {
+                    let count = cursor.read_batch(&mut batch);
+                    assert!(count <= batch_size);
+                    copied.extend_from_slice(&batch[..count]);
+                    if count < batch_size {
+                        break;
+                    }
+                }
+                assert_eq!(copied, values);
+                assert_eq!(cursor.position(), values.len());
+                assert_eq!(cursor.read_batch(&mut batch), 0);
+                assert!(cursor.is_empty());
+                assert_eq!(cursor.read_at(values.len()), None);
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_multiset_operations_preserve_counts_and_cursor_scope_drop() {
+        let left = [1, 1, 1, 2, 4, 4, 8];
+        let right = [1, 1, 3, 4, 4, 4, 8, 8];
+        let (mut a, mut b) = (SliceCursor::new(&left), SliceCursor::new(&right));
+        let mut both = Vec::new();
+        intersect(&mut a, &mut b, |x| {
+            both.push(x);
+            true
+        });
+        assert_eq!(both, [1, 1, 4, 4, 8]);
+        let (mut a, mut b) = (SliceCursor::new(&left), SliceCursor::new(&right));
+        let mut union = Vec::new();
+        merge(&mut a, &mut b, |x| {
+            union.push(x);
+            true
+        });
+        assert_eq!(union, [1, 1, 1, 1, 1, 2, 3, 4, 4, 4, 4, 4, 8, 8, 8]);
+        let (mut a, mut b) = (SliceCursor::new(&left), SliceCursor::new(&right));
+        let mut only = Vec::new();
+        difference(&mut a, &mut b, |x| {
+            only.push(x);
+            true
+        });
+        assert_eq!(only, [1, 2]);
+        let mut groups = SliceCursor::new(&left);
+        let mut reduced = Vec::new();
+        reduce_groups(&mut groups, |key, count| {
+            reduced.push((key, count));
+            true
+        });
+        assert_eq!(reduced, [(1, 3), (2, 1), (4, 2), (8, 1)]);
+        let (mut a, mut b) = (SliceCursor::new(&left), SliceCursor::new(&right));
+        let mut seen = Vec::new();
+        intersect(&mut a, &mut b, |x| {
+            seen.push(x);
+            false
+        });
+        assert_eq!(seen, [1]);
+        assert_eq!(a.peek(), Some(1));
+        assert_eq!(b.peek(), Some(1));
+
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Tracked<'a> {
+            inner: SliceCursor<'a, i32>,
+            drops: Rc<Cell<usize>>,
+        }
+        impl OrderedCursor<i32> for Tracked<'_> {
+            fn len(&self) -> usize {
+                self.inner.len()
+            }
+            fn position(&self) -> usize {
+                self.inner.position()
+            }
+            fn read_at(&self, index: usize) -> Option<i32> {
+                self.inner.read_at(index)
+            }
+            fn set_position(&mut self, index: usize) {
+                self.inner.set_position(index);
+            }
+        }
+        impl Drop for Tracked<'_> {
+            fn drop(&mut self) {
+                self.drops.set(self.drops.get() + 1);
+            }
+        }
+        let released = Rc::new(Cell::new(0));
+        {
+            let values = [1, 2, 3];
+            let mut cursor = Tracked {
+                inner: SliceCursor::new(&values),
+                drops: released.clone(),
+            };
+            reduce_groups(&mut cursor, |_, _| false);
+        }
+        assert_eq!(released.get(), 1);
     }
 }

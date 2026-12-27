@@ -883,6 +883,51 @@ mod tests {
     }
 
     #[test]
+    fn packed_range_feeds_generic_ordered_reduction() {
+        // Model a bounded database range scan and grouped count. Each key has
+        // 130 rows, so several groups cross the 64-row span-window boundary.
+        let rows: Vec<i64> = (0i64..30)
+            .flat_map(|key| std::iter::repeat(key).take(130))
+            .collect();
+        let source = packed::pack(&rows).unwrap();
+        let sorted = Packed::read(&source).unwrap();
+        let (from, _) = sorted.find_checked(9, 0, sorted.len()).unwrap();
+        let (to, _) = sorted.find_checked(21, from, sorted.len()).unwrap();
+        let mut counts = Vec::new();
+        let mut pending: Option<(i64, usize)> = None;
+        let mut window_from = from;
+        while window_from < to {
+            let window_to = (window_from + 64).min(to);
+            let cells = sorted.span(window_from, window_to).unwrap();
+            assert_eq!(cells.len(), window_to - window_from);
+            assert!(cells.len() <= 64);
+            for cell in cells {
+                let value = i64::from_le_bytes(cell);
+                match pending {
+                    Some((key, count)) if key == value => pending = Some((key, count + 1)),
+                    Some(group) => {
+                        counts.push(group);
+                        pending = Some((value, 1));
+                    }
+                    None => pending = Some((value, 1)),
+                }
+            }
+            window_from = window_to;
+        }
+        if let Some(group) = pending {
+            counts.push(group);
+        }
+        let mut expected = std::collections::BTreeMap::new();
+        for &value in &rows {
+            if (9..21).contains(&value) {
+                *expected.entry(value).or_insert(0usize) += 1;
+            }
+        }
+        assert_eq!(counts, expected.into_iter().collect::<Vec<_>>());
+        assert_eq!(counts, (9i64..21).map(|key| (key, 130)).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn expanded_ranges_keep_order_across_parallel_blocks_and_waves() {
         let cases = [
             vec![(-3, -1), (7, 7), (0, 3)],
