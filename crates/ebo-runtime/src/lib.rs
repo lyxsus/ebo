@@ -26,6 +26,7 @@ pub mod neural;
 pub mod obligation;
 pub mod program;
 pub mod proof;
+pub mod rdf;
 pub mod reactive;
 pub mod reason;
 pub mod representation;

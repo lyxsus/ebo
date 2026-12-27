@@ -90,6 +90,15 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:reasoning/terms>
 }.
 
+<urn:ebo:std:rdf#fromTriples>: ebo::Function {
+    rdfs::label "fromTriples";
+    rdfs::comment "Build a default graph from records with RDF term subjects and objects and IRI predicates. Existing term values, blank identities and literal forms are retained. Duplicate assertions collapse. Supply at most 16384 records and 1 MiB of RDF term spellings in total.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "fromTriples(facts) → Graph";
+    ebo::example <urn:ebo:example:reasoning/terms>
+}.
+
 <urn:ebo:std:rdf#graphEntries>: ebo::Function {
     rdfs::label "graphEntries";
     rdfs::comment "List every graph including empty graphs as kind, name and graph. The default has a null name. Named entries keep the IRI or scoped blank. Call triples on each selected graph.";

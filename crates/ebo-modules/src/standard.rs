@@ -364,6 +364,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "editor",
             "equivalent",
             "exports",
+            "fromTriples",
             "graphEntries",
             "identity",
             "instantiate",

@@ -13,7 +13,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "httpRequest" => (4, &[]),
         "watchChanges" | "rowRecords" | "rowTensors" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "tensorGraph" => (4, &[]),
-        "triples" | "termInfo" => (1, &[]),
+        "fromTriples" | "triples" | "termInfo" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
@@ -427,8 +427,8 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         }
         (
             "watchChanges" | "rowRecords" | "uniqueKeys" | "materializeCounts" | "groupByKey"
-            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta" | "triples" | "termInfo"
-            | "rowTensors" | "tensorGraph",
+            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta" | "fromTriples"
+            | "triples" | "termInfo" | "rowTensors" | "tensorGraph",
             _,
         ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),

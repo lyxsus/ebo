@@ -9,6 +9,72 @@ type Result<T> = std::result::Result<T, String>;
 fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Record(super::values::Fields::few(fields))
 }
+
+#[cfg(test)]
+mod native_graph_tests {
+    use super::*;
+    use crate::Ground;
+    fn fact(subject: Value, predicate: Value, object: Value) -> Value {
+        record([
+            ("subject", subject),
+            ("predicate", predicate),
+            ("object", object),
+        ])
+    }
+
+    fn iri(value: &str) -> Value {
+        Value::Iri(std::sync::Arc::new(oxrdf::NamedNode::new(value).unwrap()))
+    }
+
+    #[test]
+    fn from_triples_round_trips_and_collapses_duplicates() {
+        let fact = fact(
+            iri("urn:s"),
+            iri("urn:p"),
+            Value::Term(Ground::Other("\"lexical value\"@en".into())),
+        );
+        let Value::Graph(graph) = run(
+            "fromTriples",
+            &[Value::List(vec![fact.clone(), fact].into())],
+        )
+        .unwrap() else {
+            panic!("fromTriples did not return a graph")
+        };
+        assert_eq!(graph.dataset.triple_count(), 1);
+        let rows = run("triples", &[Value::Graph(graph.clone())]).unwrap();
+        let Value::Graph(copy) = run("fromTriples", &[rows]).unwrap() else {
+            panic!("fromTriples did not return a graph")
+        };
+        assert!(graph.dataset.is_isomorphic_to(&copy.dataset));
+    }
+
+    #[test]
+    fn from_triples_rejects_invalid_positions_and_accepts_empty_input() {
+        assert!(matches!(
+            run("fromTriples", &[Value::List(vec![fact(
+                Value::Term(Ground::Other("\"literal\"".into())),
+                iri("urn:p"),
+                iri("urn:o"),
+            )]
+            .into())]),
+            Err(message) if message.contains("subject must be an IRI or blank node")
+        ));
+        assert!(matches!(
+            run("fromTriples", &[Value::List(vec![fact(
+                iri("urn:s"),
+                Value::String("urn:p".into()),
+                iri("urn:o"),
+            )]
+            .into())]),
+            Err(message) if message.contains("predicate must be an RDF term")
+        ));
+        let Value::Graph(empty) = run("fromTriples", &[Value::List(Default::default())]).unwrap()
+        else {
+            panic!("fromTriples did not return a graph")
+        };
+        assert_eq!(empty.dataset.triple_count(), 0);
+    }
+}
 fn key(v: &Value) -> Result<Ground> {
     let k = v.as_ground().ok_or("expected an RDF scalar key")?;
     stable(&k)?;
@@ -249,6 +315,58 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 triple([s.into(), p.into(), t.object.into_owned().into()])
             });
             Ok(List(rows.collect()))
+        }
+        ("fromTriples", [List(facts)]) => {
+            if facts.len() > super::graph_program::ITEMS {
+                return Err("fromTriples fact budget exceeded".into());
+            }
+            let mut remaining = super::graph_program::TRANSFER_BYTES;
+            let mut term = |value: &Value, position: &str| -> Result<oxrdf::Term> {
+                let bytes = match value {
+                    Value::Iri(iri) => iri.as_str().len(),
+                    Value::Term(t) => t.text().len(),
+                    _ => return Err(format!("fromTriples {position} must be an RDF term")),
+                };
+                remaining = remaining
+                    .checked_sub(bytes)
+                    .ok_or("fromTriples byte budget exceeded")?;
+                match value {
+                    Value::Iri(iri) | Value::Term(Ground::Iri(iri)) => {
+                        Ok(iri.as_ref().clone().into())
+                    }
+                    Value::Term(Ground::Other(text)) => text
+                        .parse()
+                        .map_err(|e| format!("fromTriples {position} is not an RDF term: {e}")),
+                    _ => unreachable!(),
+                }
+            };
+            let mut rows = Vec::with_capacity(facts.len());
+            for (index, fact) in facts.iter().enumerate() {
+                let Value::Record(fields) = fact else {
+                    return Err(format!("fromTriples fact {index} must be a record"));
+                };
+                let field = |name: &str| {
+                    fields
+                        .get(name)
+                        .ok_or_else(|| format!("fromTriples fact {index} is missing {name}"))
+                };
+                let subject = match term(field("subject")?, "subject")? {
+                    oxrdf::Term::NamedNode(iri) => oxrdf::NamedOrBlankNode::NamedNode(iri),
+                    oxrdf::Term::BlankNode(blank) => oxrdf::NamedOrBlankNode::BlankNode(blank),
+                    _ => {
+                        return Err(format!(
+                            "fromTriples fact {index} subject must be an IRI or blank node"
+                        ));
+                    }
+                };
+                let predicate = match term(field("predicate")?, "predicate")? {
+                    oxrdf::Term::NamedNode(iri) => iri,
+                    _ => return Err(format!("fromTriples fact {index} predicate must be an IRI")),
+                };
+                let object = term(field("object")?, "object")?;
+                rows.push(crate::rdf::Fact::new(subject, predicate, object));
+            }
+            Ok(Graph(Rc::new(crate::rdf::from_triples(rows))))
         }
         ("triples", [Value::Snapshot(view)]) => Ok(List(
             view.facts()
