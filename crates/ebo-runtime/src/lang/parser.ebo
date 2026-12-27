@@ -218,6 +218,32 @@ startsChoice(s) = at(s, "Name") & nth(s, 1) == "LBrace" & if {
     else => false
 }.
 
+# Look only within this expression. A delimiter follows a complete operand,
+# never an operator, and cannot be inside an argument, block or quotation.
+# Another bare name there starts a different clause (for, if, else) or a
+# fact object. Do not speculatively parse calls to if, which can nest.
+conditionScan(s, i, depth) = {
+    k = kindAt(s, i).
+    if {
+        k == "Eof" | depth > 96 => false;
+        isOpen(k) | k in ["QuoteOpen", "ExpressionOpen"] =>
+            conditionScan(s, i + 1, depth + 1);
+        isClose(k) | k in ["QuoteClose", "ExpressionClose"] =>
+            if(depth == 0, false, conditionScan(s, i + 1, depth - 1));
+        depth > 0 => conditionScan(s, i + 1, depth);
+        k in ["Comma", "Dot", "Semi", "Equal", "Colon", "FatArrow"] => false;
+        k == "Name" & i > s::at + 1 & endsCondition(kindAt(s, i - 1)) =>
+            textAt(s, i) == "then" & kindAt(s, i + 1) != "Eof" & !(kindAt(s, i + 1) in endings);
+        else => conditionScan(s, i + 1, depth)
+    }
+}.
+
+endsCondition(k) = k in operands | isClose(k) | k in [
+    "Capture", "ByteLiteral", "QuoteClose", "ExpressionClose", "Scope"
+].
+
+startsConditional(s) = at(s, "Name") & text(s) == "if" & conditionScan(s, s::at + 1, 0).
+
 # A `when { .. }` expression is read as a choice even without a colon, to
 # report what is missing.
 whenHead(s) = at(s, "Name") & nth(s, 1) == "LBrace" & text(s) == "when".
@@ -252,7 +278,7 @@ startsFact(s, inPattern) = (
     kind(s) in ["Name", "Path", "Iri", "Blank"] | (inPattern & kind(s) in ["Var", "Capture"])
 ) & (
     nth(s, 1) in ["Colon", "LBrace", "Name", "Path", "Iri"] | (inPattern & nth(s, 1) in ["Var", "Capture"])
-) & !startsChoice(s).
+) & !startsChoice(s) & !startsConditional(s).
 
 # An expression takes the spaces before it even when nothing else follows.
 # Only a failed one can stop there, so only it says so.
@@ -600,6 +626,7 @@ operators(s, min, previous) = {
 
 # `s::out` is empty here.
 pratt(s, min) = if {
+    min == 0 & startsConditional(s) => conditional(s);
     min == 0 & at(s, "Name") & nth(s, 1) == "FatArrow" =>
         open(s, "Lambda", x => expr(bump(bump(x)), 0));
     else => {
@@ -770,8 +797,29 @@ listBody(start) = {
     )
 }.
 
-# `if { test => value; else => value }`. Each later arm is the third child of
-# the one before it.
+# The test stops above lambda precedence. Each branch can itself be a
+# conditional, so an else belongs to the nearest unfinished choice.
+conditional(s) = within(
+    s,
+    "Choice",
+    x => steps(
+        bump(x),
+        [
+            y => expr(y, 1),
+            y => expectWord(y, "then"),
+            y => expr(y, 0),
+            y => expectWord(y, "else"),
+            y => expr(y, 0)
+        ]
+    )
+).
+
+expectWord(s, word) = if(
+    at(s, "Name") & text(s) == word,
+    bump(s),
+    fail(s, join(["expected '", word, "'"], ""))
+).
+
 # `if { test => value; else => value }`. Each later arm is the third child of
 # the one before it.
 choice(s) = within(

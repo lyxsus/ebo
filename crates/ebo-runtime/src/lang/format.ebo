@@ -432,17 +432,45 @@ wrapHeader(c, items, expanded, level, s, n) = {
     )
 }.
 
+# Only inline choices own these three words directly. A brace choice can
+# also own an else, and a branch can contain any of these names.
+wrapConditional(c, items, expanded, level, s, n, base) = {
+    direct = [itemAt(c, k::at) for k in n::kids if k::node == ""].
+    words = [items[i]::text for i in direct].
+    if(
+        words != ["if", "then", "else"],
+        s,
+        {
+            low = direct[0].
+            high = endItem(c, n).
+            start = if(level == 0 & !has(s::breaks, low) & c::groups::around[low] < 0, base, low).
+            size = flatWidth(items, start, high).
+            indentWidth = 4 * (level + lookup(s::depth, low, 0)).
+            if(
+                indentWidth + delimiters(items, expanded, high, high, false, size) <= 88,
+                s,
+                {
+                    arms = children(n).
+                    yes = continued(c, items, s, [arms[1]]).
+                    no = continued(c, items, yes, [arms[2]]).
+                    (breaks: put(no::breaks, direct[2], true), depth: no::depth)
+                }
+            )
+        }
+    )
+}.
+
 wrapSequences(c, items, expanded, part) = {
     nodes = part::nodes.
     levels = depths(items, expanded, part).
     step(s, i) = {
         level = levels[nodes[i]::item - part::low].
         n = nodes[i]::of.
-        if(
-            n::node == "Field",
-            wrapField(c, items, expanded, level, s, n),
-            wrapHeader(c, items, expanded, level, s, n)
-        )
+        if {
+            n::node == "Choice" => wrapConditional(c, items, expanded, level, s, n, part::low);
+            n::node == "Field" => wrapField(c, items, expanded, level, s, n);
+            else => wrapHeader(c, items, expanded, level, s, n)
+        }
     }.
     iterate((breaks: emptyMap(), depth: emptyMap()), count(nodes), step)
 }.
@@ -913,7 +941,7 @@ pub layout(parsed) = {
     state = collect(parsed, spots, quotes).
     items = state::items.
     base = (raw: parsed::raw, itemOf: itemNumbers(items)).
-    nodes = nodesOf(parsed::root, ["Field", "Fact"]).
+    nodes = nodesOf(parsed::root, ["Field", "Fact", "Choice"]).
     found = boundaries(base, items, parsed::root).
     data = rdfStrings(base, items, parsed::root, false).
     mark(map, i) = put(map, data[i], true).
