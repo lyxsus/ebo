@@ -143,8 +143,8 @@
         <div class="record"><div><small>Grant g-9</small><small>Attempt</small></div>${cols.map(([label,v,w],j) =>
           `<div><small>${label}</small><span>${escape(w)}</span><b class="${(j === 3 ? r.ends > g.until : v !== w) ? 'amber' : ''}">${escape(v)}</b></div>`).join('')}</div>
         <div class="stamp ${r.allowed ? 'mint' : 'amber'}">${r.allowed ? 'Allowed' : 'Denied'} <span>· ${id}</span></div>`,
-        ['This request is within Maya’s grant. No tool is called.','The trace still says oncall-bot. The caller is triage-reader.',
-         'CHG-4821 covers search. Maya’s grant still covers checkout only.','The call can start, but its silence would outlive the grant by nine minutes.', 'At the expiry boundary the grant has already ended.'][i]]
+        ['This request is within the grant. No tool is called.','The trace still says oncall-bot. The caller is triage-reader.',
+         'CHG-4821 covers search. The grant still covers checkout only.','The call can start, but its silence would outlive the grant by nine minutes.', 'At the expiry boundary the grant has already ended.'][i]]
     }, '<details><summary>Inspect the telemetry and decision record</summary><pre></pre></details>')
   }
   function showDelivery(result) {

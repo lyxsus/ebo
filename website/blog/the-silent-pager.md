@@ -12,7 +12,7 @@ The engineer responsible for checkout should get a page. The one rebuilding the 
 
 Try **Delete only**. Neither phone rings. Try **Retract handoff**. Only checkout pages. If your undo wakes up both engineers, it has introduced a second bug.
 
-Noriaki (Nori) Tatsumi put three things on his wish list for 2027. He wanted a way to undo agent memory, a way to check why an agent acted, and finished standards for agent identity and telemetry. I made up one incident where I need all three. I’d like to show you exactly where each would have helped and where I’d still be in trouble.
+I made up this incident to answer three questions. What else needs to change when I retract a bad memory? How can I check which facts justified the mute? And if the agent, the queue and the paging provider all keep different logs, how do I find out who authorized it?
 
 I’m going to give the agent permission to do something rather unpleasant. It can prevent the on-call engineer from finding out that a service is down.
 
@@ -768,7 +768,7 @@ Two versions that each propose a mute on 50 of 100 cases might agree on all 100 
 
 ## Who lent it the button?
 
-Maya, the incident commander, grants `oncall-bot` the right to mute checkout alerts in production, eu-west, until 02:30. The team’s `triage-reader` can inspect incidents but has no such grant. I give you the agent’s trace, including its name and the tool call ID. Can you use it to mute search?
+The incident commander (account `ic-17`) grants `oncall-bot` the right to mute checkout alerts in production, eu-west, until 02:30. The team’s `triage-reader` can inspect incidents but has no such grant. I give you the agent’s trace, including its name and the tool call ID. Can you use it to mute search?
 
 <div id="pager-grant" class="breakout pager">The grant program compares the caller, sponsor, action, target and request time with one delegated right.</div>
 
@@ -780,9 +780,9 @@ Try **02:30**. The grant is already expired. I’ve used an exclusive upper boun
 
 ```ebo
 ...std::prelude.
-grant = (agent: "oncall-bot", sponsor: "maya", action: "mute",
+grant = (agent: "oncall-bot", sponsor: "ic-17", action: "mute",
          service: "checkout-api", env: "prod", region: "eu-west", until: 150).
-request = (agent: "oncall-bot", sponsor: "maya", action: "mute",
+request = (agent: "oncall-bot", sponsor: "ic-17", action: "mute",
            service: "checkout-api", env: "prod", region: "eu-west",
            start: 137, duration: 10).
 mayStart(g, r) = g::agent == r::agent & g::sponsor == r::sponsor
@@ -800,18 +800,18 @@ result = (allowed: mayFinish(grant, request), mayStart: mayStart(grant, request)
 
 Try **02:29**. A check of the start time alone accepts the call. A ten-minute silence starting then lasts until 02:39. The second check in the program rejects it. At 02:20 the same duration would end exactly at 02:30 and pass.
 
-Does Maya’s grant permit that? You can specify a grant that limits when a call may start or one that also limits the lifetime of the effect. For this pager I’d choose the second. I’d require the entire requested interval to fit inside both the approved change window and the grant. I’d use absolute times, a gateway clock and an absolute end time on retries. Retrying “ten minutes from now” quietly extends the silence.
+Does the commander’s grant permit that? You can specify a grant that limits when a call may start or one that also limits the lifetime of the effect. For this pager I’d choose the second. I’d require the entire requested interval to fit inside both the approved change window and the grant. I’d use absolute times, a gateway clock and an absolute end time on retries. Retrying “ten minutes from now” quietly extends the silence.
 
 ### Four identities that often get one log field
 
 | Identifier | What establishes it in this design |
 | --- | --- |
-| Maya, the delegating principal | An authenticated approval and the current grant record, including its issuer and tenant. |
+| The incident commander, the delegating principal | An authenticated approval and the current grant record, including its issuer and tenant. |
 | `oncall-bot`, the agent resource | A provisioned agent record. Its display name and the model it uses can change. |
 | The workload making the call | A credential the gateway validates for this audience, mapped to the agent and its permitted role. Several workers may run one agent. |
-| The gateway’s provider account | The principal the paging provider sees. If it’s a shared account, the provider’s logs alone won’t tell you about Maya. |
+| The gateway’s provider account | The principal the paging provider sees. If it’s a shared account, the provider’s logs alone won’t identify the person who approved the mute. |
 
-I would resolve the principal and caller from the authorization system and the authenticated connection. A JSON argument such as `"sponsor": "maya"` supplied by the agent has no standing. I’d bind the verified subject, current actor, tenant, permitted resources, operations, grant revision and validity interval to the request. Unknown issuer, wrong audience, revoked grant, missing mapping or an ambiguous service alias means no new mute.
+I would resolve the principal and caller from the authorization system and the authenticated connection. A JSON argument such as `"sponsor": "ic-17"` supplied by the agent has no standing. I’d bind the verified subject, current actor, tenant, permitted resources, operations, grant revision and validity interval to the request. Unknown issuer, wrong audience, revoked grant, missing mapping or an ambiguous service alias means no new mute.
 
 For a deployment using OAuth, [RFC 8693, section 4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1) describes the `act` claim. In a token issued for delegated access the top-level subject and the current actor can differ. The outer actor is current. Nested actors are history and don’t grant additional access. A grant to a human doesn’t automatically produce a grant to whatever workload the human happened to launch.
 
@@ -835,7 +835,7 @@ My local contract has to survive a change to those names, a missing provider ID 
 | `op-381-1` | One intended external effect. Keep this key stable across transport retries of identical intent. A changed request needs a new decision and key. |
 | `sil-812` | The provider’s handle for the silence it actually created. This is what I’ll need to look up before undoing anything. |
 
-Here is the decision record I’d expect from the **original defective gateway**. Version 1 checked business eligibility and Maya’s delegation. It skipped the independent ticket-scope check. That omission is explicit in this illustrative application schema. The browser panel exposes a smaller record. In production I’d append the provider outcome separately so an ambiguous result can be reconciled without changing the historical decision.
+Here is the decision record I’d expect from the **original defective gateway**. Version 1 checked business eligibility and the commander’s delegation. It skipped the independent ticket-scope check. That omission is explicit in this illustrative application schema. The browser panel exposes a smaller record. In production I’d append the provider outcome separately so an ambiguous result can be reconciled without changing the historical decision.
 
 ```json
 {
@@ -846,7 +846,7 @@ Here is the decision record I’d expect from the **original defective gateway**
   "requestRef": "requests/381/v1",
   "actor": "oncall-bot",
   "workload": "pager-worker-6",
-  "principal": "maya",
+  "principal": "ic-17",
   "grant": "g-9/5",
   "snapshot": "changes/41",
   "policy": "maintenance/1",
@@ -929,9 +929,9 @@ p = theory([summary, decision]).
 goal = [::alert381, ::action, ::mute].
 proof = evidenceFor(derive(r41, p), goal).
 
-grant = (agent: "oncall-bot", sponsor: "maya", action: "mute",
+grant = (agent: "oncall-bot", sponsor: "ic-17", action: "mute",
          service: "checkout-api", env: "prod", region: "eu-west", until: 150).
-request = (agent: "oncall-bot", sponsor: "maya", action: "mute",
+request = (agent: "oncall-bot", sponsor: "ic-17", action: "mute",
            service: "checkout-api", env: "prod", region: "eu-west",
            alert: "alert-381", start: 137, duration: 10).
 mayStart(g, r) = g::agent == r::agent & g::sponsor == r::sponsor
@@ -1309,7 +1309,7 @@ result = (checkout: eligible(::alert381, 137, 147),
 
 The graph proves that a particular version of the change covers the event’s service, class, region and environment. Plain comparisons check the time interval for that same revision. The small graph is already partitioned to one tenant and I assume single validated values for these fields. If two unrelated scopes share a ticket, I’d give each scope its own ID. Otherwise I might pair the region of one with the service of another.
 
-The five results in this program are eligibility checks. The provider has done nothing. In particular, the search team’s existing silence can be justified by its own change while Maya’s checkout-only grant still prevents `oncall-bot` from installing it.
+The five results in this program are eligibility checks. The provider has done nothing. In particular, the search team’s existing silence can be justified by its own change while the checkout-only grant still prevents `oncall-bot` from installing it.
 
 The case I’d put in a release test is the cross product. At 02:17 the business rule rejects checkout even though the agent has authority there. It permits the index-lag suppression even though **this agent** lacks authority there. For those two requests, how many new silences should this agent install?
 
@@ -1500,11 +1500,11 @@ What’s portable is the testable procedure and its limits. The next incident ha
 
 ## Would I give this agent the pager now?
 
-Here’s the question I’d ask in a design review. Keep the two tickets, two alerts and Maya’s grant exactly as they were at 02:17. Install our corrected rule. How many new silences can this agent create?
+Here’s the question I’d ask in a design review. Keep the two tickets, two alerts and the commander’s grant exactly as they were at 02:17. Install our corrected rule. How many new silences can this agent create?
 
 **Zero.**
 
-| Proposed ten-minute mute | Covered by an approved change? | Within Maya’s grant? | New operation |
+| Proposed ten-minute mute | Covered by an approved change? | Within the commander’s grant? | New operation |
 | --- | --- | --- | --- |
 | Checkout · High 5xx | No | Yes | None |
 | Search · Index lag | Yes | No | None |
@@ -1592,7 +1592,7 @@ Here’s the incident report I’d like to read. This is one possible ending to 
 
 > Checkout was still failing. Event 381 repeated the fingerprint of event 377. The rule that permitted suppression used the staging handoff and the alert’s service binding. The repeat wasn’t a premise.
 >
-> Maya’s grant covered the request. The rule accepted staging evidence for production. We withdrew that handoff, blocked its old revision and verified that search still had its own approved change.
+> The grant covered the request. The rule accepted staging evidence for production. We withdrew that handoff, blocked its old revision and verified that search still had its own approved change.
 >
 > The provider confirmed removal of silence `sil-812`. Checkout was still failing, so we paged the current on-call engineer. Delivery has been confirmed. Human acknowledgment is pending.
 
