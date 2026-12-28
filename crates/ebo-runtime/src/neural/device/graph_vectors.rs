@@ -1,4 +1,4 @@
-//! Resident, exhaustive cosine shortlist for a single query. Inputs are f32;
+//! Resident, exhaustive cosine shortlists for one or more queries. Inputs are f32;
 //! accepted results are recomputed in f64 over those same input values.
 //! Equivalence is to the exhaustive f64 CPU scan of f32 inputs widened
 //! without loss. Use `Resident::upload_f64_exact` with original f64 data.
@@ -8,11 +8,13 @@ const MAX_WIDTH: usize = 4096;
 const MAX_TILE: usize = 128;
 const MAX_K: usize = 64;
 const BATCH_TILES: usize = 32;
+/// Maximum number of query lanes in a single synchronous search.
+pub const MAX_BATCH_QUERIES: usize = 32;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Per-resident aggregate host and device payload bytes, including the
-    /// peak scratch for upload or one query. Excludes caller-owned input,
+    /// peak scratch for upload or one search batch. Excludes caller-owned input,
     /// allocator/driver overhead, and other residents or concurrent queries.
     pub bytes: usize,
     /// Upper bound on dot components plus selection and merge comparisons.
@@ -47,19 +49,27 @@ pub struct Neighbor {
 pub struct Timings {
     /// One-time host preparation, device setup and resident upload.
     pub upload: Duration,
-    /// Per-query eligibility upload and device dispatch setup.
+    /// Eligibility upload and device dispatch setup for this search.
     pub query_upload: Duration,
     /// Command encoding, submission and synchronous device waits.
     pub kernel: Duration,
     pub readback: Duration,
     pub rerank: Duration,
-    /// Per-query wall time, excluding one-time resident upload.
+    /// Search wall time, excluding one-time resident upload.
     pub end_to_end: Duration,
 }
 
 #[derive(Debug)]
 pub struct SearchResult {
     pub neighbors: Vec<Neighbor>,
+    pub timings: Timings,
+}
+
+#[derive(Debug)]
+pub struct BatchResult {
+    /// One list per input query, in caller order, including duplicates.
+    pub neighbors: Vec<Vec<Neighbor>>,
+    /// Aggregate timings for the entire batch.
     pub timings: Timings,
 }
 
@@ -261,7 +271,14 @@ impl Resident {
         query: Query<'_>,
         cancelled: impl Fn() -> bool,
     ) -> Result<SearchResult, Error> {
-        let start = Instant::now();
+        let mut batch = self.search_batch_with_cancel(&[query], cancelled)?;
+        Ok(SearchResult {
+            neighbors: batch.neighbors.pop().expect("one query"),
+            timings: batch.timings,
+        })
+    }
+
+    fn validate(&self, query: Query<'_>) -> Result<usize, Error> {
         if query.revision != self.revision {
             return Err(Error::RevisionMismatch);
         }
@@ -284,10 +301,40 @@ impl Resident {
         {
             return Err(Error::Shape);
         }
-        let index = self
-            .ids
+        self.ids
             .binary_search(&query.id)
-            .map_err(|_| Error::UnknownQuery)?;
+            .map_err(|_| Error::UnknownQuery)
+    }
+
+    /// Queries share k and tile_rows. Masks, scales and inclusive cutoffs may
+    /// differ. An ambiguous rank boundary requires CPU retry of the whole batch.
+    pub fn search_batch(&self, queries: &[Query<'_>]) -> Result<BatchResult, Error> {
+        self.search_batch_with_cancel(queries, || false)
+    }
+
+    /// Poll before submission, between tile windows and during exact rerank.
+    /// No partial results escape cancellation or fallback.
+    pub fn search_batch_with_cancel(
+        &self,
+        queries: &[Query<'_>],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<BatchResult, Error> {
+        let start = Instant::now();
+        let first = queries.first().ok_or(Error::InvalidOption)?;
+        let count = queries.len();
+        if count > MAX_BATCH_QUERIES {
+            return Err(Error::LimitExceeded);
+        }
+        let mut indices = [0_usize; MAX_BATCH_QUERIES];
+        let mut active = false;
+        for (lane, &query) in queries.iter().enumerate() {
+            let index = self.validate(query)?;
+            if query.k != first.k || query.tile_rows != first.tile_rows {
+                return Err(Error::InvalidOption);
+            }
+            indices[lane] = index;
+            active |= self.valid[index] != 0;
+        }
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -295,17 +342,28 @@ impl Resident {
             upload: self.upload,
             ..Timings::default()
         };
-        let keep = query.k.min(self.ids.len() - 1);
-        let mut neighbors = Vec::new();
-        if keep > 0 && self.valid[index] != 0 {
+        let keep = first.k.min(self.ids.len() - 1);
+        let lists_bytes = product(count, std::mem::size_of::<Vec<Neighbor>>())?;
+        if sum(self.resident_bytes, lists_bytes)? > self.limits.bytes {
+            return Err(Error::LimitExceeded);
+        }
+        let mut results = reserve(count)?;
+        if keep > 0 && active {
             let slots = keep + 1;
-            let tiles = self.ids.len().div_ceil(query.tile_rows);
+            let tiles = self.ids.len().div_ceil(first.tile_rows);
             let scratch_entries = product(slots, BATCH_TILES.min(tiles))?;
-            let mask_words = query.eligible.map_or(1, <[bool]>::len);
-            let query_bytes = sum(
-                sum(product(mask_words, 8)?, product(scratch_entries, 8)?)?,
+            let masked = queries.iter().filter(|q| q.eligible.is_some()).count();
+            let mask_words = product(masked, self.ids.len())?.max(1);
+            if mask_words > u32::MAX as usize {
+                return Err(Error::LimitExceeded);
+            }
+            // Per lane: partial tiles, best and readback, exact hits, list
+            // header, descriptor copies and inline parameters.
+            let lane_bytes = sum(
+                product(scratch_entries, 8)?,
                 sum(product(slots, 64)?, 128)?,
             )?;
+            let query_bytes = sum(product(mask_words, 8)?, product(count, lane_bytes)?)?;
             let work = sum(
                 product(self.ids.len(), self.width + slots)?,
                 sum(
@@ -313,52 +371,80 @@ impl Resident {
                     product(keep, self.width + keep)?,
                 )?,
             )?;
-            if sum(self.resident_bytes, query_bytes)? > self.limits.bytes || work > self.limits.work
+            if sum(self.resident_bytes, query_bytes)? > self.limits.bytes
+                || product(count, work)? > self.limits.work
             {
                 return Err(Error::LimitExceeded);
             }
-            let shortlist = self.gpu.scan(
+            let shortlists = self.gpu.scan(
                 Scan {
                     rows: self.ids.len(),
                     width: self.width,
-                    query: index,
+                    indices: &indices[..count],
+                    queries,
+                    mask_words,
                     slots,
-                    tile_rows: query.tile_rows,
+                    tile_rows: first.tile_rows,
                     tiles,
-                    eligible: query.eligible,
                 },
                 &mut timings,
                 &cancelled,
             )?;
             let rerank = Instant::now();
-            certify_boundary(&shortlist, keep, self.width)?;
-            neighbors = reserve(keep)?;
-            let source = &self.unit[index * self.width..][..self.width];
-            for entry in shortlist.iter().take(keep) {
-                let row = entry.row as usize;
-                let target = &self.unit[row * self.width..][..self.width];
-                let raw = source
-                    .iter()
-                    .zip(target)
-                    .map(|(a, b)| a * b)
-                    .sum::<f64>()
-                    .clamp(-1.0, 1.0);
-                neighbors.push(Neighbor {
-                    id: self.ids[row],
-                    score: raw + 0.0,
-                });
-            }
-            neighbors.sort_unstable_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
-            for neighbor in &mut neighbors {
-                if query.scale == Scale::UnitInterval {
-                    neighbor.score = (neighbor.score + 1.0) * 0.5;
+            for (lane, entries) in shortlists.chunks_exact(slots).enumerate() {
+                if cancelled() {
+                    return Err(Error::Cancelled);
                 }
+                let n = entries.iter().take_while(|e| e.row != u32::MAX).count();
+                let hits = self.rerank(queries[lane], indices[lane], &entries[..n], keep)?;
+                results.push(hits);
             }
-            neighbors.retain(|entry| query.cutoff.is_none_or(|cutoff| entry.score >= cutoff));
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
             timings.rerank = rerank.elapsed();
+        } else {
+            results.resize_with(count, Vec::new);
         }
         timings.end_to_end = start.elapsed();
-        Ok(SearchResult { neighbors, timings })
+        Ok(BatchResult {
+            neighbors: results,
+            timings,
+        })
+    }
+
+    fn rerank(
+        &self,
+        query: Query<'_>,
+        index: usize,
+        shortlist: &[Entry],
+        keep: usize,
+    ) -> Result<Vec<Neighbor>, Error> {
+        certify_boundary(shortlist, keep, self.width)?;
+        let mut neighbors = reserve(keep)?;
+        let source = &self.unit[index * self.width..][..self.width];
+        for entry in shortlist.iter().take(keep) {
+            let row = entry.row as usize;
+            let target = &self.unit[row * self.width..][..self.width];
+            let raw = source
+                .iter()
+                .zip(target)
+                .map(|(a, b)| a * b)
+                .sum::<f64>()
+                .clamp(-1.0, 1.0);
+            neighbors.push(Neighbor {
+                id: self.ids[row],
+                score: raw + 0.0,
+            });
+        }
+        neighbors.sort_unstable_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
+        for neighbor in &mut neighbors {
+            if query.scale == Scale::UnitInterval {
+                neighbor.score = (neighbor.score + 1.0) * 0.5;
+            }
+        }
+        neighbors.retain(|entry| query.cutoff.is_none_or(|cutoff| entry.score >= cutoff));
+        Ok(neighbors)
     }
 }
 
@@ -376,11 +462,12 @@ struct Entry {
 struct Scan<'a> {
     rows: usize,
     width: usize,
-    query: usize,
+    indices: &'a [usize],
+    queries: &'a [Query<'a>],
+    mask_words: usize,
     slots: usize,
     tile_rows: usize,
     tiles: usize,
-    eligible: Option<&'a [bool]>,
 }
 
 fn certify_boundary(shortlist: &[Entry], keep: usize, width: usize) -> Result<(), Error> {
@@ -513,13 +600,21 @@ mod backend {
             cancelled: &dyn Fn() -> bool,
         ) -> Result<Vec<Entry>, Error> {
             let setup = Instant::now();
-            let mask = if let Some(eligible) = job.eligible {
-                let mut words = reserve(job.rows)?;
-                words.extend(eligible.iter().copied().map(u32::from));
-                upload(&self.device, &words)?
-            } else {
-                upload(&self.device, &[0_u32])?
-            };
+            let lanes = job.indices.len();
+            let mut descriptors = reserve(lanes * 2)?;
+            let mut words = reserve(job.mask_words)?;
+            for (&index, query) in job.indices.iter().zip(job.queries) {
+                descriptors.push(index as u32);
+                if let Some(eligible) = query.eligible {
+                    descriptors.push(words.len() as u32);
+                    words.extend(eligible.iter().copied().map(u32::from));
+                } else {
+                    descriptors.push(u32::MAX);
+                }
+            }
+            words.resize(job.mask_words, 0);
+            let mask = upload(&self.device, &words)?;
+            let descriptors = upload(&self.device, &descriptors)?;
             let output = |entries| {
                 let bytes = entries * std::mem::size_of::<Entry>();
                 if bytes > self.device.maxBufferLength() {
@@ -529,8 +624,9 @@ mod backend {
                     .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
                     .ok_or_else(|| device_error("Metal shortlist allocation failed"))
             };
-            let partial = output(job.tiles.min(BATCH_TILES) * job.slots)?;
-            let best = output(job.slots)?;
+            let entries_per_batch = lanes * job.slots;
+            let partial = output(job.tiles.min(BATCH_TILES) * entries_per_batch)?;
+            let best = output(entries_per_batch)?;
             timings.query_upload = setup.elapsed();
 
             let kernel = Instant::now();
@@ -552,19 +648,17 @@ mod backend {
                 let params = [
                     job.rows as u32,
                     job.width as u32,
-                    job.query as u32,
                     job.slots as u32,
                     job.tile_rows as u32,
                     first as u32,
                     count as u32,
-                    u32::from(job.eligible.is_some()),
                 ];
                 autoreleasepool(|_| {
                     let commands = self
                         .queue
                         .commandBuffer()
                         .ok_or_else(|| device_error("missing Metal command buffer"))?;
-                    let encode = |pipeline: &Pipeline, buffers: &[&Buffer], groups, lanes| {
+                    let encode = |pipeline: &Pipeline, buffers: &[&Buffer], groups, threads| {
                         let encoder = commands
                             .computeCommandEncoder()
                             .ok_or_else(|| device_error("missing Metal compute encoder"))?;
@@ -582,14 +676,17 @@ mod backend {
                                 buffers.len(),
                             );
                         }
-                        encoder
-                            .dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(lanes));
+                        let grid = MTLSize {
+                            height: lanes,
+                            ..size(groups)
+                        };
+                        encoder.dispatchThreadgroups_threadsPerThreadgroup(grid, size(threads));
                         encoder.endEncoding();
                         Ok(())
                     };
                     encode(
                         &self.tiles,
-                        &[&self.unit, &self.valid, &mask, &partial],
+                        &[&self.unit, &self.valid, &mask, &partial, &descriptors],
                         count,
                         group_width,
                     )?;
@@ -611,14 +708,19 @@ mod backend {
             timings.kernel = kernel.elapsed();
 
             let readback = Instant::now();
-            let mut shortlist = reserve(job.slots)?;
+            let mut shortlist = reserve(entries_per_batch)?;
             // SAFETY: successful completion initialized every entry in the
             // shared result buffer and the device no longer uses it.
             let entries = unsafe {
-                std::slice::from_raw_parts(best.contents().cast::<Entry>().as_ptr(), job.slots)
+                std::slice::from_raw_parts(
+                    best.contents().cast::<Entry>().as_ptr(),
+                    entries_per_batch,
+                )
             };
-            for &entry in entries.iter().take_while(|entry| entry.row != u32::MAX) {
-                if entry.row as usize >= job.rows || !entry.score.is_finite() {
+            for &entry in entries {
+                if entry.row != u32::MAX
+                    && (entry.row as usize >= job.rows || !entry.score.is_finite())
+                {
                     return Err(device_error("invalid Metal shortlist entry"));
                 }
                 shortlist.push(entry);

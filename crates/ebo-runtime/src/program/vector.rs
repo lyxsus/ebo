@@ -11,6 +11,7 @@ pub enum VectorError {
     NonFinite,
     LimitExceeded,
     Allocation,
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +108,25 @@ pub struct DenseVectors<'a> {
 }
 
 impl<'a> DenseVectors<'a> {
+    /// Exact norm payload, including slots for missing and zero rows.
+    pub fn norm_bytes(rows: usize) -> Result<usize, VectorError> {
+        rows.checked_mul(size_of::<Option<Norm>>())
+            .ok_or(VectorError::LimitExceeded)
+    }
+
+    /// Owned buffer capacity in bytes. Inputs are borrowed.
+    pub fn allocated_bytes(&self) -> usize {
+        self.norms.capacity() * size_of::<Option<Norm>>()
+    }
+
+    /// Peak requested scan payload, including the output while the heap is live.
+    /// Excludes resident norms and allocator overhead.
+    pub fn top_k_scratch_bytes(rows: usize, k: usize) -> Result<usize, VectorError> {
+        k.min(rows.saturating_sub(1))
+            .checked_mul(size_of::<HeapNeighbor>() + size_of::<Neighbor>())
+            .ok_or(VectorError::LimitExceeded)
+    }
+
     pub fn new(
         ids: &'a [u32],
         values: &'a [f64],
@@ -166,6 +186,20 @@ impl<'a> DenseVectors<'a> {
         tile_rows: usize,
         scale: CosineScale,
     ) -> Result<Vec<Neighbor>, VectorError> {
+        self.exact_top_k_cancellable(query_id, eligible, k, tile_rows, scale, &|| false)
+    }
+
+    /// Poll even on skipped rows, within wide dot products and during ranking.
+    /// Cancellation discards the entire partial result.
+    pub fn exact_top_k_cancellable(
+        &self,
+        query_id: u32,
+        eligible: Option<&[bool]>,
+        k: usize,
+        tile_rows: usize,
+        scale: CosineScale,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<Neighbor>, VectorError> {
         if tile_rows == 0 {
             return Err(VectorError::InvalidOption);
         }
@@ -179,6 +213,7 @@ impl<'a> DenseVectors<'a> {
             .ids
             .binary_search(&query_id)
             .map_err(|_| VectorError::InvalidRow)?;
+        check_cancelled(cancelled)?;
         let Some(query_norm) = self.norms[query] else {
             return Ok(Vec::new());
         };
@@ -194,13 +229,14 @@ impl<'a> DenseVectors<'a> {
         for start in (0..self.ids.len()).step_by(tile_rows) {
             let end = start.saturating_add(tile_rows).min(self.ids.len());
             for index in start..end {
+                check_cancelled(cancelled)?;
                 let Some(norm) = self.norms[index] else {
                     continue;
                 };
                 if index == query || eligible.is_some_and(|mask| !mask[index]) {
                     continue;
                 }
-                let score = cosine(query_row, query_norm, self.row(index), norm);
+                let score = cosine(query_row, query_norm, self.row(index), norm, cancelled)?;
                 let candidate = HeapNeighbor(Neighbor {
                     id: self.ids[index],
                     score,
@@ -214,29 +250,54 @@ impl<'a> DenseVectors<'a> {
                 }
             }
         }
+        check_cancelled(cancelled)?;
         let mut ranked = reserve(best.len())?;
-        for HeapNeighbor(mut neighbor) in best.into_sorted_vec() {
+        // Pop worst first so large heaps remain interruptible during sorting.
+        while let Some(HeapNeighbor(mut neighbor)) = best.pop() {
+            check_cancelled(cancelled)?;
             if matches!(scale, CosineScale::UnitInterval) {
                 neighbor.score = (neighbor.score + 1.0) * 0.5;
             }
             ranked.push(neighbor);
         }
+        for i in 0..ranked.len() / 2 {
+            check_cancelled(cancelled)?;
+            let opposite = ranked.len() - 1 - i;
+            ranked.swap(i, opposite);
+        }
         Ok(ranked)
     }
 }
 
-fn cosine(left: &[f64], left_norm: Norm, right: &[f64], right_norm: Norm) -> f64 {
-    let dot: f64 = left
-        .iter()
-        .zip(right)
-        .map(|(&a, &b)| left_norm.unit(a) * right_norm.unit(b))
-        .sum();
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), VectorError> {
+    if cancelled() {
+        Err(VectorError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn cosine(
+    left: &[f64],
+    left_norm: Norm,
+    right: &[f64],
+    right_norm: Norm,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<f64, VectorError> {
+    let mut dot = 0.0_f64;
+    // Keep the original component order across polling boundaries.
+    for (xs, ys) in left.chunks(1024).zip(right.chunks(1024)) {
+        for (&a, &b) in xs.iter().zip(ys) {
+            dot += left_norm.unit(a) * right_norm.unit(b);
+        }
+        check_cancelled(cancelled)?;
+    }
     // Canonicalize signed zero for deterministic ties.
-    if dot == 0.0 {
+    Ok(if dot == 0.0 {
         0.0
     } else {
         dot.clamp(-1.0, 1.0)
-    }
+    })
 }
 
 fn check_pair(left: &[f64], right: &[f64], max_width: usize) -> Result<(), VectorError> {
@@ -257,9 +318,10 @@ pub fn exact_cosine(
     check_pair(left, right, max_width)?;
     let left_norm = Norm::checked(left)?;
     let right_norm = Norm::checked(right)?;
-    Ok(left_norm
+    left_norm
         .zip(right_norm)
-        .map(|(a, b)| cosine(left, a, right, b)))
+        .map(|(a, b)| cosine(left, a, right, b, &|| false))
+        .transpose()
 }
 
 /// Return the unit vector, or None for a zero vector.
