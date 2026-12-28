@@ -84,6 +84,7 @@ pub use values::{Fields, Items, Map};
 mod expr;
 mod facets;
 pub(crate) mod fast;
+pub mod fast_rp;
 pub mod features;
 pub mod graph_embedding;
 mod graph_program;
