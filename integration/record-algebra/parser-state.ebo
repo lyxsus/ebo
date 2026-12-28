@@ -1,0 +1,5 @@
+collections = std::collections.
+...std::json::{null}.
+initial = (revision: 4, source: "draft", diagnostic: null()).
+updated = collections::revise(initial, (revision: initial::revision + 1, source: "parsed")).
+result = (before: initial, after: updated).

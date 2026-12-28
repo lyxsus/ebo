@@ -1,0 +1,20 @@
+...std::prelude.
+{ sortOrder } = std::collections.
+{ arange } = std::nn.
+
+ix(n) = sortOrder([0 for i in std::nn::arange(n)]).
+opened(n) = sortOrder([0 for i in arange(n)]).
+has(xs, x) = count([v for v in xs if v == x]) > 0.
+once(xs, x) = count([v for v in xs if v == x]) == 1.
+captured(xs, x) = count([x for x in xs if x == x]) > 0.
+wrongBody(xs, x) = count([x for v in xs if v == x]) > 0.
+extra(xs, x) = count([v for v in xs for w in xs if v == x]) > 0.
+other(xs, x) = count([v for v in xs if v != x]) > 0.
+same(a, b) = a == b.
+indirect(xs, x) = count([v for v in xs if same(v, x)]) > 0.
+effect(xs, x) = count([v for v in xs if v == fail("never")]) > 0.
+filtered(n) = sortOrder([0 for i in arange(n) if i > 1]).
+computed(n) = sortOrder([0 for i in arange(fail("never"))]).
+shadowRange(n, arange) = sortOrder([0 for i in arange(n)]).
+shadowSort(n, sortOrder) = sortOrder([0 for i in arange(n)]).
+shadowCount(xs, x, count) = count([v for v in xs if v == x]) > 0.

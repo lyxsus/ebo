@@ -27,6 +27,50 @@ def _is_choice(tokens: list[Token], at: int, delimiter: str = "=>") -> bool:
     return False
 
 
+_OPEN = ("(", "[", "{", "<<", "<<(")
+_CLOSE = (")", "]", "}", ">>", ")>>")
+_BOUNDARY = (",", ".", ";", "=", ":", "=>")
+_OPERANDS = {
+    "NAME", "QUALIFIED", "IRI", "BLANK", "VAR", "CAPTURE", "NUMBER",
+    "STRING", "LOCALIZED", "BYTE_LITERAL", "TRUE", "FALSE", "SUFFIX",
+}
+
+
+def _ends_operand(token: Token) -> bool:
+    return token.type in _OPERANDS or token in (*_CLOSE, "::")
+
+
+def _conditional_then(tokens: list[Token], start: int) -> int | None:
+    """Look for a predicate delimiter in this expression's token scope."""
+    depth = 0
+    for i in range(start + 1, len(tokens)):
+        token = tokens[i]
+        if token in _OPEN:
+            depth += 1
+            if depth > 96:
+                return None
+        elif token in _CLOSE:
+            if depth == 0:
+                return None
+            depth -= 1
+        elif depth == 0:
+            if token in _BOUNDARY or token.type in ("_FOR", "_GUARD", "_ELSE", "_OTHERWISE"):
+                return None
+            if (
+                token.type == "NAME"
+                and i > start + 1
+                and _ends_operand(tokens[i - 1])
+            ):
+                if (
+                    token == "then"
+                    and i + 1 < len(tokens)
+                    and tokens[i + 1] not in (*_BOUNDARY, *_CLOSE)
+                ):
+                    return i
+                return None
+    return None
+
+
 class ContextualNames:
     """Disambiguate structural punctuation using tokens, never raw source regexes."""
 
@@ -115,8 +159,10 @@ class ContextualNames:
                 if token == "for" and after == "in" and prev != "[":
                     tokens[i] = token.update(type="_FOR")
                     generators.add(start)
-                elif (token == "if" and start in generators and prev != "in" and prev != "for"
-                      and prev.type != "_GUARD"):
+                elif (token == "if" and start in generators
+                      and prev != "in" and prev != "for"
+                      and (prev is None or prev.type != "_GUARD")
+                      and prev not in ("&", "|", "=", ":", ",", "(", "[", "=>")):
                     tokens[i] = token.update(type="_GUARD")
             if tokens[i].type == "NAME" and token == "if" and _is_choice(tokens, i):
                 tokens[i] = token.update(type="_CHOICE")
@@ -159,6 +205,32 @@ class ContextualNames:
                 start, shape = stack.pop()
                 if shape:
                     tokens[start] = tokens[start].update(type="_SHAPE")
+        # Each delimiter scope has its own pending branches. A legacy call
+        # can contain keyword names, but they cannot delimit its caller.
+        pending: list[list[int]] = [[]]
+        for i, token in enumerate(tokens):
+            if token in _OPEN:
+                pending.append([])
+            elif token in _CLOSE:
+                if len(pending) > 1:
+                    pending.pop()
+            elif token in (",", ".", ";") or token.type in ("_FOR", "_GUARD"):
+                pending[-1].clear()
+            elif token.type == "NAME" and token == "if":
+                delimiter = _conditional_then(tokens, i)
+                if delimiter is not None:
+                    tokens[i] = token.update(type="_IF")
+                    tokens[delimiter] = tokens[delimiter].update(type="_THEN")
+                    pending[-1].append(delimiter)
+            elif (
+                token.type == "NAME"
+                and token == "else"
+                and pending[-1]
+                and i > pending[-1][-1] + 1
+                and _ends_operand(tokens[i - 1])
+            ):
+                pending[-1].pop()
+                tokens[i] = token.update(type="_COND_ELSE")
         yield from tokens
 
 

@@ -22,7 +22,7 @@ With `--json`, `check` and `run` report each error as one JSON object with `code
 
 ## Values, choices and blocks
 
-`&` is and, `|` is or, `!` is not, `==` and `!=` compare. There is no `else` keyword outside `if { }`. A block in braces holds definitions and ends with one expression without a period. Records use `(name: value)` and are read with `::`. Lists index from zero.
+`&` is and, `|` is or, `!` is not, `==` and `!=` compare. `if test then yes else no` chooses one value lazily. A block in braces holds definitions and ends with one expression without a period. Records use `(name: value)` and are read with `::`. Lists index from zero.
 
 ```ebo
 ...std::prelude.
@@ -50,7 +50,7 @@ There are no statements that loop. Use `map`, a list comprehension, `sum`, recur
 evens = [n * 2 for n in arange(0, 5, 1) if n > 1].
 double(value, step) = value * 2.
 power = iterate(1, 10, double).
-fact(n) = if(n <= 1, 1, n * fact(n - 1)).
+fact(n) = if n <= 1 then 1 else n * fact(n - 1).
 result = [evens, power, fact(5)].
 ```
 

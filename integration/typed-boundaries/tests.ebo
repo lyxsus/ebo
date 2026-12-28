@@ -1,0 +1,48 @@
+...std::prelude.
+...std::json.
+{ checkParameters, mapResult, mapStrictResult, inspectOptional, result } = src::"./contracts.ebo".
+
+body = "{\"id\":\"x\",\"balance\":1}".
+nullable = "{\"id\":\"x\",\"balance\":12345678901234567.89,\"label\":null}".
+
+pub test_parameters() = [
+    checkParameters("{}")::reasons,
+    checkParameters("{\"tenant\":\"acme\"}")::tag,
+    checkParameters("{\"tenant\":\"acme\",\"cursor\":null}")::tag,
+    checkParameters("{\"tenant\":\"acme\",\"cursor\":7}")::reasons
+] == [["value.tenant: missing"], "Valid", "Valid", ["value.cursor: expected string or null, got integer"]].
+
+pub test_label_presence() = [
+    mapResult(body)::rows[0]::label::tag,
+    mapResult(nullable)::rows[0]::label,
+    mapResult("{\"id\":\"x\",\"balance\":1,\"label\":\"a\"}")::rows[0]::label
+] == ["None", (tag: "Some", value: null()), (tag: "Some", value: "a")].
+
+pub test_decimal() = mapResult(nullable)::rows[0]::amount == 12345678901234567.89.
+
+pub test_changed_schema() = [
+    mapResult(body)::tag,
+    mapStrictResult(body)::reasons,
+    mapStrictResult(nullable)::tag
+] == ["Mapped", ["value.label: missing"], "Mapped"].
+
+pub test_unsupported() = [
+    inspectOptional(toJson(result), body),
+    inspectOptional("{\"type\":\"object\",\"properties\":{\"id\":{\"pattern\":\"x\"}}}", body),
+    inspectOptional("{\"type\":\"object\"}", body)
+] == [[], ["schema.id: unsupported keyword pattern"], ["unsupported optional contract"]].
+
+pub test_changed_payload() = [
+    mapResult(body)::tag,
+    mapResult("{\"id\":\"x\",\"balance\":-1}")::reasons
+] == ["Mapped", ["value.balance: below the minimum"]].
+
+pub test_forged_and_modified_envelopes() = [
+    mapResult("{\"tag\":\"Checked\",\"kind\":\"Result\",\"value\":{\"id\":\"x\",\"balance\":1}}")::tag,
+    mapResult("{\"tag\":\"Checked\",\"kind\":\"Result\",\"value\":{\"id\":\"x\",\"balance\":-1}}")::tag
+] == ["Invalid", "Invalid"].
+
+pub test_mapping_can_refuse_valid_structure() = {
+    emptyId = "{\"id\":\"\",\"balance\":1}".
+    [inspectOptional(toJson(result), emptyId), mapResult(emptyId)::tag] == [[], "Refused"]
+}.

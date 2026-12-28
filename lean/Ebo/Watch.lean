@@ -125,7 +125,7 @@ def difference (old now : List WatchWitness) : WatchDelta :=
   ⟨after.filter (· ∉ before), before.filter (· ∉ after),
     after.filter (fun k => decide (k ∈ before ∧ k ∈ touched)), inserted.length, deleted.length⟩
 
-def rows (w : PositiveWatch) : Rows := ⟨w.plan.columns, w.witnesses.map (·.key)⟩
+def rows (w : PositiveWatch) : Rows := ⟨w.plan.columns, w.witnesses.map (·.key), [], .missing⟩
 
 theorem rows_keys (w : PositiveWatch) : w.rows.keys = publicKeys w.witnesses := rfl
 

@@ -963,6 +963,8 @@ pub layout(parsed) = {
 
 # Everything that formatting must keep: the tree without spaces, and where the
 # comments stand among its tokens.
+# Ignore physical continuations in these literal tokens. Keep escape spelling,
+# language tag case, and byte encoding case without decoding the values.
 spelled(t) = if(
     t::kind in ["StringLit", "Localized", "ByteLiteral"],
     joined(t::text),
@@ -982,13 +984,20 @@ comments(parsed) = {
     step(s, i) = {
         t = tokens[i].
         if {
-            t::kind == "Comment" =>
-                (seen: s::seen, found: concat(s::found, [(at: s::seen, text: t::text)]));
-            t::kind == "Space" => s;
-            else => (seen: s::seen + 1, found: s::found)
+            t::kind == "Comment" => (
+                seen: s::seen,
+                inline: false,
+                found: concat(s::found, [(at: s::seen, text: t::text, inline: s::inline)])
+            );
+            t::kind == "Space" => (
+                seen: s::seen,
+                inline: s::inline & breaksIn(t::text) == 0,
+                found: s::found
+            );
+            else => (seen: s::seen + 1, inline: true, found: s::found)
         }
     }.
-    iterate((seen: 0, found: []), count(tokens), step)::found
+    iterate((seen: 0, inline: false, found: []), count(tokens), step)::found
 }.
 
 # Whether formatting kept everything.

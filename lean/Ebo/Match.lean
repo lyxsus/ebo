@@ -401,16 +401,34 @@ def Pattern.Fits (p : Pattern) : Prop :=
 
 abbrev Key := List Term
 
+/-- A definite rejection retains the public witness keys, with multiplicity.
+The declared columns identify which bindings the witness keys contain. Source
+locations and full derivation traces remain part of the native proof. -/
+inductive RowReason where
+  | missing
+  | insufficient (columns : List String) (column : String) (required : Nat)
+      (groups : List (Term × List Key))
+  | excluded (columns : List String) (witnesses : List Key)
+  deriving DecidableEq, Repr
+
+structure RejectedRow where
+  key : Key
+  reason : RowReason
+  deriving DecidableEq, Repr
+
 /-- An answer. `bag` has a key once for each of its witnesses, in no order that
-means anything. -/
+means anything. Definite rejections are kept separately from this positive bag.
+Missing completeness still prevents the evaluator from settling a plan. -/
 structure Rows where
   columns : List String
   bag : List Key
+  rejected : List RejectedRow
+  fallback : RowReason
   deriving DecidableEq, Repr
 
 def Pattern.rows (g : Graph) (p : Pattern) : Rows :=
   ⟨p.columns, (solve g p.atoms (.replicate p.count none)).filterMap
-    fun c => p.slots.mapM c.get⟩
+    (fun c => p.slots.mapM c.get), [], .missing⟩
 
 /-- The keys of a pattern are the public cells of the solutions of its body. -/
 theorem Pattern.mem_rows {g : Graph} {p : Pattern} (f : p.Fits) (k : Key) :
@@ -538,25 +556,86 @@ def extra (a b : List String) : List String := b.filter (· ∉ a)
 def agree (a b : List String) (k l : Key) : Bool :=
   (shared a b).all fun c => cell a k c = cell b l c
 
+/-- An admitted key settles all definite rejections of that key. If several
+rejections project to the same key, retain the first reason in input order,
+then expose the rejected keys in canonical order. -/
+private def settleRejected (bag : List Key) (rejections : List RejectedRow) : List RejectedRow :=
+  let unique : List RejectedRow := rejections.foldl (init := []) fun kept row =>
+    if bag.contains row.key || kept.any (fun old => old.key == row.key) then kept
+    else kept ++ [row]
+  (sorted (unique.map RejectedRow.key)).filterMap fun key =>
+    unique.find? (fun row => row.key == key)
+
+private def projectedRejections (a : Rows) (names : List String) : List RejectedRow :=
+  a.rejected.filterMap fun row =>
+    (pick a.columns names row.key).map fun key => { row with key := key }
+
+/-- Absence of a candidate key has the row algebra's fallback reason.
+A grouped relation, for example, has an implicit count of zero. -/
+private def reasonFor (r : Rows) (key : Key) : Option RowReason :=
+  if r.bag.contains key then none
+  else some (((r.rejected.find? fun row => row.key == key).map (·.reason)).getD r.fallback)
+
 def Rows.join (a b : Rows) : Rows :=
-  ⟨a.columns ++ extra a.columns b.columns, a.bag.flatMap fun k => b.bag.filterMap fun l =>
+  let names := a.columns ++ extra a.columns b.columns
+  let bag := a.bag.flatMap fun k => b.bag.filterMap fun l =>
     if agree a.columns b.columns k l then
       (pick b.columns (extra a.columns b.columns) l).map (k ++ ·)
-    else none⟩
+    else none
+  let unmatched : List RejectedRow :=
+    if (extra a.columns b.columns).isEmpty then a.keys.filterMap fun key => do
+      let partner ← pick a.columns b.columns key
+      let reason ← reasonFor b partner
+      return ⟨key, reason⟩
+    else []
+  let inherited := a.rejected.flatMap fun row =>
+    let partners := b.keys.filter (agree a.columns b.columns row.key)
+    if partners.isEmpty && (extra a.columns b.columns).isEmpty then [row]
+    else partners.filterMap fun partner => do
+      let fresh ← pick b.columns (extra a.columns b.columns) partner
+      return { row with key := row.key ++ fresh }
+  -- The right input can enumerate candidates omitted by the left input.
+  let candidates : List RejectedRow :=
+    if (shared a.columns b.columns).length == a.columns.length then
+      b.keys.filterMap fun partner => do
+        let key ← pick b.columns a.columns partner
+        let reason ← reasonFor a key
+        let result ← pick b.columns names partner
+        return ⟨result, reason⟩
+    else []
+  ⟨names, bag, settleRejected bag (unmatched ++ inherited ++ candidates), .missing⟩
 
-def Rows.union (a b : Rows) : Rows := ⟨a.columns, a.bag ++ b.bag.filterMap (pick b.columns a.columns)⟩
+def Rows.union (a b : Rows) : Rows :=
+  let bag := a.bag ++ b.bag.filterMap (pick b.columns a.columns)
+  ⟨a.columns, bag, settleRejected bag (a.rejected ++ projectedRejections b a.columns), .missing⟩
 
 def Rows.minus (a b : Rows) : Rows :=
-  ⟨a.columns, a.bag.filter fun k => !b.bag.any (agree a.columns b.columns k)⟩
+  let bag := a.bag.filter fun k => !b.bag.any (agree a.columns b.columns k)
+  let denied : List RejectedRow := a.keys.filterMap fun key =>
+    let witnesses := b.bag.filter (agree a.columns b.columns key)
+    if witnesses.isEmpty then none else some ⟨key, .excluded b.columns witnesses⟩
+  ⟨a.columns, bag, settleRejected bag (denied ++ a.rejected), .missing⟩
 
 def Rows.project (names : List String) (a : Rows) : Rows :=
-  ⟨names, a.bag.filterMap (pick a.columns names)⟩
+  let bag := a.bag.filterMap (pick a.columns names)
+  ⟨names, bag, settleRejected bag (projectedRejections a names), .missing⟩
 
-/-- One key for each group with at least `n` different values in a column. -/
+/-- One key for each group with at least `n` different values in a column.
+Rejected groups retain every observed distinct value and its witness bag. -/
 def Rows.atLeast (n : Nat) (by_ : List String) (column : String) (a : Rows) : Rows :=
-  ⟨by_, (distinct (a.bag.filterMap (pick a.columns by_))).filter fun group =>
+  let bag := (distinct (a.bag.filterMap (pick a.columns by_))).filter fun group =>
     decide (n ≤ (distinct (a.bag.filterMap fun k =>
-      if pick a.columns by_ k = some group then pick a.columns [column] k else none)).length)⟩
+      if pick a.columns by_ k = some group then pick a.columns [column] k else none)).length)
+  let denied : List RejectedRow := (distinct (a.bag.filterMap (pick a.columns by_))).filterMap fun group =>
+    let values := distinct (a.bag.filterMap fun k =>
+      if pick a.columns by_ k = some group then pick a.columns [column] k else none)
+    if n ≤ values.length then none else
+      let groups : List (Term × List Key) := values.filterMap fun value => match value with
+        | [term] => some (term, a.bag.filter fun k =>
+            decide (pick a.columns by_ k = some group ∧ pick a.columns [column] k = some value))
+        | _ => none
+      some ⟨group, .insufficient a.columns column n groups⟩
+  ⟨by_, bag, settleRejected bag denied, .insufficient a.columns column n []⟩
 
 theorem Rows.mem_join {a b : Rows} {k : Key} : k ∈ (a.join b).bag ↔
     ∃ l ∈ a.bag, ∃ r ∈ b.bag, agree a.columns b.columns l r = true ∧

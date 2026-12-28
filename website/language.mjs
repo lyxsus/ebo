@@ -24,6 +24,13 @@ function token(stream, state) {
   if (stream.match(/^_:[\w-]+/)) return 'atom'
   if (stream.match(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return 'number'
   if (stream.match(/^(?:true|false)\b/)) return 'bool'
+  // `then` is contextual. Only color it as a delimiter when the same line
+  // has the conditional shape, leaving `then`, `then(...)`, and fields intact.
+  const conditionalThen = /\bif\s+.+?\s+then\s+.+?\s+else\s+.+?(?=$|[;.])/u.exec(stream.string)
+  if (conditionalThen) {
+    const thenAt = conditionalThen.index + conditionalThen[0].indexOf(' then ') + 1
+    if (stream.pos === thenAt && stream.match(/^then\b/)) return 'keyword'
+  }
   if (state.start && stream.match(declaration)) return 'keyword'
   if (stream.match(prefix)) return 'namespace'
   if (state.declaring && stream.match(word)) return 'variableName.definition'

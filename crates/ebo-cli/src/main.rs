@@ -34,6 +34,7 @@ mod save;
 mod skill;
 mod synthesize;
 mod system;
+mod surface;
 mod tools;
 mod ui;
 use commands::Request;
@@ -168,6 +169,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "serve" | "state" | "transaction") => {
             system::state(&args, op == "serve", op == "transaction")
         }
+        ("app", "terminal" | "surface") => surface::run(op, &args),
         ("app", "subscribe") => system::subscribe(&args),
         ("app", "stream") => system::stream(&args),
         ("app", "actors") => system::actors(&args),
@@ -373,6 +375,9 @@ fn source(command: &str, args: &[String]) -> Result<bool, String> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--surface-decode-stdin")) {
+        return surface::decode_stream();
+    }
     ebo_runtime::lang::trees::keep();
     match run() {
         Ok(true) => ExitCode::SUCCESS,

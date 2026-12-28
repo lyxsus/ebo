@@ -115,6 +115,10 @@
     },
     {
       "name": "keyword.control.ebo",
+      "match": "\\bthen(?=\\s+.+\\s+else\\s+.+(?:$|[;.]))"
+    },
+    {
+      "name": "keyword.control.ebo",
       "match": "\\b(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|when|otherwise|reduce)\\b"
     },
     {

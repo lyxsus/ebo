@@ -24,8 +24,33 @@ macro_rules! listed {
     };
 }
 const TOOLS: [Listed; 27] = listed![
-    "actors", "apply", "cluster", "commands", "db", "discover", "generate", "http", "inspect", "io", "limit", "maintain", "model", "neural", "packages", "parallel", "plan", "play", "process", "reflect",
-    "session", "skill", "state", "synthesize", "stream", "tools", "trace"
+    "actors",
+    "apply",
+    "cluster",
+    "commands",
+    "db",
+    "discover",
+    "generate",
+    "http",
+    "inspect",
+    "io",
+    "limit",
+    "maintain",
+    "model",
+    "neural",
+    "packages",
+    "parallel",
+    "plan",
+    "play",
+    "process",
+    "reflect",
+    "session",
+    "skill",
+    "state",
+    "synthesize",
+    "stream",
+    "tools",
+    "trace"
 ];
 
 pub struct Tool(Shipped);

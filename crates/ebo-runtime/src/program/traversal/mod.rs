@@ -491,17 +491,24 @@ mod closed_view_diagnostics {
     "#;
 
     fn program() -> Program {
-        Program::link(Source::new("closed-view-diagnostic.ebo", SOURCE), |_, request| {
-            if request != "src::f" {
-                return Err("unexpected import".into());
-            }
-            Ok(Source::new("f", r#"
+        Program::link(
+            Source::new("closed-view-diagnostic.ebo", SOURCE),
+            |_, request| {
+                if request != "src::f" {
+                    return Err("unexpected import".into());
+                }
+                Ok(Source::new(
+                    "f",
+                    r#"
                 :: = <urn:closed-view:>.
                 ...std::rdf::prelude.
                 pub years(p) = p::age.
                 pub score(p) = unique(p::age) * 2.
-            "#))
-        }).unwrap()
+            "#,
+                ))
+            },
+        )
+        .unwrap()
     }
 
     fn graph(number: i64) -> Rc<Data> {
@@ -513,10 +520,15 @@ mod closed_view_diagnostics {
     // returns an unhandled Traversal value and conservatively keeps captures.
     fn direct_path(engine: &mut Engine<'_>, program: &Program, graph: &Rc<Data>) -> Rc<Traversal> {
         let subject = oxrdf::NamedNode::new("urn:closed-view:item").unwrap();
-        let Value::Traversal(path) = engine.bind_subject(
-            &Env::default(), &program.module(0).parse.root(),
-            Value::Graph(graph.clone()), Value::Iri(subject.into()),
-        ).unwrap() else {
+        let Value::Traversal(path) = engine
+            .bind_subject(
+                &Env::default(),
+                &program.module(0).parse.root(),
+                Value::Graph(graph.clone()),
+                Value::Iri(subject.into()),
+            )
+            .unwrap()
+        else {
             panic!("expected traversal");
         };
         assert!(path.valid() && path.complete());
@@ -525,7 +537,10 @@ mod closed_view_diagnostics {
     }
 
     fn tick(engine: &mut Engine<'_>) {
-        assert_eq!(integer(engine.skill_call("tick", vec![Value::Integer(0)]).unwrap()), 0);
+        assert_eq!(
+            integer(engine.skill_call("tick", vec![Value::Integer(0)]).unwrap()),
+            0
+        );
     }
 
     fn integer(value: Value) -> i64 {
@@ -550,22 +565,28 @@ mod closed_view_diagnostics {
     }
 
     fn row(engine: &Engine<'_>, data: &Weak<Data>, fixture: &str, phase: &str, step: usize) {
-        let view = engine.closed_views.get(&data.as_ptr()).expect("cache entry");
+        let view = engine
+            .closed_views
+            .get(&data.as_ptr())
+            .expect("cache entry");
         assert_eq!(Rc::as_ptr(&view.data), data.as_ptr());
         let [data_count, arena_count, axis_count] = view.test_closed_owner_counts();
         let dynamic_limit = engine.program.modules().len();
-        println!("CLOSED_VIEW_DIAG {}", json!({
-            "fixture": fixture, "phase": phase, "step": step,
-            "entries": engine.closed_views.len(), "capacity": engine.closed_views.capacity(),
-            "viewStrong": Rc::strong_count(view), "dataStrong": data_count,
-            "arenaStrong": arena_count, "axisStrong": axis_count,
-            "dataWeakStrong": data.strong_count(),
-            "graphRows": view.data.dataset.default_graph().rows().len(),
-            "totalGraphRows": engine.closed_views.values().map(|v| v.data.dataset.default_graph().rows().len()).sum::<usize>(),
-            "dynamicCaptures": engine.captures.keys().filter(|id| **id >= dynamic_limit).count(),
-            "dynamicDatasets": engine.datasets.keys().filter(|id| **id >= dynamic_limit).count(),
-            "openBlocks": engine.open_blocks, "active": engine.active.len()
-        }));
+        println!(
+            "CLOSED_VIEW_DIAG {}",
+            json!({
+                "fixture": fixture, "phase": phase, "step": step,
+                "entries": engine.closed_views.len(), "capacity": engine.closed_views.capacity(),
+                "viewStrong": Rc::strong_count(view), "dataStrong": data_count,
+                "arenaStrong": arena_count, "axisStrong": axis_count,
+                "dataWeakStrong": data.strong_count(),
+                "graphRows": view.data.dataset.default_graph().rows().len(),
+                "totalGraphRows": engine.closed_views.values().map(|v| v.data.dataset.default_graph().rows().len()).sum::<usize>(),
+                "dynamicCaptures": engine.captures.keys().filter(|id| **id >= dynamic_limit).count(),
+                "dynamicDatasets": engine.datasets.keys().filter(|id| **id >= dynamic_limit).count(),
+                "openBlocks": engine.open_blocks, "active": engine.active.len()
+            })
+        );
     }
 
     fn weak_view(engine: &Engine<'_>, data: &Weak<Data>) -> Weak<View> {
@@ -596,19 +617,33 @@ mod closed_view_diagnostics {
             assert_eq!(Rc::strong_count(cached), 1);
             assert_eq!(cached.test_closed_owner_counts(), [2, 1, 1]);
             if matches!(number, 1 | 8 | 32 | 64) {
-                row(&engine, &observer, "ephemeral", "before-boundary", number as usize);
+                row(
+                    &engine,
+                    &observer,
+                    "ephemeral",
+                    "before-boundary",
+                    number as usize,
+                );
             }
             tick(&mut engine);
             assert!(engine.closed_views.is_empty());
             assert_eq!(observer.strong_count(), 0);
             assert_eq!(view_observer.strong_count(), 0);
-            assert!(engine.captures.keys().all(|id| *id < engine.program.modules().len()));
+            assert!(
+                engine
+                    .captures
+                    .keys()
+                    .all(|id| *id < engine.program.modules().len())
+            );
             if matches!(number, 1 | 8 | 32 | 64) {
-                println!("CLOSED_VIEW_RELEASED {}", json!({
-                    "fixture":"ephemeral", "step":number,
-                    "entries":engine.closed_views.len(), "capacity":engine.closed_views.capacity(),
-                    "viewWeakStrong":view_observer.strong_count(), "dataWeakStrong":observer.strong_count()
-                }));
+                println!(
+                    "CLOSED_VIEW_RELEASED {}",
+                    json!({
+                        "fixture":"ephemeral", "step":number,
+                        "entries":engine.closed_views.len(), "capacity":engine.closed_views.capacity(),
+                        "viewWeakStrong":view_observer.strong_count(), "dataWeakStrong":observer.strong_count()
+                    })
+                );
             }
         }
     }
@@ -669,7 +704,12 @@ mod closed_view_diagnostics {
         let weak = Rc::downgrade(&data);
         let path = direct_path(&mut engine, &program, &data);
         let observer = Rc::downgrade(&path.view);
-        let fact_id = path.view.edges(None, "urn:closed-view:age", None).next().unwrap().0;
+        let fact_id = path
+            .view
+            .edges(None, "urn:closed-view:age", None)
+            .next()
+            .unwrap()
+            .0;
         let trace = path.view.trace(vec![fact_id]);
         drop(data);
         for number in 100..116 {
@@ -681,7 +721,10 @@ mod closed_view_diagnostics {
         }
         check_view(&path.view, 17);
         assert_eq!(trace.assertions().len(), 1);
-        assert_eq!(integer(scalar(trace.conclusions().next().unwrap().triple[2])), 17);
+        assert_eq!(
+            integer(scalar(trace.conclusions().next().unwrap().triple[2])),
+            17
+        );
         row(&engine, &weak, "escape", "path-and-trace", 16);
         drop(path);
         tick(&mut engine);
@@ -705,18 +748,31 @@ mod closed_view_diagnostics {
         engine.prepare_skill().unwrap();
         let data = graph(23);
         let weak = Rc::downgrade(&data);
-        let tensor = engine.skill_call("feature", vec![Value::Graph(data.clone())]).unwrap();
-        let Value::Labeled(labeled) = &tensor else { panic!("expected typed feature tensor"); };
+        let tensor = engine
+            .skill_call("feature", vec![Value::Graph(data.clone())])
+            .unwrap();
+        let Value::Labeled(labeled) = &tensor else {
+            panic!("expected typed feature tensor");
+        };
         assert!(labeled.features.is_some());
-        assert_eq!(labeled.shape(), &[1,2]);
+        assert_eq!(labeled.shape(), &[1, 2]);
         let positional = labeled.positional().unwrap();
-        for (index, key) in labeled.axes()[1].as_ref().unwrap().keys().iter().enumerate() {
+        for (index, key) in labeled.axes()[1]
+            .as_ref()
+            .unwrap()
+            .keys()
+            .iter()
+            .enumerate()
+        {
             let expected = match key.text() {
                 "urn:closed-view:years" => 23.0,
                 "urn:closed-view:score" => 46.0,
                 other => panic!("unexpected feature key {other}"),
             };
-            assert_eq!(positional.get(index).unwrap(), ebo_binary::Scalar::Float(expected));
+            assert_eq!(
+                positional.get(index).unwrap(),
+                ebo_binary::Scalar::Float(expected)
+            );
         }
         // Separately document the existing unresolved owner reachability;
         // this test must not imply cache cleanup solves dynamic captures.
@@ -730,13 +786,24 @@ mod closed_view_diagnostics {
             tick(&mut engine);
             assert_eq!(engine.closed_views.len(), 1);
         }
-        let Value::Record(evidence) = engine.skill_call("proof", vec![tensor.clone()]).unwrap() else { panic!("expected evidence"); };
-        let Value::List(paths) = &evidence["paths"] else { panic!("expected paths"); };
-        let [Value::Traversal(path)] = paths.as_slice() else { panic!("expected one path"); };
+        let Value::Record(evidence) = engine.skill_call("proof", vec![tensor.clone()]).unwrap()
+        else {
+            panic!("expected evidence");
+        };
+        let Value::List(paths) = &evidence["paths"] else {
+            panic!("expected paths");
+        };
+        let [Value::Traversal(path)] = paths.as_slice() else {
+            panic!("expected one path");
+        };
         check_path(path, 23);
         assert_eq!(Rc::as_ptr(&path.view), origin.as_ptr());
         assert!(labeled.axes()[0].as_ref().unwrap().belongs_to(&path.view));
-        assert!(Value::Traversal(path.clone()).reach(&mut Vec::new()).is_none());
+        assert!(
+            Value::Traversal(path.clone())
+                .reach(&mut Vec::new())
+                .is_none()
+        );
         drop(evidence);
         row(&engine, &weak, "tensor", "provenance-verified", 16);
         assert!(origin.strong_count() > 1);
@@ -744,7 +811,13 @@ mod closed_view_diagnostics {
         tick(&mut engine);
         // Old dynamic block captures can still root this view; no claim of
         // collection and no mutation of that separate ownership mechanism.
-        row(&engine, &weak, "tensor", "separate-reachability-unresolved", 17);
+        row(
+            &engine,
+            &weak,
+            "tensor",
+            "separate-reachability-unresolved",
+            17,
+        );
         assert!(origin.strong_count() > 1);
         assert!(!engine.captures.is_empty());
     }
@@ -760,24 +833,52 @@ mod closed_view_diagnostics {
                 let data = graph(number);
                 let weak = Rc::downgrade(&data);
                 if failing {
-                    let failure = engine.skill_call("fail", vec![Value::Graph(data.clone())]).err().expect("deliberate failure");
+                    let failure = engine
+                        .skill_call("fail", vec![Value::Graph(data.clone())])
+                        .err()
+                        .expect("deliberate failure");
                     assert!(failure.message.contains("expected deliberate failure"));
                 } else {
-                    assert_eq!(integer(engine.skill_call("good", vec![Value::Graph(data.clone())]).unwrap()), number);
+                    assert_eq!(
+                        integer(
+                            engine
+                                .skill_call("good", vec![Value::Graph(data.clone())])
+                                .unwrap()
+                        ),
+                        number
+                    );
                 }
                 drop(data);
                 assert_eq!(engine.open_blocks, 0);
                 assert!(engine.active.is_empty());
                 let step = 2 * (number as usize - 1) + 1 + usize::from(failing);
                 assert_eq!(engine.closed_views.len(), 1);
-                row(&engine, &weak, "scope", if failing { "error" } else { "success" }, step);
+                row(
+                    &engine,
+                    &weak,
+                    "scope",
+                    if failing { "error" } else { "success" },
+                    step,
+                );
                 let observer = weak_view(&engine, &weak);
-                assert_eq!(engine.closed_views.get(&weak.as_ptr()).unwrap().test_closed_owner_counts(), [2,1,1]);
+                assert_eq!(
+                    engine
+                        .closed_views
+                        .get(&weak.as_ptr())
+                        .unwrap()
+                        .test_closed_owner_counts(),
+                    [2, 1, 1]
+                );
                 tick(&mut engine);
                 assert!(engine.closed_views.is_empty());
-                assert_eq!(weak.strong_count(),0);
-                assert_eq!(observer.strong_count(),0);
-                assert!(engine.captures.keys().all(|id| *id < engine.program.modules().len()));
+                assert_eq!(weak.strong_count(), 0);
+                assert_eq!(observer.strong_count(), 0);
+                assert!(
+                    engine
+                        .captures
+                        .keys()
+                        .all(|id| *id < engine.program.modules().len())
+                );
             }
         }
     }

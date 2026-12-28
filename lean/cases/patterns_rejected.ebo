@@ -1,0 +1,38 @@
+# Definite rejected keys preserve the witnesses that disprove membership.
+# The count is of distinct values, not of the alternative witnesses for each.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a { p b, c }. b p c. }.
+P = pattern(?x, ?y) { ?x p ?y. }.
+# --- Duplicating a witness preserves count and multiplicity separately.
+match(g, atLeast(P | P, 2, by: [?x], distinct: ?y)).
+# --- Project a rejected key; remove a rejection when a positive key settles it.
+Q = atLeast(P, 2, by: [?x], distinct: ?y).
+match(g, project(Q, ?x)).
+match(g, project(Q)).
+match(g, Q | project(P, ?x)).
+# --- Every alternative RHS witness excludes its corresponding key.
+s = snapshot(g, complete: true).
+match(s, P - (P | P)).
+match(s, project(P - P, ?x)).
+# --- A prior definite rejection stays explicit until a positive alternative.
+s = snapshot(g, complete: true).
+match(s, (P - P) - P).
+match(s, (P - P) | P).
+match(s, (P - P) & P).
+# --- A candidate pool makes absent groups and missing positive evidence explicit.
+h = graph { a { p b, c }. b p c. a: Candidate. b: Candidate. c: Candidate. }.
+Q = atLeast(P, 2, by: [?x], distinct: ?y).
+C = pattern(?x) { ?x: Candidate. }.
+D = pattern(?x) { ?x r ?v. }.
+match(h, Q & C).
+match(h, C & Q).
+match(h, C & D).
+match(h, D & C).
+# --- A single blank identity map must cover positive and rejected witnesses.
+h = graph { _:first { p b, c }. _:second p b. }.
+match(h, atLeast(P, 2, by: [?x], distinct: ?y)).
+# --- A literal spelling that looks like a blank node is still literal data.
+h = graph { a p "_:literal". b { p "x", "y" }. }.
+match(h, atLeast(P, 2, by: [?x], distinct: ?y)).

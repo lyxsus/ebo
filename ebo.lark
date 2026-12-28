@@ -50,8 +50,10 @@ pattern_triple: "<<(" (pattern_ref | BLANK) pattern_ref pattern_triple_object ")
 // Definitions reuse call syntax. The head check in grammar.py requires local
 // names for binders, including typed and curried parameters.
 definition: (ref | call) [":" expr] "=" expr
-?expr: NAME "=>" expr                        -> lambda_expr
+?expr: conditional
+     | NAME "=>" expr                        -> lambda_expr
      | arrow
+conditional: _IF arrow _THEN expr _COND_ELSE expr
 ?arrow: implication "->" arrow                -> arrow_type
       | implication
 ?implication: union "implies" implication     -> implies
@@ -112,6 +114,7 @@ block: "{" (declaration ".")* block_result? "}"
 block_result: expr
 graph_value_body: "{" ((fact | spread) ".")* "}"
 %declare _FOR _GUARD _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB _CHOICE _ELSE _WHEN _OTHERWISE
+%declare _IF _THEN _COND_ELSE
 
 // In an expression, braces construct a structural type. In an RDF object
 // position they construct a blank node. Group a compound field type with ().

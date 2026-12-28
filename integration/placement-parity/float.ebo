@@ -1,0 +1,5 @@
+...std::prelude.
+base = 0.5 * 0.5.
+left = base + 0.125.
+right = base * base.
+pub result = left + right.

@@ -165,6 +165,11 @@ class GrammarTests(unittest.TestCase):
             ("if { x => 1; else => 2 }", "choice"),
             ("if { x < 1 => y => y; ready => 2; else => else => 3; }", "choice"),
             ("if(x, 1, 2)", "call"),
+            ("if ready then 1 else 2", "conditional"),
+            ("if ready then if warm then left else middle else right", "conditional"),
+            ("if ready then 1 else if warm then 2 else 3", "conditional"),
+            ("if ready then x => x + 1 else y => y", "conditional"),
+            ("if ready then (1 + 2) else 3", "conditional"),
             ("when { x: 1; otherwise: 2; }", "guarded_choice"),
             ("when { x < 1: when { y: 2; otherwise: 3 }; otherwise: 4 }", "guarded_choice"),
             ("A -> B -> C", "arrow_type"),
@@ -175,6 +180,86 @@ class GrammarTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual(parse(source, "expression").children[0].data, root)
+
+    def test_contextual_conditional_keywords(self):
+        for source in (
+            "if = 1. then = if. else = then.",
+            "if(ready, then, else)",
+            "then + else",
+            "if { ready => then; else => else }",
+            "when { if: then; otherwise: else }",
+        ):
+            with self.subTest(source=source):
+                parse(source, "program" if "." in source else "expression")
+        for source in (
+            "if ready then 1",
+            "if ready else 2",
+            "if ready then else 2",
+            "if ready then 1 else",
+            "if ready then 1 else 2 else 3",
+            "if ready then (1 else 2",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "expression")
+
+    def test_parenthesized_conditional_disambiguation(self):
+        def shape(node):
+            if isinstance(node, str):
+                return str(node)
+            if node.data == "ref":
+                return str(node.children[0])
+            return (str(node.data), *map(shape, node.children))
+
+        for source, expected in (
+            ("if (a & b) then x else y",
+             ("conditional", ("grouped", ("intersection", "a", "b")), "x", "y")),
+            ("if ((a)) then x else y",
+             ("conditional", ("grouped", ("grouped", "a")), "x", "y")),
+            ("if(a,b,c)", ("call", "if", "a", "b", "c")),
+            ("if(if(a,then,else),b,c)",
+             ("call", "if", ("call", "if", "a", "then", "else"), "b", "c")),
+            ("if (a) then if (b) then if(c,d,e) else f else g",
+             ("conditional", ("grouped", "a"),
+              ("conditional", ("grouped", "b"), ("call", "if", "c", "d", "e"), "f"), "g")),
+            ("(if: if(a,b,c), then: if (a) then then else else, else: if)",
+             ("record", ("named_arg", "if", ("call", "if", "a", "b", "c")),
+              ("named_arg", "then", ("conditional", ("grouped", "a"), "then", "else")),
+              ("named_arg", "else", "if"))),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(shape(parse(source, "expression").children[0]), expected)
+
+        for source in (
+            "if (a) then x",
+            "if ((a) then x else y",
+            "if (a) then if (b) then x else y",
+            "(value: if (a) then x, else: y)",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "expression")
+
+    def test_conditional_precedence_and_right_association(self):
+        def shape(node):
+            if isinstance(node, str):
+                return str(node)
+            if node.data == "ref":
+                return str(node.children[0])
+            return (str(node.data), *map(shape, node.children))
+
+        def read(source):
+            return shape(parse(source, "expression").children[0])
+
+        self.assertEqual(
+            read("if test then yes else no"),
+            ("conditional", "test", "yes", "no"),
+        )
+        # A conditional is a full expression. Parentheses are needed to use
+        # it as a product operand, call argument, or postfix receiver.
+        for source in ("if a then b else c + d", "f(if a then b else c)", "(if a then b else c)(x)"):
+            parse(source, "expression")
+        for source in ("x + if a then b else c", "f(if a then b else c,)"):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "expression")
 
     def test_a_choice_needs_conditions_and_a_final_arm(self):
         for source in (

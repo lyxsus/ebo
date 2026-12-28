@@ -511,12 +511,18 @@ weights = solve((M @ ?w) == target).
 - In an expression a bare name refers to a definition, a parameter or an import.
   Write `::name` for an RDF term. Facts, patterns and types read a bare name as a
   term. An unbound name in an expression is error M003, with the closest spelling.
-- `when { test: value; otherwise: value; }` returns the value of the first
-  condition that holds. It takes one or more conditions and requires a final
-  `otherwise` arm. Unselected values and later conditions are not evaluated.
-  `if(test, yes, no)` covers a single test. The earlier arrow form
-  `if { test => value; else => value }` remains supported.
-  `&`, `|` and `!` combine tests, and skip a right side that cannot matter.
+- `if test then yes else no` chooses between two expressions. The condition is
+  evaluated first, then only the selected branch. Both branches are full
+  expressions, and conditionals associate to the right. Parenthesize a
+  conditional when using it as an arithmetic operand, call argument, index,
+  receiver, or condition of another conditional. A conditional cannot be used
+  as an unparenthesized lambda condition. For example,
+  `if ready then (if cached then local else remote) else wait` makes the nesting
+  explicit. `if(ready, yes, no)`, `when { test: value; otherwise: value; }`,
+  and the guarded-choice form `if { test => value; else => value }` remain
+  supported. `&`, `|` and `!` combine tests, and skip a right side that cannot
+  matter. The words `if`, `then`, and `else` remain ordinary identifiers outside
+  their contextual delimiter positions.
 - `?x` is a logical variable. `$t` captures a lexical value inside a pattern.
   A pattern signature lists its projected variables. Other witnesses stay local.
 - In an expression, a structural type uses `{ property: Type }`. The proposed
@@ -545,20 +551,22 @@ weights = solve((M @ ?w) == target).
 | `implies` | Right |
 | `->` | Function type, right |
 | `x => body` | One-argument lambda, right |
+| `if test then yes else no` | Conditional expression, right-associative; branches are full expressions |
 
 `+` also joins two strings: `"hello, " + name`. It does not turn a number
 into text; `format("layer ", n)` does.
 
 Write `(A & B) == A` for inclusion by intersection. `A & B == A` compares B
-with A first. Use `implies` for implication. `=>` begins the body of a lambda or the value of a
-case in `if { }`.
+with A first. Use `implies` for implication. `=>` begins a lambda body or a guarded-choice value. Conditional syntax uses
+contextual `if`, `then`, and `else` delimiters. Parentheses make nested conditions
+and use as an operand explicit.
 
 ### Lexical rules and limits
 
 Names use Unicode word characters and cannot begin with a decimal digit.
 The reserved unqualified words are `namespace`, `import`, `as`, `from`, `graph`,
 `pattern`, `in`, `implies`, `true` and `false`. Use a qualified name or an
-absolute IRI for other spellings. `pub`, `shape`, `if`, `else`, `when` and `otherwise` are contextual.
+absolute IRI for other spellings. `pub`, `shape`, `if`, `then`, `else`, `when` and `otherwise` are contextual.
 `#` starts a line comment outside tokens.
 Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`

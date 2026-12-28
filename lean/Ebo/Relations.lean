@@ -85,7 +85,7 @@ def supports (g : Graph) : Relationship → Option Supports
 
 def matching (g : Graph) (r : Relationship) : Reply :=
   match supports g.distinct r with
-  | some s => .value (.rows ⟨["?source", "?target"], s.pairs.map fun e => [e.1, e.2]⟩)
+  | some s => .value (.rows ⟨["?source", "?target"], s.pairs.map (fun e => [e.1, e.2]), [], .missing⟩)
   | none => .ask
 
 /-- A fresh closed starting path carries a single empty prefix. Longer

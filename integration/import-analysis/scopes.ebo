@@ -1,0 +1,8 @@
+# Preserve this comment and the one beside the opening.
+...std::collections. # imports
+get = 42.
+byParameter(count) = count.
+nested = { count = 7. count }.
+captured = { local = count([1, 2]). local }.
+qualified = std::collections::entries.
+alias = count.

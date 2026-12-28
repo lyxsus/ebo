@@ -1,0 +1,6 @@
+collections = std::collections.
+...std::json::{null}.
+initial = (revision: 8, selected: "item-17", message: null()).
+updated = collections::revise(initial, (revision: initial::revision + 1, message: "saved")).
+roundTrip = collections::fromEntries(collections::entries(updated)).
+result = (before: initial, after: roundTrip).

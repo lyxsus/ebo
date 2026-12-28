@@ -325,6 +325,37 @@ struct Index {
     ends: Short,
     postings: ByteStore,
 }
+// Across all immutable dictionaries, including snapshots pinned by readers.
+// Contention or exhausted space only changes the choice of search algorithm.
+const ROW_MASK: u32 = (1 << 20) - 1;
+const LOOKUP_BYTES: usize = 320 << 20;
+static USED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct SearchSlots(Vec<u32>);
+
+impl SearchSlots {
+    fn allocate(count: usize) -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let bytes = count.checked_mul(4)?;
+        USED.fetch_update(Relaxed, Relaxed, |old| {
+            old.checked_add(bytes).filter(|n| *n <= LOOKUP_BYTES)
+        })
+        .ok()?;
+        let mut slots = Vec::new();
+        if slots.try_reserve_exact(count).is_err() {
+            USED.fetch_sub(bytes, Relaxed);
+            return None;
+        }
+        slots.resize(count, 0);
+        Some(Self(slots))
+    }
+}
+impl Drop for SearchSlots {
+    fn drop(&mut self) {
+        USED.fetch_sub(self.0.len() * 4, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// One packed heap with what is known about it.
 pub struct Store {
     heap: ByteStore,
@@ -338,6 +369,8 @@ pub struct Store {
     /// The rows in text order, and where each row stands in it.
     sorted: Option<(Short, Short)>,
     index: Option<Index>,
+    search_slots: std::sync::OnceLock<Option<SearchSlots>>,
+    probes: std::sync::atomic::AtomicUsize,
 }
 impl Store {
     /// Read a store from its named columns.
@@ -409,6 +442,8 @@ impl Store {
             front,
             size,
             sorted,
+            search_slots: Default::default(),
+            probes: Default::default(),
             index,
         })
     }
@@ -522,8 +557,74 @@ impl Store {
         let (head, tail) = wanted.split_at(prefix.len().min(wanted.len()));
         Ok(prefix.cmp(head).then_with(|| rest.as_ref().cmp(tail)))
     }
+    // Compact open addressing for repeatedly searched heaps. The low
+    // 20 bits store the physical row plus one. A tag never proves equality.
+    fn search_hash(text: &str) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        h.finish() as usize
+    }
+
+    fn build_slots(&self) -> Option<SearchSlots> {
+        let mut index = SearchSlots::allocate((2 * self.size).next_power_of_two())?;
+        let slots = &mut index.0;
+        let mask = slots.len() - 1;
+        let order = self.sorted.as_ref().map(|(order, _)| order.view());
+        let mut previous = None;
+        for position in 0..self.size {
+            let row = order.map_or(position, |o| o.at(position) as usize);
+            let text = self.get(row).ok()?;
+            // Bare packed heaps can be unordered. Do not change binary-search
+            // semantics for those, invalid permutations, or duplicate keys.
+            if let Some(last) = previous
+                && last >= text
+            {
+                return None;
+            }
+            let h = Self::search_hash(&text);
+            previous = Some(text);
+            let tag = h as u32 & !ROW_MASK;
+            let mut i = h & mask;
+            while slots[i] != 0 {
+                i = (i + 1) & mask;
+            }
+            slots[i] = tag | (row as u32 + 1);
+        }
+        Some(index)
+    }
+
     /// The row of a text.
     pub fn find(&self, wanted: &str) -> Checked<Option<usize>> {
+        if (1..=524288).contains(&self.size)
+            && !self.front
+            && matches!(self.heap, ByteStore::Raw(_))
+            && (self.search_slots.get().is_some()
+                || self
+                    .probes
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    >= (self.size / 256).max(128))
+            && let Some(slots) = self.search_slots.get_or_init(|| self.build_slots())
+        {
+            let slots = &slots.0;
+            let h = Self::search_hash(wanted);
+            let mask = slots.len() - 1;
+            let mut i = h & mask;
+            while slots[i] != 0 {
+                let row = (slots[i] as usize & ROW_MASK as usize) - 1;
+                if (slots[i] ^ h as u32) & !ROW_MASK == 0
+                    && self.compare(row, wanted.as_bytes())? == Ordering::Equal
+                {
+                    return Ok(Some(row));
+                }
+                i = (i + 1) & mask;
+            }
+            return Ok(None);
+        }
+        self.binary_find(wanted)
+    }
+
+    fn binary_find(&self, wanted: &str) -> Checked<Option<usize>> {
         let order = self.sorted.as_ref().map(|(order, _)| order.view());
         let (mut low, mut high) = (0, self.len());
         while low < high {
@@ -1009,6 +1110,37 @@ mod tests {
     }
     fn cells(xs: impl IntoIterator<Item = i64>) -> Vec<[u8; 8]> {
         xs.into_iter().map(i64::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn indexed_find_matches_binary_rows_and_misses() {
+        for n in [1, 127, 512, 4096, 4097, 70001] {
+            let mut rows = (0..n)
+                .rev()
+                .map(|i| format!("I\u{1}urn:δοκιμή/{i}"))
+                .collect::<Vec<_>>();
+            let unordered = Store::of(&store(&rows)).unwrap();
+            for key in rows.iter().cycle().take(512) {
+                assert_eq!(unordered.find(key), unordered.binary_find(key));
+            }
+            rows.sort();
+            for duplicate in [false, true] {
+                if duplicate {
+                    rows.push(rows.last().unwrap().clone());
+                }
+                let heap = Store::of(&store(&rows)).unwrap();
+                for i in 0..(n + 512) {
+                    let key = format!("I\u{1}urn:δοκιμή/{}", (i * 73) % (n + 193));
+                    assert_eq!(heap.find(&key), heap.binary_find(&key));
+                }
+                for key in &rows {
+                    assert_eq!(heap.find(key), heap.binary_find(key));
+                }
+                if !duplicate {
+                    assert!(matches!(heap.search_slots.get(), Some(Some(_))));
+                }
+            }
+        }
     }
 
     #[test]

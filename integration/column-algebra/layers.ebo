@@ -1,0 +1,15 @@
+# Synthetic projection of chronological added/removed runs. The caller
+# supplies visibility after resolving tombstones. Empty runs keep their slot.
+columns = std::columns.
+...std::binary::prelude.
+ids = tensor("Int64", [7, 8, 7, 9, 11]).
+removed = tensor("Int64", [0, 1, 0, 1, 0]).
+visible = columns::combine("==", removed, 0).
+emptyRun = columns::series(0).
+kept = columns::select(ids, visible).
+reference = gather(ids, columns::whereTrue(visible)).
+truth = tensor("Int64", [1, -1, 0, 1, -1]).
+passed = columns::select(ids, columns::combine("==", truth, 1)).
+route = tensor("Int64", [2, 1, 0, 2]).
+result = [kept, reference, columns::select(emptyRun, emptyRun), passed,
+          columns::restore(kept, route), gather(reference, route)].

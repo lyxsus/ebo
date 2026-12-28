@@ -186,6 +186,8 @@ jobs:
           test -x target/debug/examples/kernel_cases
       - name: Compare Rust and Lean
         run: python3 lean/check.py
+      - name: Qualify rejected evidence comparison
+        run: python3 lean/rejection-controls.py
       - name: Compare the cases with Ebo
         id: cases
         run: python3 lean/programs.py --only cases

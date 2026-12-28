@@ -83,7 +83,8 @@ See [facts and graphs](data.html) for working records and both export formats.
 | `square(x: Int): Int = x * x.` | A function with parameter and result annotations. |
 | `by(n)(x) = x * n.` | Supply arguments in stages. |
 | `x => x + 1` | An unnamed function, also called a lambda. |
-| `if(ready, 1, 2)` | One condition and two values. |
+| `if ready then 1 else 2` | Choose one of two values lazily. |
+| `if(ready, 1, 2)` | Legacy call spelling for one condition and two values. |
 | `when { a: 1; b: 2; otherwise: 3; }` | The value of the first condition that holds. [See an example](#choose-between-several-cases). |
 | `pattern(?a) { ?a likes ?t. }` | Return a column named a. Keep the topic as a witness. |
 | `?x`, `$t` | Bind an unknown, or capture an outer value in a pattern. |
@@ -111,7 +112,7 @@ prices = [delivery(1200, false), delivery(5000, false), delivery(1200, true)].
 
 The prices are 450, 0 and 900. `|` between two conditions means *or*, `&` means *and*, and `!` means *not*. Like the choice itself, `|` and `&` skip the right side when the left side already decides. `&` binds tighter than `|`.
 
-With a single condition, `if(ready, 1, 2)` is shorter. Both forms can be used anywhere a value can. The earlier `if { condition => value; else => value }` spelling remains supported.
+`if test then yes else no` is the preferred conditional form. It evaluates the condition and only the selected branch. Branches are full expressions and conditionals associate to the right. Parenthesize a conditional when using it as an arithmetic operand, call argument, index, receiver, or condition of another conditional. For example, `if ready then (if cached then local else remote) else wait` spells out nested conditions. The legacy `if(ready, yes, no)` call and guarded-choice spelling `if { condition => value; else => value }` remain supported. The words `if`, `then`, and `else` remain ordinary identifiers outside their contextual delimiter positions.
 
 ## Bare names
 
@@ -144,6 +145,7 @@ From tightest to loosest, operators in the same row share precedence. Parenthesi
 | `implies` | implication, grouped to the right |
 | `->` | function type, grouped to the right |
 | `=>` | lambda body, or the value of a case in `if { }` |
+| `if … then … else …` | Conditional expression, right-associative. Parenthesize when used as an operand. |
 
 You cannot chain comparisons. Write both tests explicitly. The following leaves two possible integers.
 

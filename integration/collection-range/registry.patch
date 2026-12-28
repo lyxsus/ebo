@@ -1,0 +1,26 @@
+--- a/crates/ebo-modules/src/standard.rs
++++ b/crates/ebo-modules/src/standard.rs
+@@ -647,6 +647,9 @@
+     })
+ }
+ 
++// Re-export existing native identities before deriving each namespace's prelude.
++const ALIASES: &[(&str, &str)] = &[("collections", "arange")];
++
+ fn library() -> &'static Library {
+     static INDEX: OnceLock<Library> = OnceLock::new();
+     INDEX.get_or_init(|| {
+@@ -655,6 +658,13 @@
+         for &(group, names) in HOMES {
+             let ns = format!("std::{group}");
+             let mut exports: Members = declare(names).collect();
++            for &(target, id) in ALIASES {
++                if target == group {
++                    assert!(HOMES.iter().any(|(_, names)| names.contains(&id)));
++                    assert!(!exports.contains_key(label(id)));
++                    exports.extend(declare(&[id]));
++                }
++            }
+             let bundle = BUNDLES
+                 .iter()
+                 .find(|b| b.0 == group)

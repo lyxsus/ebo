@@ -1,0 +1,29 @@
+...std::prelude.
+...std::rdf::prelude.
+
+checked(x) = if(x == 0, 1 / 0 == 1, x > 0).
+
+laterAny = reduce(if(?p, true, true), p: false).
+laterAll = reduce(if(?p, false, false), p: true).
+laterOne = reduce(if(?p, false, true), p: true).
+twoOpen = reduce(
+    if(?p, if(?q, false, true), if(?q, true, false)),
+    p: false,
+    q: true
+).
+skipFailure = reduce(if(checked(?x), false, checked(0)), x: 1).
+
+pub test_resume() = laterAny & laterAll == false & laterOne == false & twoOpen & skipFailure == false.
+
+positive(x) = x > 0.
+
+hits(xs) = count([x for x in xs if positive(x)]).
+
+pub test_pure_counts() = hits([]) == 0 & hits([-1, 0]) == 0 & hits([0, 1]) == 1 & hits([1, 1]) == 2
+    & hits([1, 0, 1]) == 2.
+
+probe(x) = if(x == 0, load("forbidden.ttl") == load("forbidden.ttl"), x > 0).
+
+pending = if(probe(?slot), false, if(probe(0), false, true)).
+
+pub test_no_read() = reduce(pending, slot: 1) == false.

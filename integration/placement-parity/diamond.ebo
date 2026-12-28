@@ -1,0 +1,5 @@
+...std::prelude.
+base = 6 * 7.
+left = base + 2.
+right = base * base.
+pub result = (left: left, right: right, total: left + right).

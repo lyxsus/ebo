@@ -96,7 +96,10 @@ fn graph_terms<'a>(
 }
 
 fn triples(data: &Data, file: usize) -> Option<Input> {
-    let cost = data.dataset.triple_count().checked_add(data.dataset.named_graphs().len())?;
+    let cost = data
+        .dataset
+        .triple_count()
+        .checked_add(data.dataset.named_graphs().len())?;
     if cost > LIMIT {
         return None;
     }
@@ -112,7 +115,12 @@ fn triples(data: &Data, file: usize) -> Option<Input> {
         let rows = graph_terms(g, &mut seen, file)?;
         named.push(format!("({label}, {rows})"));
     }
-    Some(Input { default, named, cost, has_blanks: !seen.is_empty() })
+    Some(Input {
+        default,
+        named,
+        cost,
+        has_blanks: !seen.is_empty(),
+    })
 }
 
 // Bound both the amount read and the amount handed to the kernel.
@@ -264,11 +272,12 @@ fn subject_sites(program: &Program, root: &Path) -> String {
                     ann.kind() == Kind::Annotation
                         && ann.parent().is_some_and(|p| p.kind() == Kind::Output)
                 });
-            let subjects = node.kind() == Kind::Call && node.first_child().is_some_and(|head| {
-                head.kind() == Kind::Reference
-                    && (head.to_string().rsplit("::").next() == Some("subjects")
-                        || program.native(owner, &head).as_deref() == Some("subjects"))
-            });
+            let subjects = node.kind() == Kind::Call
+                && node.first_child().is_some_and(|head| {
+                    head.kind() == Kind::Reference
+                        && (head.to_string().rsplit("::").next() == Some("subjects")
+                            || program.native(owner, &head).as_deref() == Some("subjects"))
+                });
             if output || subjects {
                 let site = quoted(&module.source.site(node.text_range()));
                 rows.push(format!("({id}, {site})"));
@@ -278,7 +287,10 @@ fn subject_sites(program: &Program, root: &Path) -> String {
     if rows.is_empty() {
         String::new()
     } else {
-        format!("\ndef «subject source locations» : Ebo.SourceSites := [{}]\n", rows.join(", "))
+        format!(
+            "\ndef «subject source locations» : Ebo.SourceSites := [{}]\n",
+            rows.join(", ")
+        )
     }
 }
 

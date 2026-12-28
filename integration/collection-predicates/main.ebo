@@ -1,0 +1,52 @@
+...std::prelude.
+collections = std::collections.
+
+alwaysFalse(x) = false.
+
+alwaysTrue(x) = true.
+
+isTwo(x) = x == 2.
+
+isPositive(x) = x > 0.
+
+emptyAny = collections::any(alwaysFalse, []).
+emptyAll = collections::all(alwaysTrue, []).
+emptyOne = collections::one(alwaysFalse, []).
+shortAny = collections::any(isTwo, [1, 2, 3]).
+allTrue = collections::all(isPositive, [1, 2, 3]).
+singleMatch = collections::one(isTwo, [1, 2, 3]).
+twoMatches = collections::one(isPositive, [1, 2, 3]).
+
+checked(x) = if(x == 0, 1 / 0 == 1, x > 0).
+
+stopAny = collections::any(checked, [-1, 1, 0]).
+stopAll = collections::all(checked, [1, -1, 0]).
+stopOne = collections::one(checked, [1, -1, 1, 0]).
+noMatch = collections::one(checked, [-1, -2]).
+
+same(x) = x.
+
+laterAny = reduce(collections::any(same, [?p, true]), p: false).
+laterAll = reduce(collections::all(same, [?p, false]), p: true).
+laterOne = reduce(collections::one(same, [true, ?p]), p: true).
+twoOpen = reduce(collections::one(same, [?p, ?q, false]), p: false, q: true).
+skipFailure = reduce(collections::one(checked, [?x, 1, 0]), x: 1).
+
+pub test_empty() = emptyAny == false & emptyAll & emptyOne == false.
+
+pub test_counts() = shortAny & allTrue & singleMatch & twoMatches == false & noMatch == false.
+
+pub test_short_circuit() = stopAny & stopAll == false & stopOne == false.
+
+pub test_resume() = laterAny & laterAll == false & laterOne == false & twoOpen & skipFailure == false.
+
+# Only this comparison assumes a pure, total predicate over integers.
+agrees(xs) = {
+    hits = count([x for x in xs if isPositive(x)]).
+    collections::any(isPositive, xs) == (hits > 0) & collections::all(isPositive, xs) == (hits == count(xs))
+        & collections::one(isPositive, xs) == (hits == 1)
+}.
+
+pureParity = agrees([]) & agrees([-1, 0]) & agrees([0, 1]) & agrees([1, 1]) & agrees([1, 0, 1]).
+
+pub test_pure_parity() = pureParity.

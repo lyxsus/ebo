@@ -1,0 +1,59 @@
+...std::prelude.
+...std::json.
+{ get } = std::collections.
+schema = packages::schema.
+
+pub Outcome = (tag: String, reasons: List, rows: List).
+
+pub parameters = parseJson(
+    "{\"type\":\"object\",\"properties\":{\"tenant\":{\"type\":\"string\",\"minLength\":1},\"cursor\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"tenant\"],\"additionalProperties\":false}"
+).
+
+pub result = parseJson(
+    "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"balance\":{\"type\":\"number\",\"minimum\":0},\"label\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"id\",\"balance\"],\"additionalProperties\":false}"
+).
+
+# The closed revision requires a label, which may still be null.
+pub strictResult = (...result::{type, properties, additionalProperties}, required: ["id", "balance", "label"]).
+
+# Only the two local optional-field schemas enter this path.
+optionalProblems(contract, value) = {
+    unknown = schema::unsupported(schema::empty, contract).
+    if {
+        count(unknown) > 0 => unknown;
+        contract != parameters & contract != result => ["unsupported optional contract"];
+        else => schema::problems(schema::empty, contract, value)
+    }
+}.
+
+# Expose diagnostics for schema changes without allowing a caller to select
+# the schema used by the mapper.
+pub inspectOptional(contractText: String, body: String): List = optionalProblems(
+    parseJson(contractText), parseJson(body)
+).
+
+invalid(reasons) = (tag: "Invalid", reasons: reasons, rows: []).
+
+pub checkParameters(body: String): Outcome = {
+    value = parseJson(body).
+    reasons = optionalProblems(parameters, value).
+    if(count(reasons) > 0, invalid(reasons), (tag: "Valid", reasons: [], rows: [value]))
+}.
+
+# Keep the parsed value local. No public call accepts a validation receipt.
+readResult(body, strict) = {
+    value = parseJson(body).
+    reasons = if(strict, schema::validate(strictResult, value), optionalProblems(result, value)).
+    if {
+        count(reasons) > 0 => invalid(reasons);
+        value::id == "" => (tag: "Refused", reasons: ["empty account id"], rows: []);
+        else => (
+            tag: "Mapped",
+            reasons: [],
+            rows: [(id: value::id, amount: value::balance, label: get(value, "label"))]
+        )
+    }
+}.
+
+pub mapResult(body: String): Outcome = readResult(body, false).
+pub mapStrictResult(body: String): Outcome = readResult(body, true).

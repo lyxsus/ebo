@@ -1,0 +1,15 @@
+...std::prelude.
+...std::collections.
+
+ix(n) = std::nn::arange(n).
+has(xs, x) = x in xs.
+
+result = (
+    empty: ix(0),
+    three: ix(3),
+    duplicatePresent: has([2, 2, 4], 2),
+    absent: has([2, 2, 4], 3),
+    emptyMembership: has([], 2),
+    originalMembership: count([v for v in [2, 2, 4] if v == 2]) > 0,
+    exactlyOneUntouched: count([v for v in [2, 2, 4] if v == 2]) == 1
+).

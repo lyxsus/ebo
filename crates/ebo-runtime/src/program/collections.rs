@@ -345,6 +345,14 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 let Value::Record(fields) = fact else {
                     return Err(format!("fromTriples fact {index} must be a record"));
                 };
+                if let Some(extra) = fields
+                    .keys()
+                    .find(|key| !matches!(key.as_str(), "subject" | "predicate" | "object"))
+                {
+                    return Err(format!(
+                        "fromTriples fact {index} has unexpected field {extra}. Only subject, predicate and object belong in a default graph fact"
+                    ));
+                }
                 let field = |name: &str| {
                     fields
                         .get(name)

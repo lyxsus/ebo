@@ -1,0 +1,8 @@
+...std::prelude.
+...std::nn.
+...std::collections.
+
+pub nnRange = std::nn::arange(4).
+pub collectionRange = std::collections::arange(4).
+pub openedRange = arange(1, 8, 3).
+pub columnRange = std::columns::series(4).

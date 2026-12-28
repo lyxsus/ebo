@@ -35,54 +35,71 @@ fn invalid_and_oversize_inputs() {
             "object",
         ),
         ("[(subject: <urn:s>, predicate: <urn:p>)]", "missing object"),
-        ("[1 for i in std::nn::arange(16385)]", "fact budget"),
+        (
+            "[(subject: <urn:s>, predicate: <urn:p>, object: <urn:o>, graph: <urn:g>)]",
+            "unexpected field graph",
+        ),
+        (
+            "[(subject: <urn:s>, predicate: <urn:p>, object: <urn:o>, graphName: <urn:g>)]",
+            "unexpected field graphName",
+        ),
+        (
+            "[(subject: <urn:s>, predicate: <urn:p>, object: <urn:o>, source: 1)]",
+            "unexpected field source",
+        ),
     ] {
         let err = run(&format!("result = std::rdf::fromTriples({input})."))
             .err()
             .expect("invalid input");
         assert!(err.message.contains(expected), "{err:?}");
     }
-    let s = "x".repeat(4096);
-    let err=run(&format!(r#"row = std::rdf::triples(graph {{ <urn:s> <urn:p> "{s}". }})[0]. result = std::rdf::fromTriples([row for i in std::nn::arange(256)])."#)).err().unwrap();
-    assert!(err.message.contains("byte budget"), "{err:?}");
 }
 
-// Read only the two applications' actual formatting helpers and assemblers.
+// Both IRIs cost five bytes each. The literal costs its payload plus two quotes.
+// Duplicates must be charged before collapsing them into a single assertion.
 #[test]
-#[ignore = "requires sibling ebobo and eboscope checkouts"]
+fn inclusive_input_limits() {
+    let build = |rows: usize, payload: usize, tail: usize| {
+        let first = "x".repeat(payload);
+        let last = "x".repeat(tail);
+        run(&format!(
+            r#"
+            ...std::rdf::prelude.
+            row = triples(graph {{ <urn:s> <urn:p> "{first}". }})[0].
+            lastRow = triples(graph {{ <urn:s> <urn:p> "{last}". }})[0].
+            result = fromTriples(concat([row for i in std::nn::arange({rows})], [lastRow])).
+        "#
+        ))
+    };
+    // 16,384 x 64 bytes = 1 MiB. Cross each limit separately.
+    let Value::Graph(g) = build(16383, 52, 52).unwrap() else {
+        panic!()
+    };
+    assert_eq!(g.dataset.triple_count(), 1);
+    let err = build(16383, 52, 53).err().expect("one extra byte");
+    assert!(err.message.contains("byte budget"), "{err:?}");
+    let err = build(16384, 1, 1).err().expect("one extra row");
+    assert!(err.message.contains("fact budget"), "{err:?}");
+}
+
+#[test]
 fn application_parity() {
-    for (path, end, parts, facts) in [
+    for (path, legacy, parts, facts) in [
         (
             "ebobo/src/ebobo/research/active/graph.ebo",
-            "ix(size)",
+            include_str!("fixtures/from_triples/ebobo.ebo.inc"),
             r#"[str("A","label","Ada"),num("A","rank",7),link("A","next","B"),typ("A","Event")]"#,
             r#"<urn:ebobo:research:active:A> { <urn:ebobo:research:label> "Ada"; <urn:ebobo:research:rank> 7; <urn:ebobo:research:next> <urn:ebobo:research:active:B>; <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:ebobo:research:Event> }."#,
         ),
         (
             "eboscope/src/eboscope/blank-app-v1/compose.ebo",
-            "assemble(parts)",
+            include_str!("fixtures/from_triples/eboscope.ebo.inc"),
             r#"[literal("A","label","Ada"),natural("A","rank",7),link("A","next","B"),typed("A","Event"),boolean("A","active",true)]"#,
             r#"<urn:eboscope:ux:A> { <urn:eboscope:ux:label> "Ada"; <urn:eboscope:ux:rank> 7; <urn:eboscope:ux:next> <urn:eboscope:ux:B>; <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:eboscope:ux:Event>; <urn:eboscope:ux:active> true }."#,
         ),
     ] {
-        let src =
-            std::fs::read_to_string(format!("{}/../../../{path}", env!("CARGO_MANIFEST_DIR")))
-                .unwrap();
-        let helpers = src
-            .split_once(end)
-            .unwrap()
-            .0
-            .replace("kernel = src::\"kernel.ebo\".", "");
-        let assembly = src
-            .split_once("assemble(parts) = {")
-            .unwrap()
-            .1
-            .split_once("\n}.")
-            .unwrap()
-            .0;
-        let code = format!(
-            "{helpers}\nassemble(parts) = {{{assembly}\n}}. partsInput = {parts}. typedInput = triples(graph {{ {facts} }})."
-        );
+        let code =
+            format!("{legacy}\npartsInput = {parts}. typedInput = triples(graph {{ {facts} }}).");
         let mut times = [vec![], vec![]];
         for i in 0..5 {
             let p=Program::link(Source::new("fixture.ebo",format!("{code} oldGraph = assemble(partsInput). newGraph = std::rdf::fromTriples(typedInput).")),|_,path|panic!("{path}")).unwrap();

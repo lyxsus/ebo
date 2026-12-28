@@ -403,7 +403,11 @@ impl Engine<'_> {
             let has: Vec<_> = fields.into_iter().map(|(k, _)| k.as_str()).collect();
             let message = format!(
                 "missing field {name}: the record has {}",
-                if has.is_empty() { "no fields".into() } else { has.join(", ") }
+                if has.is_empty() {
+                    "no fields".into()
+                } else {
+                    has.join(", ")
+                }
             );
             return Err(self.error(env, node, "M003", message));
         }

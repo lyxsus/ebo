@@ -243,7 +243,7 @@ def verify (w : Rdf.PositiveWatch) : Reply :=
     | none => .ask
     | some () =>
       let expected := w.plan.rows g
-      let grouped := Rdf.Rows.project w.groups ⟨expected.columns, expected.keys⟩
+      let grouped := Rdf.Rows.project w.groups ⟨expected.columns, expected.keys, [], .missing⟩
       let counts := grouped.keys.map fun k =>
         (k, (grouped.bag.filter fun j => decide (j = k)).length)
       if expected.columns = w.rows.columns ∧ expected.keys = w.rows.keys ∧

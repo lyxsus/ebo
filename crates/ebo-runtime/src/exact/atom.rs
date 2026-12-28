@@ -219,7 +219,9 @@ impl Atom {
             } else {
                 ""
             };
-            Err(invalid(format!("expected an exact rational, got {kind}{hint}")))
+            Err(invalid(format!(
+                "expected an exact rational, got {kind}{hint}"
+            )))
         }
     }
     pub(crate) fn index(&self) -> Result<usize> {

@@ -50,7 +50,11 @@ pub(super) fn request(args: &[Value]) -> Result<Value, String> {
     let request = Request {
         method: text(method)?,
         url: text(url)?,
-        headers: headers.to_vec().iter().map(pair).collect::<Result<_, _>>()?,
+        headers: headers
+            .to_vec()
+            .iter()
+            .map(pair)
+            .collect::<Result<_, _>>()?,
         body: match body {
             Value::String(s) => s.as_bytes().to_vec(),
             Value::Bytes(b) => b.as_slice().to_vec(),
@@ -65,11 +69,18 @@ pub(super) fn request(args: &[Value]) -> Result<Value, String> {
         .headers
         .into_iter()
         .map(|(name, value)| {
-            Value::List([Value::String(name.into()), Value::String(value.into())].into_iter().collect())
+            Value::List(
+                [Value::String(name.into()), Value::String(value.into())]
+                    .into_iter()
+                    .collect(),
+            )
         })
         .collect();
     Ok(Value::Record(Fields::few([
-        ("body", Value::Bytes(ebo_binary::Bytes::from(response.body).into())),
+        (
+            "body",
+            Value::Bytes(ebo_binary::Bytes::from(response.body).into()),
+        ),
         ("headers", Value::List(headers.into_iter().collect())),
         ("status", Value::Integer(response.status.into())),
     ])))

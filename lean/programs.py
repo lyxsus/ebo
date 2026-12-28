@@ -97,7 +97,55 @@ def terms(value):
     return re.findall(r"_:[0-9A-Za-z_]+", value) if isinstance(value, str) else []
 
 
-def matching(ours, theirs, names):
+def blank_parts(value, rdf_only=False):
+    """Split around blank terms, without treating RDF literal text as identity."""
+    if not rdf_only:
+        return re.split(r"_:[0-9A-Za-z_]+", value), terms(value)
+    if re.fullmatch(r"_:[0-9A-Za-z_]+", value):
+        return ["", ""], [value]
+    if not value.startswith("<<("):
+        return [value], []
+    # In a quoted triple, only blank tokens outside literals and IRIs can
+    # participate in renaming. Keep escaped quote characters in their literal.
+    spans = []
+    i, quote, iri = 0, False, False
+    while i < len(value):
+        char = value[i]
+        if quote:
+            if char == "\\":
+                i += 2
+                continue
+            if char == '"':
+                quote = False
+        elif iri:
+            if char == ">":
+                iri = False
+        elif value.startswith("<<(", i):
+            i += 3
+            continue
+        elif char == '"':
+            quote = True
+        elif char == "<":
+            iri = True
+        elif char == "_" and (i == 0 or value[i - 1].isspace() or value[i - 1] == "("):
+            match = re.match(r"_:[0-9A-Za-z_]+", value[i:])
+            if match:
+                end = i + len(match[0])
+                if end == len(value) or value[end].isspace() or value[end] == ")":
+                    spans.append((i, end))
+                    i = end
+                    continue
+        i += 1
+    parts, names, end = [], [], 0
+    for start, stop in spans:
+        parts.append(value[end:start])
+        names.append(value[start:stop])
+        end = stop
+    parts.append(value[end:])
+    return parts, names
+
+
+def matching(ours, theirs, names, rdf_only=False):
     """Whether two sets of rows are equal up to the names of blank nodes."""
     if len(ours) != len(theirs):
         return False
@@ -112,10 +160,9 @@ def matching(ours, theirs, names):
                 if a != b:
                     return None
                 continue
-            old, new = terms(a), terms(b)
-            if len(old) != len(new) or re.split(r"_:[0-9A-Za-z_]+", a) != re.split(
-                r"_:[0-9A-Za-z_]+", b
-            ):
+            old_parts, old = blank_parts(a, rdf_only)
+            new_parts, new = blank_parts(b, rdf_only)
+            if len(old) != len(new) or old_parts != new_parts:
                 return None
             for x, y in zip(old, new):
                 if x not in names and y not in taken:
@@ -131,8 +178,220 @@ def matching(ours, theirs, names):
     ]
     at = min(range(len(ours)), key=lambda i: len(options[i]))
     rest = ours[:at] + ours[at + 1 :]
-    return any(matching(rest, theirs[:i] + theirs[i + 1 :], n) for i, n in options[at])
+    return any(matching(rest, theirs[:i] + theirs[i + 1 :], n, rdf_only) for i, n in options[at])
 
+
+
+def witness_projection(proof, columns):
+    """Project a native proof onto its public columns, retaining multiplicity.
+
+    Native bodies keep private bindings, paths, source sites and full derivation
+    traces. Validate those structures and the trace roots before comparing the
+    public witness keys that Lean actually models. An unsupported proof shape
+    or ambiguous projected binding is a mismatch, not omitted evidence.
+    """
+    values = {column: set() for column in columns}
+
+    def triple(row):
+        return isinstance(row, list) and len(row) == 3 and all(isinstance(x, str) for x in row)
+
+    def body(step):
+        bindings = step.get("bindings")
+        paths = step.get("paths")
+        origins = step.get("origins")
+        traces = step.get("derivations")
+        if not isinstance(bindings, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in bindings.items()
+        ):
+            return False
+        if not isinstance(paths, list) or not all(
+            isinstance(path, list) and all(map(triple, path)) for path in paths
+        ):
+            return False
+        if not isinstance(origins, list) or len(origins) != len(paths) or not all(
+            isinstance(items, list) and all(
+                isinstance(item, dict) and isinstance(item.get("events"), list)
+                and isinstance(item.get("ranges"), list) for item in items
+            ) for items in origins
+        ):
+            return False
+        if not isinstance(traces, list) or not all(
+            isinstance(step.get(k), str) and step[k] for k in ("site", "snapshot")
+        ) or not all(isinstance(step.get(k), list) for k in ("checks", "unproven")):
+            return False
+        root_facts = set()
+        for trace in traces:
+            if (
+                not isinstance(trace, dict)
+                or not isinstance(trace.get("roots"), list)
+                or not isinstance(trace.get("steps"), list)
+            ):
+                return False
+            known = {}
+            for fact in trace["steps"]:
+                if not isinstance(fact, dict) or type(fact.get("id")) is not int or not triple(fact.get("triple")):
+                    return False
+                if fact["id"] in known or not isinstance(fact.get("rule"), str):
+                    return False
+                if fact["rule"] == "asserted":
+                    sources = fact.get("origins")
+                    if not isinstance(sources, list) or not all(
+                        isinstance(source, dict) and isinstance(source.get("source"), str)
+                        and source["source"] and isinstance(source.get("events"), list)
+                        and isinstance(source.get("ranges"), list) for source in sources
+                    ):
+                        return False
+                known[fact["id"]] = tuple(fact["triple"])
+            if not all(type(root) is int and root in known for root in trace["roots"]):
+                return False
+            root_facts.update(known[root] for root in trace["roots"])
+            for fact in trace["steps"]:
+                if "premises" in fact and (
+                    not isinstance(fact["premises"], list)
+                    or not all(type(root) is int and root in known for root in fact["premises"])
+                ):
+                    return False
+        edges = {tuple(edge) for path in paths for edge in path}
+        if not edges <= root_facts or not set(bindings.values()) <= {term for edge in edges for term in edge}:
+            return False
+        for column in values.keys() & bindings.keys():
+            values[column].add(bindings[column])
+        return True
+
+    def visit(steps):
+        if not isinstance(steps, list):
+            return False
+        for step in steps:
+            if not isinstance(step, dict):
+                return False
+            kind = step.get("kind")
+            if kind == "body":
+                if not body(step):
+                    return False
+            elif kind == "atLeast":
+                groups = step.get("groups")
+                required = step.get("required")
+                if not isinstance(groups, list) or type(required) is not int or not 0 < required <= len(groups):
+                    return False
+                if step.get("count") != len(groups):
+                    return False
+                for group in groups:
+                    if not isinstance(group, dict) or not isinstance(group.get("value"), str):
+                        return False
+                    witnesses = group.get("witnesses")
+                    if not isinstance(witnesses, list) or not witnesses or not all(map(visit, witnesses)):
+                        return False
+            elif kind == "absent":
+                if not isinstance(step.get("pattern"), str) or not isinstance(step.get("complete"), list):
+                    return False
+            else:
+                return False
+        return True
+
+    if not visit(proof) or any(len(v) != 1 for v in values.values()):
+        return None
+    return [next(iter(values[column])) for column in columns]
+
+
+def rejection_rows(ours, theirs):
+    """Flatten a matching pair of definite reasons into tagged semantic rows.
+
+    Source-local labels are not reproduced by Lean; the native proof is checked
+    above and remains available unaltered. Public witness tuples are compared
+    together with all accepted/rejected keys using a single blank-node mapping.
+    """
+    if not matching([ours["key"]], [theirs["key"]], {}, rdf_only=True):
+        return None
+    a, b = ours["reason"], theirs["reason"]
+    kind = a["kind"]
+    if b.get("kind") != kind:
+        return None
+    left = ["rejected", len(ours["key"]), *ours["key"], kind]
+    right = ["rejected", len(theirs["key"]), *theirs["key"], kind]
+    if kind == "missing_positive_evidence":
+        return [([left], [right])] if a == b == {"kind": kind} else None
+    columns = a["columns"]
+    ls, rs = [left + [*columns]], [right + [*columns]]
+
+    def witnesses(projected, proofs, prefix_a, prefix_b):
+        if not isinstance(proofs, list) or not proofs or len(projected) != len(proofs):
+            return None
+        found = [witness_projection(proof, columns) for proof in proofs]
+        if any(key is None for key in found):
+            return None
+        return (
+            [prefix_a + ["witness", *key] for key in projected],
+            [prefix_b + ["witness", *key] for key in found],
+        )
+
+    if kind == "excluded":
+        if not isinstance(b.get("pattern"), str) or not b["pattern"]:
+            return None
+        rows = witnesses(a["witnesses"], b.get("witnesses"), left, right)
+        return [(ls + rows[0], rs + rows[1])] if rows else None
+    if kind != "insufficient_count":
+        return None
+    if any(a[k] != b.get(k) for k in ("column", "required", "count")):
+        return None
+    ag, bg = a["groups"], b.get("groups")
+    if (
+        not isinstance(bg, list) or len(ag) != len(bg)
+        or len(bg) != a["count"] or not a["count"] < a["required"]
+        or len({group.get("value") for group in bg}) != len(bg)
+    ):
+        return None
+
+    # A group value can itself be a blank term. Pair groups without discarding
+    # value/witness correlation, then check the shared bijection at the end.
+    def pair_groups(i, available, previous_l, previous_r):
+        if i == len(ag):
+            yield previous_l, previous_r
+            return
+        first = ag[i]
+        for j, second in enumerate(available):
+            if not isinstance(second, dict) or "value" not in second:
+                continue
+            if not matching([[first["value"]]], [[second["value"]]], {}, rdf_only=True):
+                continue
+            ga, gb = left + ["group", first["value"]], right + ["group", second["value"]]
+            rows = witnesses(first["witnesses"], second.get("witnesses"), ga, gb)
+            if rows:
+                yield from pair_groups(
+                    i + 1, available[:j] + available[j + 1:],
+                    previous_l + [ga] + rows[0], previous_r + [gb] + rows[1]
+                )
+
+    ls[0] += [a["column"], a["required"], a["count"]]
+    rs[0] += [b["column"], b["required"], b["count"]]
+    return [(ls + l, rs + r) for l, r in pair_groups(0, bg, [], [])]
+
+
+def same_rejections(expected, answer):
+    """Compare every definite rejection and positive key under one bijection."""
+    ours, theirs = answer.get("rejected", []), expected.get("rejected", [])
+    if not isinstance(ours, list) or not isinstance(theirs, list) or len(ours) != len(theirs):
+        return False
+    if not ours:
+        return matching(answer["keys"], expected["keys"], {})
+    left = [["accepted", *key] for key in answer["keys"]]
+    right = [["accepted", *key] for key in expected["keys"]]
+
+    def compare(i, available, ls, rs):
+        if i == len(ours):
+            return matching(ls, rs, {}, rdf_only=True)
+        for j, row in enumerate(available):
+            try:
+                candidates = rejection_rows(ours[i], row)
+                if candidates and any(
+                    compare(i + 1, available[:j] + available[j + 1:], ls + a, rs + b)
+                    for a, b in candidates
+                ):
+                    return True
+            except (KeyError, TypeError, ValueError):
+                continue
+        return False
+
+    return compare(0, theirs, left, right)
 
 def bits(value):
     """A finite number with its sign, so that the two zeros differ."""
@@ -208,8 +467,7 @@ def same(expected, answer, source=None):
                 and expected["columns"] == answer["columns"]
                 and expected["witness_count"] == answer["witness_count"]
                 and expected.get("unproven", []) == answer.get("unproven", [])
-                and expected.get("rejected", []) == []
-                and matching(answer["keys"], expected["keys"], {})
+                and same_rejections(expected, answer)
             )
         if kind == "graph" and answer.keys() in (
             {"kind", "triples", "blank_nodes"}, {"kind", "triples", "blank_nodes", "facts"}

@@ -25,8 +25,9 @@ property ::= subject " " object (", " object)*
 subject ::= name | path | iri
 object ::= subject | string | "-"? number | boolean
 
-# An expression. A lambda may only start one.
-expr ::= name sp "=>" sp expr | or
+# An expression. Conditionals are an expression-level form. This grammar uses
+# spaces as conservative token boundaries around contextual delimiters.
+expr ::= name sp "=>" sp expr | conditional | or
 or ::= and (sp "|" sp and)*
 and ::= comparison (sp "&" sp comparison)*
 comparison ::= range (sp compare sp range)?
@@ -40,9 +41,9 @@ postfix ::= atom suffix*
 suffix ::= "(" (argument (", " argument)*)? ")" | "[" expr (", " expr)* "]" | "?[" expr "]" | "::" name
 argument ::= name ": " expr | "..." expr | expr
 
-atom ::= name | path | iri | string | number | boolean | group | record | list | block | choice | pattern | graph | conditional
+atom ::= name | path | iri | string | number | boolean | group | record | list | block | choice | pattern | graph
 graph ::= "graph {" ws (fact ".\n" ws)* "}"
-conditional ::= "if(" expr ", " expr ", " expr ")"
+conditional ::= "if" sp or sp "then" sp expr sp "else" sp expr | "if(" expr ", " expr ", " expr ")"
 choice ::= "if {" ws arm (ws arm)* ws "else" sp "=>" sp expr ";"? ws "}"
 arm ::= or sp "=>" sp expr ";"
 group ::= "()" | "(" expr ")" | "(" expr "," (" " expr ("," " " expr)*)? ")"
@@ -72,7 +73,7 @@ name-as ::= [a-zA-Z_0-9] name-rest*
 name-e ::= [a-km-zA-Z_0-9] name-rest* | "l" name-el | ""
 name-el ::= [a-rt-zA-Z_0-9] name-rest* | "s" name-els | ""
 name-els ::= [a-df-zA-Z_0-9] name-rest* | "e" name-else | ""
-name-else ::= [a-zA-Z_0-9] name-rest*
+name-else ::= [a-zA-Z_0-9] name-rest* | ""
 name-f ::= [b-npqs-zA-Z_0-9] name-rest* | "a" name-fa | "o" name-fo | "r" name-fr | ""
 name-fa ::= [a-km-zA-Z_0-9] name-rest* | "l" name-fal | ""
 name-fal ::= [a-rt-zA-Z_0-9] name-rest* | "s" name-fals | ""
@@ -89,7 +90,7 @@ name-gra ::= [a-oq-zA-Z_0-9] name-rest* | "p" name-grap | ""
 name-grap ::= [a-gi-zA-Z_0-9] name-rest* | "h" name-graph | ""
 name-graph ::= [a-zA-Z_0-9] name-rest*
 name-i ::= [a-eg-lo-zA-Z_0-9] name-rest* | "f" name-if | "m" name-im | "n" name-in | ""
-name-if ::= [a-zA-Z_0-9] name-rest*
+name-if ::= [a-zA-Z_0-9] name-rest* | ""
 name-im ::= [a-oq-zA-Z_0-9] name-rest* | "p" name-imp | ""
 name-imp ::= [a-kmnp-zA-Z_0-9] name-rest* | "l" name-impl | "o" name-impo | ""
 name-impl ::= [a-hj-zA-Z_0-9] name-rest* | "i" name-impli | ""

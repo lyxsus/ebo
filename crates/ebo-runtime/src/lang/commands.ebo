@@ -343,6 +343,18 @@ COMMANDS = [
         options: []
     ),
     (
+        path: "app terminal",
+        usage: "FILE [ENTRY] | --connect PORT",
+        about: "Run an interactive Ebo terminal projection",
+        options: []
+    ),
+    (
+        path: "app surface",
+        usage: "FILE PORT ASSETS",
+        about: "Serve shared Ebo projections on loopback",
+        options: []
+    ),
+    (
         path: "app serve",
         usage: "FILE DIR PORT [--users FILE]",
         about: "Serve an application over HTTP",

@@ -144,7 +144,15 @@ pub(super) fn serialize(value: &Value) -> Result<String> {
 }
 
 fn quote(text: &str, out: &mut String) {
-    out.push_str(&serde_json::Value::from(text).to_string());
+    // Most record keys and identifiers need no JSON escapes. Write those
+    // directly and keep serde_json as the authority for escaped strings.
+    if text.bytes().any(|b| b < 32 || b == b'"' || b == b'\\') {
+        out.push_str(&serde_json::to_string(text).expect("string serialization"));
+    } else {
+        out.push('"');
+        out.push_str(text);
+        out.push('"');
+    }
 }
 
 fn write(value: &Value, out: &mut String) -> Result<()> {
@@ -216,4 +224,22 @@ fn digits(n: &Number) -> Result<String> {
     let (whole, part) = text.split_at(text.len() - places);
     let sign = if n.is_negative() { "-" } else { "" };
     Ok(format!("{sign}{whole}.{part}"))
+}
+
+#[cfg(test)]
+mod quote_tests {
+    #[test]
+    fn exact_escaping_when_appending() {
+        for text in ["", "urn:test:abc", "λ東京", "\u{2028}", "x\ny", "\\", "\""] {
+            let mut out = String::from("[");
+            super::quote(text, &mut out);
+            assert_eq!(out, format!("[{}", serde_json::to_string(text).unwrap()));
+        }
+        for byte in 0..=127u8 {
+            let s = char::from(byte).to_string();
+            let mut out = String::new();
+            super::quote(&s, &mut out);
+            assert_eq!(out, serde_json::to_string(&s).unwrap());
+        }
+    }
 }

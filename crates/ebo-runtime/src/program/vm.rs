@@ -93,8 +93,15 @@ fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
             }
         }
         Kind::Choice => {
-            let parts = node.children().collect::<Vec<_>>();
-            compile_branch(p, module, &node, &parts, code)
+            let mut children = node.children();
+            if let (Some(condition), Some(yes), Some(no)) =
+                (children.next(), children.next(), children.next())
+                && children.next().is_none()
+            {
+                compile_branch(p, module, &node, &[condition, yes, no], code)
+            } else {
+                code.push(Code::Eval(node))
+            }
         }
         Kind::Binary => {
             let op = node
@@ -217,7 +224,28 @@ impl Engine<'_> {
                     Value::Bool(false) => pc = *dest,
                     Value::Bool(true) => (),
                     other => {
-                        let parts = n.children().skip(1).collect::<Vec<_>>();
+                        let mut children = n.children();
+                        if matches!(n.kind(), Kind::Call) {
+                            children.next();
+                        }
+                        let Some(condition) = children.next() else {
+                            return Err(self.error(env, n, "K001", "expected a condition"));
+                        };
+                        let Some(yes) = children.next() else {
+                            return Err(self.error(env, n, "K001", "expected a true branch"));
+                        };
+                        let Some(no) = children.next() else {
+                            return Err(self.error(env, n, "K001", "expected a false branch"));
+                        };
+                        if children.next().is_some() {
+                            return Err(self.error(
+                                env,
+                                n,
+                                "K001",
+                                "expected exactly three conditional arguments",
+                            ));
+                        }
+                        let parts = [condition, yes, no];
                         let Code::Jump(end) = code[dest - 1] else {
                             unreachable!()
                         };
@@ -229,6 +257,82 @@ impl Engine<'_> {
             self.vm.as_mut().unwrap().allocated +=
                 (stack.capacity() - capacity) * size_of::<Value>();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ebo_modules::{Program, Source};
+
+    fn evaluate(source: &str, name: &str) -> Result<Value> {
+        let program = Program::link(Source::new("conditional-vm.ebo", source), |_, path| {
+            Err(format!("unexpected host read {path}"))
+        })
+        .unwrap();
+        let mut deny = |_: &str, _: &str| Err("unexpected host read".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.vm = Some(Vm {
+            steps: true,
+            ..Vm::default()
+        });
+        engine.select(name)
+    }
+
+    #[test]
+    fn conditional_vm_choice_uses_its_first_child_as_condition() {
+        let value = evaluate("answer = when { true: 17; otherwise: 1 / 0; }.", "answer").unwrap();
+        assert!(matches!(value, Value::Integer(17)));
+    }
+
+    #[test]
+    fn conditional_vm_inline_guarded_choice_executes_branch_instruction() {
+        let program = Program::link(
+            Source::new(
+                "conditional-vm-inline.ebo",
+                "answer = if true then 17 else 1 / 0.",
+            ),
+            |_, path| Err(format!("unexpected host read {path}")),
+        )
+        .unwrap();
+        let mut deny = |_: &str, _: &str| Err("unexpected host read".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.vm = Some(Vm {
+            steps: true,
+            ..Vm::default()
+        });
+        let value = engine.select("answer").unwrap();
+        assert!(matches!(value, Value::Integer(17)));
+        assert!(engine.vm.as_ref().unwrap().counts.contains_key("branch"));
+    }
+
+    #[test]
+    fn conditional_vm_selected_branch_propagates_its_error() {
+        let error = match evaluate("answer = when { true: 1 / 0; otherwise: 29; }.", "answer") {
+            Err(error) => error,
+            Ok(_) => panic!("expected selected branch to fail"),
+        };
+        assert_eq!(error.code, "K002");
+    }
+
+    #[test]
+    fn conditional_vm_symbolic_choice_reduces_both_branches() {
+        let value = evaluate(
+            "answer = reduce(when { ?flag: 17; otherwise: 29; }, flag:true).",
+            "answer",
+        )
+        .unwrap();
+        assert!(matches!(value, Value::Integer(17)));
+    }
+
+    #[test]
+    fn conditional_vm_rejects_non_boolean_choice_condition() {
+        let error = match evaluate("answer = when { 7: 17; otherwise: 29; }.", "answer") {
+            Err(error) => error,
+            Ok(_) => panic!("expected non-Boolean condition to fail"),
+        };
+        assert_eq!(error.code, "K001");
+        assert!(error.message.contains("condition"));
     }
 }
 pub fn execute(

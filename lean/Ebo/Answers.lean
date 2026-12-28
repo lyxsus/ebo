@@ -36,6 +36,8 @@ deriving instance ToExpr for Rdf.Atom
 deriving instance ToExpr for Rdf.Pattern
 deriving instance ToExpr for Rdf.Plan
 deriving instance ToExpr for Rdf.Coverage
+deriving instance ToExpr for Rdf.RowReason
+deriving instance ToExpr for Rdf.RejectedRow
 deriving instance ToExpr for Rdf.Rows
 deriving instance ToExpr for Rdf.WatchWitness
 deriving instance ToExpr for Rdf.WatchDelta
@@ -163,6 +165,22 @@ where
 def Rdf.Term.shown : Rdf.Term → String
   | .iri s => s
   | t => t.text
+
+/-- A kernel-checked public witness projection, not a fabricated runtime trace. -/
+def Rdf.RowReason.json : Rdf.RowReason → Json
+  | .missing => Json.mkObj [("kind", "missing_positive_evidence")]
+  | .insufficient columns column required groups =>
+    Json.mkObj [("kind", "insufficient_count"), ("columns", toJson columns),
+      ("column", column), ("required", required), ("count", groups.length),
+      ("groups", toJson (groups.map fun (term, witnesses) =>
+        Json.mkObj [("value", term.shown),
+          ("witnesses", toJson (witnesses.map (·.map Rdf.Term.shown)))]))]
+  | .excluded columns witnesses =>
+    Json.mkObj [("kind", "excluded"), ("columns", toJson columns),
+      ("witnesses", toJson (witnesses.map (·.map Rdf.Term.shown)))]
+
+def Rdf.RejectedRow.json (row : Rdf.RejectedRow) : Json :=
+  Json.mkObj [("key", toJson (row.key.map Rdf.Term.shown)), ("reason", row.reason.json)]
 
 /-- A floating point number by its parts, since its decimal digits are not part of
 the definitions. -/
@@ -403,7 +421,8 @@ partial def Value.render (sites : SourceSites) : Value → Json
     (render sites (.rows r)).mergeObj (Json.mkObj [("unproven", Json.arr unmet.toArray)])
   | .pattern p | .promised p _ _ => Json.mkObj [("kind", "pattern"), ("columns", toJson p.columns)]
   | .rows r => Json.mkObj [("kind", "rows"), ("columns", toJson r.columns),
-      ("keys", toJson (r.keys.map (·.map (·.shown)))), ("witness_count", r.bag.length)]
+      ("keys", toJson (r.keys.map (·.map (·.shown)))), ("witness_count", r.bag.length),
+      ("rejected", toJson (r.rejected.map Rdf.RejectedRow.json))]
   | .clause c => c.json
   | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
   | .watch w => w.json
