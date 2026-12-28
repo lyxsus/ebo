@@ -73,6 +73,23 @@ pub struct BatchResult {
     pub timings: Timings,
 }
 
+/// Select the scope of exhaustive host rescoring on an uncertain boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    AmbiguousOnly,
+    WholeBatch,
+}
+
+#[derive(Debug)]
+pub struct RecoveredBatch {
+    pub batch: BatchResult,
+    /// Bit i refers to input i, including repeated IDs.
+    pub ambiguous_mask: u32,
+    pub rescanned_mask: u32,
+    /// Included in batch.timings.rerank and end_to_end.
+    pub rescan_time: Duration,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fallback {
     Unavailable,
@@ -319,6 +336,30 @@ impl Resident {
         queries: &[Query<'_>],
         cancelled: impl Fn() -> bool,
     ) -> Result<BatchResult, Error> {
+        self.run_batch(queries, None, &cancelled).map(|r| r.batch)
+    }
+
+    /// Recover ambiguous ranks using the resident f64 unit vectors computed
+    /// before narrowing for Metal. Upload precision and device failures remain
+    /// errors. Admission includes a possible exhaustive scan of every lane.
+    pub fn search_batch_recover(
+        &self,
+        queries: &[Query<'_>],
+        recovery: Recovery,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<RecoveredBatch, Error> {
+        self.run_batch(queries, Some(recovery), &cancelled)
+    }
+
+    fn run_batch(
+        &self,
+        queries: &[Query<'_>],
+        recovery: Option<Recovery>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<RecoveredBatch, Error> {
+        let mut ambiguous_mask = 0_u32;
+        let mut rescanned_mask = 0_u32;
+        let mut rescan_time = Duration::ZERO;
         let start = Instant::now();
         let first = queries.first().ok_or(Error::InvalidOption)?;
         let count = queries.len();
@@ -359,10 +400,7 @@ impl Resident {
             }
             // Per lane: partial tiles, best and readback, exact hits, list
             // header, descriptor copies and inline parameters.
-            let lane_bytes = sum(
-                product(scratch_entries, 8)?,
-                sum(product(slots, 64)?, 128)?,
-            )?;
+            let lane_bytes = sum(product(scratch_entries, 8)?, sum(product(slots, 64)?, 128)?)?;
             let query_bytes = sum(product(mask_words, 8)?, product(count, lane_bytes)?)?;
             let work = sum(
                 product(self.ids.len(), self.width + slots)?,
@@ -371,6 +409,12 @@ impl Resident {
                     product(keep, self.width + keep)?,
                 )?,
             )?;
+            // Exhaustive insertion uses only the already budgeted k hits.
+            let work = if recovery.is_some() {
+                sum(work, product(self.ids.len(), self.width + keep)?)?
+            } else {
+                work
+            };
             if sum(self.resident_bytes, query_bytes)? > self.limits.bytes
                 || product(count, work)? > self.limits.work
             {
@@ -388,15 +432,43 @@ impl Resident {
                     tiles,
                 },
                 &mut timings,
-                &cancelled,
+                cancelled,
             )?;
             let rerank = Instant::now();
-            for (lane, entries) in shortlists.chunks_exact(slots).enumerate() {
+            let prefixes = || {
+                shortlists.chunks_exact(slots).map(|entries| {
+                    let n = entries.iter().take_while(|e| e.row != u32::MAX).count();
+                    &entries[..n]
+                })
+            };
+            for (lane, entries) in prefixes().enumerate() {
                 if cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let n = entries.iter().take_while(|e| e.row != u32::MAX).count();
-                let hits = self.rerank(queries[lane], indices[lane], &entries[..n], keep)?;
+                match certify_boundary(entries, keep, self.width) {
+                    Ok(()) => {}
+                    Err(Error::CpuRequired(Fallback::AmbiguousBoundary)) if recovery.is_some() => {
+                        ambiguous_mask |= 1_u32 << lane;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            for (lane, entries) in prefixes().enumerate() {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let bit = 1_u32 << lane;
+                let hits = if ambiguous_mask & bit != 0
+                    || (ambiguous_mask != 0 && recovery == Some(Recovery::WholeBatch))
+                {
+                    rescanned_mask |= bit;
+                    let start = Instant::now();
+                    let hits = self.rescan(queries[lane], indices[lane], keep, cancelled)?;
+                    rescan_time += start.elapsed();
+                    hits
+                } else {
+                    self.rerank(queries[lane], indices[lane], entries, keep)?
+                };
                 results.push(hits);
             }
             if cancelled() {
@@ -407,9 +479,14 @@ impl Resident {
             results.resize_with(count, Vec::new);
         }
         timings.end_to_end = start.elapsed();
-        Ok(BatchResult {
-            neighbors: results,
-            timings,
+        Ok(RecoveredBatch {
+            batch: BatchResult {
+                neighbors: results,
+                timings,
+            },
+            ambiguous_mask,
+            rescanned_mask,
+            rescan_time,
         })
     }
 
@@ -420,32 +497,76 @@ impl Resident {
         shortlist: &[Entry],
         keep: usize,
     ) -> Result<Vec<Neighbor>, Error> {
-        certify_boundary(shortlist, keep, self.width)?;
         let mut neighbors = reserve(keep)?;
-        let source = &self.unit[index * self.width..][..self.width];
         for entry in shortlist.iter().take(keep) {
-            let row = entry.row as usize;
-            let target = &self.unit[row * self.width..][..self.width];
-            let raw = source
-                .iter()
-                .zip(target)
-                .map(|(a, b)| a * b)
-                .sum::<f64>()
-                .clamp(-1.0, 1.0);
-            neighbors.push(Neighbor {
-                id: self.ids[row],
-                score: raw + 0.0,
-            });
+            neighbors.push(self.score(index, entry.row as usize));
         }
-        neighbors.sort_unstable_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
-        for neighbor in &mut neighbors {
-            if query.scale == Scale::UnitInterval {
-                neighbor.score = (neighbor.score + 1.0) * 0.5;
+        neighbors.sort_unstable_by(rank_order);
+        Ok(finish(query, neighbors))
+    }
+
+    fn score(&self, index: usize, row: usize) -> Neighbor {
+        let source = &self.unit[index * self.width..][..self.width];
+        let target = &self.unit[row * self.width..][..self.width];
+        let raw = source
+            .iter()
+            .zip(target)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+            .clamp(-1.0, 1.0);
+        Neighbor {
+            id: self.ids[row],
+            score: raw + 0.0,
+        }
+    }
+
+    fn rescan(
+        &self,
+        query: Query<'_>,
+        index: usize,
+        keep: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<Neighbor>, Error> {
+        let mut best = reserve(keep)?;
+        if self.valid[index] == 0 {
+            return Ok(best);
+        }
+        for (row, &valid) in self.valid.iter().enumerate() {
+            if row % query.tile_rows == 0 && cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if row == index || valid == 0 || query.eligible.is_some_and(|mask| !mask[row]) {
+                continue;
+            }
+            let hit = self.score(index, row);
+            // Keep the worst at the end. Pop before inserting to avoid k+1 capacity.
+            let mut pos = best.len();
+            while pos > 0 && rank_order(&hit, &best[pos - 1]).is_lt() {
+                pos -= 1;
+            }
+            if pos < keep {
+                if best.len() == keep {
+                    best.pop();
+                }
+                best.insert(pos, hit);
             }
         }
-        neighbors.retain(|entry| query.cutoff.is_none_or(|cutoff| entry.score >= cutoff));
-        Ok(neighbors)
+        Ok(finish(query, best))
     }
+}
+
+fn rank_order(a: &Neighbor, b: &Neighbor) -> std::cmp::Ordering {
+    b.score.total_cmp(&a.score).then(a.id.cmp(&b.id))
+}
+
+fn finish(query: Query<'_>, mut neighbors: Vec<Neighbor>) -> Vec<Neighbor> {
+    if query.scale == Scale::UnitInterval {
+        for neighbor in &mut neighbors {
+            neighbor.score = (neighbor.score + 1.0) * 0.5;
+        }
+    }
+    neighbors.retain(|entry| query.cutoff.is_none_or(|cutoff| entry.score >= cutoff));
+    neighbors
 }
 
 #[repr(C)]
@@ -517,8 +638,7 @@ mod backend {
     use objc2_metal::{
         MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
         MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
-        MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLResourceOptions,
-        MTLSize,
+        MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLResourceOptions, MTLSize,
     };
     use std::ptr::NonNull;
 
