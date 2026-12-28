@@ -283,7 +283,18 @@ Build the CLI`,
       <a class="source-link" href="${github}/blob/main/${manuscriptPath}">Page source ↗</a>
     </nav>
     </main>`
-  out(key + '.html', shell(key, title, article, description))
+  let pageHtml = shell(key, title, article, description)
+  // Keep a post's optional interactive assets behind the same draft flag.
+  if (post) {
+    for (const ext of ['css', 'js']) {
+      const file = key + '.' + ext
+      if (!existsSync(file)) continue
+      copyFileSync(file, 'dist/' + file)
+      const tag = ext === 'css' ? `<link rel="stylesheet" href="${file}">` : `<script defer src="${file}"></script>`
+      pageHtml = pageHtml.replace('</head>', tag + '\n</head>')
+    }
+  }
+  out(key + '.html', pageHtml)
 }
 for (const page of book) render(page)
 for (const post of blog) {
