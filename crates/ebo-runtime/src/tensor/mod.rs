@@ -5,6 +5,7 @@ mod lower;
 mod numeric;
 mod placement;
 mod plan;
+pub mod sparse_graph;
 mod verify;
 use crate::{
     Ground,

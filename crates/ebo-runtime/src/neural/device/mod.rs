@@ -1,6 +1,9 @@
 //! Host-selected neural execution with an independent full CPU reference.
 //! Store execution evidence apart from RDF frame contents and identities.
 #[cfg(all(feature = "metal", target_os = "macos"))]
+pub mod graph_sparse;
+pub mod graph_vectors;
+#[cfg(all(feature = "metal", target_os = "macos"))]
 mod job;
 #[cfg(all(feature = "metal", target_os = "macos"))]
 mod metal;

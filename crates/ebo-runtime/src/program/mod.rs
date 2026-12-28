@@ -85,7 +85,9 @@ mod expr;
 mod facets;
 pub(crate) mod fast;
 pub mod features;
+pub mod graph_embedding;
 mod graph_program;
+pub mod graph_similarity;
 pub mod labeled;
 mod logic;
 pub use logic::code;
@@ -116,6 +118,7 @@ mod transformer;
 pub mod weights;
 pub use transformer::{KvCache, probe_metal, quantize_rows};
 mod typing;
+pub mod vector;
 
 use crate::{
     Ground,
