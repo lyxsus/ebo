@@ -14,6 +14,7 @@ text = pattern(?name, ?signature) {
     ?f rdfs::label ?name.
     ?f ebo::signature ?signature.
 }.
+
 rows = match(view, text).
 rows.
 # Expect 14 rows, one of them for replace.

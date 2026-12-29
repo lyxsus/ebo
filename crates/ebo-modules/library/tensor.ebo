@@ -11,7 +11,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#featurize>: ebo::Function {
     rdfs::label "featurize";
-    rdfs::comment "Compute public projected functions for each subject. A tensor annotation fixes precision and axis order.";
+    rdfs::comment
+        "Compute public projected functions for each subject. A tensor annotation fixes precision and axis order.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:keyed-features>;
     ebo::signature "featurize(subjects, columns) → features";
@@ -56,7 +57,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#resolveCells>: ebo::Function {
     rdfs::label "resolveCells";
-    rdfs::comment "In a session, request typed replies for unresolved cells. Replies populate the table without asserting facts.";
+    rdfs::comment
+        "In a session, request typed replies for unresolved cells. Replies populate the table without asserting facts.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:keyed-features>;
     ebo::signature "resolveCells(table, channel) → table";
@@ -65,7 +67,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#categorical>: ebo::Function {
     rdfs::label "categorical";
-    rdfs::comment "Encode a category by position in a stable vocabulary. Set unknown: to a fallback key or request an error.";
+    rdfs::comment
+        "Encode a category by position in a stable vocabulary. Set unknown: to a fallback key or request an error.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:keyed-features>;
     ebo::signature "categorical(value, keys) → Int";
@@ -74,7 +77,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#refreshFeatures>: ebo::Function {
     rdfs::label "refreshFeatures";
-    rdfs::comment "Recompute changed features at the new snapshot and refresh evidence. Recompute dependent reductions separately.";
+    rdfs::comment
+        "Recompute changed features at the new snapshot and refresh evidence. Recompute dependent reductions \
+            separately.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:keyed-features>;
     ebo::signature "refreshFeatures(previous, subjects, columns) → table";
@@ -92,7 +97,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#transpose>: ebo::Function {
     rdfs::label "transpose";
-    rdfs::comment "Reverse a relationship, swap rows and columns without conjugating or exchange two numbered tensor axes.";
+    rdfs::comment
+        "Reverse a relationship, swap rows and columns without conjugating or exchange two numbered tensor axes.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:linear-algebra>;
     ebo::signature "transpose(table) / transpose(tensor, first, second) → relation, table or tensor";
@@ -155,7 +161,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#keyed>: ebo::Function {
     rdfs::label "keyed";
-    rdfs::comment "Pair every entry with its key and preserve the order. Use an existing axis when combining data from a model.";
+    rdfs::comment
+        "Pair every entry with its key and preserve the order. Use an existing axis when combining data from a model.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "keyed(keys, numbers) → keyed vector";
@@ -182,7 +189,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#values>: ebo::Function {
     rdfs::label "values";
-    rdfs::comment "Read the underlying numbers or entries. Discarding keys makes accidental positional comparisons possible.";
+    rdfs::comment
+        "Read the underlying numbers or entries. Discarding keys makes accidental positional comparisons possible.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "values(value) → entries";
@@ -191,7 +199,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#align>: ebo::Function {
     rdfs::label "align";
-    rdfs::comment "Reorder compatible keyed values to match an explicit axis. Missing keys and incompatible spaces require a decision by the caller.";
+    rdfs::comment
+        "Reorder compatible keyed values to match an explicit axis. Missing keys and incompatible spaces require a \
+            decision by the caller.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "align(value, axis) → aligned value";
@@ -209,7 +219,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#checkDot>: ebo::Function {
     rdfs::label "checkDot";
-    rdfs::comment "Compare a floating-point candidate against an exact dot product under explicit absolute and relative error allowances.";
+    rdfs::comment
+        "Compare a floating-point candidate against an exact dot product under explicit absolute and relative error \
+            allowances.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "checkDot(left, right, precision) → comparison";
@@ -227,7 +239,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#incidence>: ebo::Function {
     rdfs::label "incidence";
-    rdfs::comment "Mark which subject–object pairs have the specified predicate in the view. Row and column keys specify the order.";
+    rdfs::comment
+        "Mark which subject–object pairs have the specified predicate in the view. Row and column keys specify the \
+            order.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "incidence(view, predicate, rows, columns) → relation";
@@ -236,7 +250,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#contract>: ebo::Function {
     rdfs::label "contract";
-    rdfs::comment "Combine tables along a shared axis using Boolean existence, Natural counts or Provenance. Set optimize: false to request the reference path.";
+    rdfs::comment
+        "Combine tables along a shared axis using Boolean existence, Natural counts or Provenance. Set optimize: false \
+            to request the reference path.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "contract(left, right, algebra) → relation";
@@ -245,7 +261,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#tabulate>: ebo::Function {
     rdfs::label "tabulate";
-    rdfs::comment "Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two edges.";
+    rdfs::comment
+        "Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two \
+            edges.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "tabulate(view, pattern, rows, columns, algebra) → relation";
@@ -263,7 +281,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#anyOver>: ebo::Function {
     rdfs::label "anyOver";
-    rdfs::comment "Test whether a row reaches any selected column. Use it before counting when several columns can describe one item.";
+    rdfs::comment
+        "Test whether a row reaches any selected column. Use it before counting when several columns can describe one \
+            item.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "anyOver(keys, table) → relation";
@@ -290,7 +310,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#comparePlans>: ebo::Function {
     rdfs::label "comparePlans";
-    rdfs::comment "Evaluate legal implementations against the reference. Choose repeats: for timing samples. Measurements vary by host.";
+    rdfs::comment
+        "Evaluate legal implementations against the reference. Choose repeats: for timing samples. Measurements vary \
+            by host.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:axes-and-contractions>;
     ebo::signature "comparePlans(left, right, algebra) → comparison";
@@ -299,7 +321,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#tensor>: ebo::Function {
     rdfs::label "tensor";
-    rdfs::comment "Infer dimensions from nested values or supply a shape and matching data. Use a string such as \"UInt8\" for the element type.";
+    rdfs::comment
+        "Infer dimensions from nested values or supply a shape and matching data. Use a string such as \"UInt8\" for \
+            the element type.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "tensor(dtype, items) / tensor(dtype, shape, data) → Tensor";
@@ -308,7 +332,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#shapeOf>: ebo::Function {
     rdfs::label "shapeOf";
-    rdfs::comment "Read tensor axis lengths or the structural contract of a declared class. An empty shape denotes a scalar.";
+    rdfs::comment
+        "Read tensor axis lengths or the structural contract of a declared class. An empty shape denotes a scalar.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "shapeOf(value) → List or Shape";
@@ -344,7 +369,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:tensor#slice>: ebo::Function {
     rdfs::label "slice";
-    rdfs::comment "Select a half-open range from lo through hi minus one. The short form uses the first axis. Negative and out-of-range bounds are rejected.";
+    rdfs::comment
+        "Select a half-open range from lo through hi minus one. The short form uses the first axis. Negative and \
+            out-of-range bounds are rejected.";
     dcterms::isPartOf <urn:ebo:std:tensor>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "slice(value, lo, hi) / slice(tensor, axis, lo, hi) → slice";

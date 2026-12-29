@@ -18,6 +18,7 @@ pub LOCK = "package.lock.ebo".
 pub INSTANCE = "ebo-pkg:".
 pub WEB = "https://".
 MODULE = 8388608.
+
 pub begins(text, beginning) = !isNull(remove(text, beginning)).
 
 # ---- Files ----
@@ -29,6 +30,7 @@ whole(k, found) = if(
     deliver(k, found::bytes),
     refuse(k, "module larger than 8 MiB")
 ).
+
 pub textAt(k, path) = act("entryKinds", [path], (k: k, path: path), textKind).
 
 textKind(s, kinds) = if(
@@ -162,6 +164,7 @@ replaceKind(s, kinds) = save(
     (path: s::path, kind: kinds[0]),
     toUtf8(s::text)
 ).
+
 pub isCached(k, root, pin) = cachePath(guard((k: k), cachedThere, passOn), root, pin).
 
 cachedThere(s, place) = deliver(s::k, place::kind != "none").
@@ -215,6 +218,7 @@ pub verified(k, bytes, pin) = if(
 pub url(k, base, path) = act("urls", [(base: base, path: path)], (k: k), firstUrl).
 
 firstUrl(s, urls) = deliver(s::k, urls[0]).
+
 pub download(k, c, address) = if(
     c::network,
     act("download", address, (k: k), answer),
@@ -355,6 +359,7 @@ treeRevision(s, folder, name) = gitLine(
     folder,
     ["rev-parse", "--verify", "--end-of-options", concat(name, "^{commit}")]
 ).
+
 pub COMMIT = "^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$".
 
 treeOpen(s, revision) = if(
@@ -412,6 +417,7 @@ pub originHas(k, o, path) = {
         else => act("exists", within(o::path, path), (k: k), answer)
     }
 }.
+
 pub originRead(k, c, o, path) = {
     plain = normalize("", path).
     found = if(
@@ -552,6 +558,7 @@ pub localModule(k, root, manifest, profile, importer, request) = {
         find(guard(s, localFound, passOn), root, inFolder, file, request, manifest)
     )
 }.
+
 pub outside(path) = concat("expected a UTF-8 path inside the project root, got ", path).
 
 localFound(s, found) = fileIn(

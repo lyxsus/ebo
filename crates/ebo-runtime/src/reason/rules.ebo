@@ -11,156 +11,241 @@ owl:: = <http://www.w3.org/2002/07/owl#>.
 logic:: = <urn:ebo:logic:>.
 
 named(name, clause) = (name: name, rule: clause).
+
 clash(name, premises) = named(name, rule(premises, [logic::clash, logic::clash, logic::clash])).
 
 pub subclass() = [
-    named("rdfs9", rule([[?x, rdf::type, ?y], [?y, rdfs::subClassOf, ?z]], [?x, rdf::type, ?z]))
-].
-
-pub rdfsClosure() = concat(subclass(), [
-    named("rdfs2", rule([[?p, rdfs::domain, ?c], [?x, ?p, ?y]], [?x, rdf::type, ?c])),
-    named("rdfs3", rule([[?p, rdfs::range, ?c], [?x, ?p, ?y]], [?y, rdf::type, ?c])),
     named(
-        "rdfs5",
+        "rdfs9",
         rule(
-            [[?x, rdfs::subPropertyOf, ?y], [?y, rdfs::subPropertyOf, ?z]],
-            [?x, rdfs::subPropertyOf, ?z]
-        )
-    ),
-    named("rdfs7", rule([[?p, rdfs::subPropertyOf, ?q], [?x, ?p, ?y]], [?x, ?q, ?y])),
-    named(
-        "rdfs11",
-        rule(
-            [[?x, rdfs::subClassOf, ?y], [?y, rdfs::subClassOf, ?z]],
-            [?x, rdfs::subClassOf, ?z]
+            [[?x, rdf::type, ?y], [?y, rdfs::subClassOf, ?z]],
+            [?x, rdf::type, ?z]
         )
     )
-]).
+].
+
+pub rdfsClosure() = concat(
+    subclass(),
+    [
+        named(
+            "rdfs2",
+            rule([[?p, rdfs::domain, ?c], [?x, ?p, ?y]], [?x, rdf::type, ?c])
+        ),
+        named(
+            "rdfs3",
+            rule([[?p, rdfs::range, ?c], [?x, ?p, ?y]], [?y, rdf::type, ?c])
+        ),
+        named(
+            "rdfs5",
+            rule(
+                [[?x, rdfs::subPropertyOf, ?y], [?y, rdfs::subPropertyOf, ?z]],
+                [?x, rdfs::subPropertyOf, ?z]
+            )
+        ),
+        named(
+            "rdfs7",
+            rule([[?p, rdfs::subPropertyOf, ?q], [?x, ?p, ?y]], [?x, ?q, ?y])
+        ),
+        named(
+            "rdfs11",
+            rule(
+                [[?x, rdfs::subClassOf, ?y], [?y, rdfs::subClassOf, ?z]],
+                [?x, rdfs::subClassOf, ?z]
+            )
+        )
+    ]
+).
 
 # Existing edges can establish existential membership. Membership alone
 # never creates a witness or picks a named object.
-pub owlRL() = concat(rdfsClosure(), [
-    named("eq-ref", rule([[?x, ?p, ?y]], [?x, owl::sameAs, ?x])),
-    named("eq-ref", rule([[?x, ?p, ?y]], [?p, owl::sameAs, ?p])),
-    named("eq-ref", rule([[?x, ?p, ?y]], [?y, owl::sameAs, ?y])),
-    named("eq-sym", rule([[?x, owl::sameAs, ?y]], [?y, owl::sameAs, ?x])),
-    named("eq-trans", rule([[?x, owl::sameAs, ?y], [?y, owl::sameAs, ?z]], [?x, owl::sameAs, ?z])),
-    named("eq-rep-s", rule([[?x, owl::sameAs, ?z], [?x, ?p, ?y]], [?z, ?p, ?y])),
-    named("eq-rep-p", rule([[?p, owl::sameAs, ?q], [?x, ?p, ?y]], [?x, ?q, ?y])),
-    named("eq-rep-o", rule([[?y, owl::sameAs, ?z], [?x, ?p, ?y]], [?x, ?p, ?z])),
-    named("scm-eqc1", rule([[?x, owl::equivalentClass, ?y]], [?x, rdfs::subClassOf, ?y])),
-    named("scm-eqc1", rule([[?x, owl::equivalentClass, ?y]], [?y, rdfs::subClassOf, ?x])),
-    named(
-        "scm-eqc2",
-        rule(
-            [[?x, rdfs::subClassOf, ?y], [?y, rdfs::subClassOf, ?x]],
-            [?x, owl::equivalentClass, ?y]
+pub owlRL() = concat(
+    rdfsClosure(),
+    [
+        named("eq-ref", rule([[?x, ?p, ?y]], [?x, owl::sameAs, ?x])),
+        named("eq-ref", rule([[?x, ?p, ?y]], [?p, owl::sameAs, ?p])),
+        named("eq-ref", rule([[?x, ?p, ?y]], [?y, owl::sameAs, ?y])),
+        named("eq-sym", rule([[?x, owl::sameAs, ?y]], [?y, owl::sameAs, ?x])),
+        named(
+            "eq-trans",
+            rule([[?x, owl::sameAs, ?y], [?y, owl::sameAs, ?z]], [?x, owl::sameAs, ?z])
+        ),
+        named(
+            "eq-rep-s",
+            rule([[?x, owl::sameAs, ?z], [?x, ?p, ?y]], [?z, ?p, ?y])
+        ),
+        named(
+            "eq-rep-p",
+            rule([[?p, owl::sameAs, ?q], [?x, ?p, ?y]], [?x, ?q, ?y])
+        ),
+        named(
+            "eq-rep-o",
+            rule([[?y, owl::sameAs, ?z], [?x, ?p, ?y]], [?x, ?p, ?z])
+        ),
+        named(
+            "scm-eqc1",
+            rule([[?x, owl::equivalentClass, ?y]], [?x, rdfs::subClassOf, ?y])
+        ),
+        named(
+            "scm-eqc1",
+            rule([[?x, owl::equivalentClass, ?y]], [?y, rdfs::subClassOf, ?x])
+        ),
+        named(
+            "scm-eqc2",
+            rule(
+                [[?x, rdfs::subClassOf, ?y], [?y, rdfs::subClassOf, ?x]],
+                [?x, owl::equivalentClass, ?y]
+            )
+        ),
+        named(
+            "scm-eqp1",
+            rule([[?x, owl::equivalentProperty, ?y]], [?x, rdfs::subPropertyOf, ?y])
+        ),
+        named(
+            "scm-eqp1",
+            rule([[?x, owl::equivalentProperty, ?y]], [?y, rdfs::subPropertyOf, ?x])
+        ),
+        named(
+            "scm-eqp2",
+            rule(
+                [[?x, rdfs::subPropertyOf, ?y], [?y, rdfs::subPropertyOf, ?x]],
+                [?x, owl::equivalentProperty, ?y]
+            )
+        ),
+        named(
+            "scm-dom1",
+            rule(
+                [[?p, rdfs::domain, ?x], [?x, rdfs::subClassOf, ?y]],
+                [?p, rdfs::domain, ?y]
+            )
+        ),
+        named(
+            "scm-dom2",
+            rule(
+                [[?p, rdfs::subPropertyOf, ?q], [?q, rdfs::domain, ?c]],
+                [?p, rdfs::domain, ?c]
+            )
+        ),
+        named(
+            "scm-rng1",
+            rule(
+                [[?p, rdfs::range, ?x], [?x, rdfs::subClassOf, ?y]],
+                [?p, rdfs::range, ?y]
+            )
+        ),
+        named(
+            "scm-rng2",
+            rule(
+                [[?p, rdfs::subPropertyOf, ?q], [?q, rdfs::range, ?c]],
+                [?p, rdfs::range, ?c]
+            )
+        ),
+        named(
+            "prp-inv1",
+            rule([[?p, owl::inverseOf, ?q], [?x, ?p, ?y]], [?y, ?q, ?x])
+        ),
+        named(
+            "prp-inv2",
+            rule([[?p, owl::inverseOf, ?q], [?x, ?q, ?y]], [?y, ?p, ?x])
+        ),
+        named(
+            "prp-symp",
+            rule([[?p, rdf::type, owl::SymmetricProperty], [?x, ?p, ?y]], [?y, ?p, ?x])
+        ),
+        named(
+            "prp-trp",
+            rule(
+                [[?p, rdf::type, owl::TransitiveProperty], [?x, ?p, ?y], [?y, ?p, ?z]],
+                [?x, ?p, ?z]
+            )
+        ),
+        named(
+            "prp-fp",
+            rule(
+                [[?p, rdf::type, owl::FunctionalProperty], [?x, ?p, ?y], [?x, ?p, ?z]],
+                [?y, owl::sameAs, ?z]
+            )
+        ),
+        named(
+            "prp-ifp",
+            rule(
+                [
+                    [?p, rdf::type, owl::InverseFunctionalProperty],
+                    [?x, ?p, ?y],
+                    [?z, ?p, ?y]
+                ],
+                [?x, owl::sameAs, ?z]
+            )
+        ),
+        named(
+            "cls-svf1",
+            rule(
+                [
+                    [?c, owl::onProperty, ?p],
+                    [?c, owl::someValuesFrom, ?z],
+                    [?x, ?p, ?y],
+                    [?y, rdf::type, ?z]
+                ],
+                [?x, rdf::type, ?c]
+            )
+        ),
+        named(
+            "cls-svf2",
+            rule(
+                [
+                    [?c, owl::onProperty, ?p],
+                    [?c, owl::someValuesFrom, owl::Thing],
+                    [?x, ?p, ?y]
+                ],
+                [?x, rdf::type, ?c]
+            )
+        ),
+        named(
+            "cls-avf",
+            rule(
+                [
+                    [?c, owl::onProperty, ?p],
+                    [?c, owl::allValuesFrom, ?z],
+                    [?x, rdf::type, ?c],
+                    [?x, ?p, ?y]
+                ],
+                [?y, rdf::type, ?z]
+            )
+        ),
+        named(
+            "cls-hv1",
+            rule(
+                [[?c, owl::onProperty, ?p], [?c, owl::hasValue, ?y], [?x, rdf::type, ?c]],
+                [?x, ?p, ?y]
+            )
+        ),
+        named(
+            "cls-hv2",
+            rule(
+                [[?c, owl::onProperty, ?p], [?c, owl::hasValue, ?y], [?x, ?p, ?y]],
+                [?x, rdf::type, ?c]
+            )
+        ),
+        clash("eq-diff1", [[?x, owl::differentFrom, ?y], [?x, owl::sameAs, ?y]]),
+        clash(
+            "cax-dw",
+            [[?y, owl::disjointWith, ?z], [?x, rdf::type, ?y], [?x, rdf::type, ?z]]
+        ),
+        clash(
+            "cls-com",
+            [[?y, owl::complementOf, ?z], [?x, rdf::type, ?y], [?x, rdf::type, ?z]]
+        ),
+        clash("cls-nothing2", [[?x, rdf::type, owl::Nothing]]),
+        clash("prp-irp", [[?p, rdf::type, owl::IrreflexiveProperty], [?x, ?p, ?x]]),
+        clash(
+            "prp-asyp",
+            [[?p, rdf::type, owl::AsymmetricProperty], [?x, ?p, ?y], [?y, ?p, ?x]]
+        ),
+        clash(
+            "prp-pdw",
+            [[?p, owl::propertyDisjointWith, ?q], [?x, ?p, ?y], [?x, ?q, ?y]]
         )
-    ),
-    named("scm-eqp1", rule([[?x, owl::equivalentProperty, ?y]], [?x, rdfs::subPropertyOf, ?y])),
-    named("scm-eqp1", rule([[?x, owl::equivalentProperty, ?y]], [?y, rdfs::subPropertyOf, ?x])),
-    named(
-        "scm-eqp2",
-        rule(
-            [[?x, rdfs::subPropertyOf, ?y], [?y, rdfs::subPropertyOf, ?x]],
-            [?x, owl::equivalentProperty, ?y]
-        )
-    ),
-    named(
-        "scm-dom1",
-        rule(
-            [[?p, rdfs::domain, ?x], [?x, rdfs::subClassOf, ?y]],
-            [?p, rdfs::domain, ?y]
-        )
-    ),
-    named(
-        "scm-dom2",
-        rule(
-            [[?p, rdfs::subPropertyOf, ?q], [?q, rdfs::domain, ?c]],
-            [?p, rdfs::domain, ?c]
-        )
-    ),
-    named(
-        "scm-rng1",
-        rule(
-            [[?p, rdfs::range, ?x], [?x, rdfs::subClassOf, ?y]],
-            [?p, rdfs::range, ?y]
-        )
-    ),
-    named(
-        "scm-rng2",
-        rule(
-            [[?p, rdfs::subPropertyOf, ?q], [?q, rdfs::range, ?c]],
-            [?p, rdfs::range, ?c]
-        )
-    ),
-    named("prp-inv1", rule([[?p, owl::inverseOf, ?q], [?x, ?p, ?y]], [?y, ?q, ?x])),
-    named("prp-inv2", rule([[?p, owl::inverseOf, ?q], [?x, ?q, ?y]], [?y, ?p, ?x])),
-    named("prp-symp", rule([[?p, rdf::type, owl::SymmetricProperty], [?x, ?p, ?y]], [?y, ?p, ?x])),
-    named(
-        "prp-trp",
-        rule(
-            [[?p, rdf::type, owl::TransitiveProperty], [?x, ?p, ?y], [?y, ?p, ?z]],
-            [?x, ?p, ?z]
-        )
-    ),
-    named(
-        "prp-fp",
-        rule(
-            [[?p, rdf::type, owl::FunctionalProperty], [?x, ?p, ?y], [?x, ?p, ?z]],
-            [?y, owl::sameAs, ?z]
-        )
-    ),
-    named(
-        "prp-ifp",
-        rule(
-            [[?p, rdf::type, owl::InverseFunctionalProperty], [?x, ?p, ?y], [?z, ?p, ?y]],
-            [?x, owl::sameAs, ?z]
-        )
-    ),
-    named(
-        "cls-svf1",
-        rule(
-            [[?c, owl::onProperty, ?p], [?c, owl::someValuesFrom, ?z], [?x, ?p, ?y], [?y, rdf::type, ?z]],
-            [?x, rdf::type, ?c]
-        )
-    ),
-    named(
-        "cls-svf2",
-        rule(
-            [[?c, owl::onProperty, ?p], [?c, owl::someValuesFrom, owl::Thing], [?x, ?p, ?y]],
-            [?x, rdf::type, ?c]
-        )
-    ),
-    named(
-        "cls-avf",
-        rule(
-            [[?c, owl::onProperty, ?p], [?c, owl::allValuesFrom, ?z], [?x, rdf::type, ?c], [?x, ?p, ?y]],
-            [?y, rdf::type, ?z]
-        )
-    ),
-    named(
-        "cls-hv1",
-        rule(
-            [[?c, owl::onProperty, ?p], [?c, owl::hasValue, ?y], [?x, rdf::type, ?c]],
-            [?x, ?p, ?y]
-        )
-    ),
-    named(
-        "cls-hv2",
-        rule(
-            [[?c, owl::onProperty, ?p], [?c, owl::hasValue, ?y], [?x, ?p, ?y]],
-            [?x, rdf::type, ?c]
-        )
-    ),
-    clash("eq-diff1", [[?x, owl::differentFrom, ?y], [?x, owl::sameAs, ?y]]),
-    clash("cax-dw", [[?y, owl::disjointWith, ?z], [?x, rdf::type, ?y], [?x, rdf::type, ?z]]),
-    clash("cls-com", [[?y, owl::complementOf, ?z], [?x, rdf::type, ?y], [?x, rdf::type, ?z]]),
-    clash("cls-nothing2", [[?x, rdf::type, owl::Nothing]]),
-    clash("prp-irp", [[?p, rdf::type, owl::IrreflexiveProperty], [?x, ?p, ?x]]),
-    clash("prp-asyp", [[?p, rdf::type, owl::AsymmetricProperty], [?x, ?p, ?y], [?y, ?p, ?x]]),
-    clash("prp-pdw", [[?p, owl::propertyDisjointWith, ?q], [?x, ?p, ?y], [?x, ?q, ?y]])
-]).
+    ]
+).
 
 # The database's OWL RL rules. It keeps one representative for each group of
 # equal things (integration/database/same.ebo) where the eq rules would copy
@@ -170,16 +255,47 @@ pub owlRL() = concat(rdfsClosure(), [
 # see: under, has, apart, and, all. Chains and keys are matched up to three and
 # two properties.
 pub databaseOwl() = concat(
-    [r for r in owlRL() if !(r::name in ["eq-ref", "eq-sym", "eq-trans", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
     [
-        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, ?c])),
-        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, owl::equivalentClass, ?c])),
-        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, owl::Thing])),
-        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [owl::Nothing, rdfs::subClassOf, ?c])),
-        named("scm-op", rule([[?p, rdf::type, owl::ObjectProperty]], [?p, rdfs::subPropertyOf, ?p])),
-        named("scm-op", rule([[?p, rdf::type, owl::ObjectProperty]], [?p, owl::equivalentProperty, ?p])),
-        named("scm-dp", rule([[?p, rdf::type, owl::DatatypeProperty]], [?p, rdfs::subPropertyOf, ?p])),
-        named("scm-dp", rule([[?p, rdf::type, owl::DatatypeProperty]], [?p, owl::equivalentProperty, ?p])),
+        r for r in owlRL() if !(
+            r::name in ["eq-ref", "eq-sym", "eq-trans", "eq-rep-s", "eq-rep-p", "eq-rep-o"]
+        )
+    ],
+    [
+        named(
+            "scm-cls",
+            rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, ?c])
+        ),
+        named(
+            "scm-cls",
+            rule([[?c, rdf::type, owl::Class]], [?c, owl::equivalentClass, ?c])
+        ),
+        named(
+            "scm-cls",
+            rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, owl::Thing])
+        ),
+        named(
+            "scm-cls",
+            rule([[?c, rdf::type, owl::Class]], [owl::Nothing, rdfs::subClassOf, ?c])
+        ),
+        named(
+            "scm-op",
+            rule([[?p, rdf::type, owl::ObjectProperty]], [?p, rdfs::subPropertyOf, ?p])
+        ),
+        named(
+            "scm-op",
+            rule([[?p, rdf::type, owl::ObjectProperty]], [?p, owl::equivalentProperty, ?p])
+        ),
+        named(
+            "scm-dp",
+            rule([[?p, rdf::type, owl::DatatypeProperty]], [?p, rdfs::subPropertyOf, ?p])
+        ),
+        named(
+            "scm-dp",
+            rule(
+                [[?p, rdf::type, owl::DatatypeProperty]],
+                [?p, owl::equivalentProperty, ?p]
+            )
+        ),
         clash("eq-diff1", [[?x, owl::differentFrom, ?x]]),
         clash(
             "prp-npa1",
@@ -342,29 +458,210 @@ pub databaseOwl() = concat(
         named("list", rule([[?c, owl::oneOf, ?l]], [?l, logic::under, ?l])),
         named("list", rule([[?c, owl::members, ?l]], [?l, logic::under, ?l])),
         named("list", rule([[?c, owl::distinctMembers, ?l]], [?l, logic::under, ?l])),
-        named("list", rule([[?l, logic::under, ?n], [?n, rdf::rest, ?r]], [?l, logic::under, ?r])),
-        named("list", rule([[?l, logic::under, ?n], [?n, rdf::first, ?x]], [?l, logic::has, ?x])),
-        named("cls-uni", rule([[?c, owl::unionOf, ?l], [?l, logic::has, ?d], [?x, rdf::type, ?d]], [?x, rdf::type, ?c])),
-        named("scm-uni", rule([[?c, owl::unionOf, ?l], [?l, logic::has, ?d]], [?d, rdfs::subClassOf, ?c])),
-        named("cls-oo", rule([[?c, owl::oneOf, ?l], [?l, logic::has, ?y]], [?y, rdf::type, ?c])),
-        named("cls-int2", rule([[?c, owl::intersectionOf, ?l], [?l, logic::has, ?d], [?x, rdf::type, ?c]], [?x, rdf::type, ?d])),
-        named("scm-int", rule([[?c, owl::intersectionOf, ?l], [?l, logic::has, ?d]], [?c, rdfs::subClassOf, ?d])),
+        named(
+            "list",
+            rule([[?l, logic::under, ?n], [?n, rdf::rest, ?r]], [?l, logic::under, ?r])
+        ),
+        named(
+            "list",
+            rule([[?l, logic::under, ?n], [?n, rdf::first, ?x]], [?l, logic::has, ?x])
+        ),
+        named(
+            "cls-uni",
+            rule(
+                [[?c, owl::unionOf, ?l], [?l, logic::has, ?d], [?x, rdf::type, ?d]],
+                [?x, rdf::type, ?c]
+            )
+        ),
+        named(
+            "scm-uni",
+            rule(
+                [[?c, owl::unionOf, ?l], [?l, logic::has, ?d]],
+                [?d, rdfs::subClassOf, ?c]
+            )
+        ),
+        named(
+            "cls-oo",
+            rule([[?c, owl::oneOf, ?l], [?l, logic::has, ?y]], [?y, rdf::type, ?c])
+        ),
+        named(
+            "cls-int2",
+            rule(
+                [
+                    [?c, owl::intersectionOf, ?l],
+                    [?l, logic::has, ?d],
+                    [?x, rdf::type, ?c]
+                ],
+                [?x, rdf::type, ?d]
+            )
+        ),
+        named(
+            "scm-int",
+            rule(
+                [[?c, owl::intersectionOf, ?l], [?l, logic::has, ?d]],
+                [?c, rdfs::subClassOf, ?d]
+            )
+        ),
         named("list", rule([[?c, owl::intersectionOf, ?l]], [?l, logic::and, ?l])),
-        named("list", rule([[?n, logic::and, ?n], [?n, rdf::rest, ?r]], [?r, logic::and, ?r])),
-        named("cls-int1", rule([[?n, logic::and, ?n], [?n, rdf::rest, rdf::nil], [?n, rdf::first, ?t], [?x, rdf::type, ?t]], [?x, logic::all, ?n])),
-        named("cls-int1", rule([[?n, logic::and, ?n], [?n, rdf::first, ?t], [?n, rdf::rest, ?r], [?x, logic::all, ?r], [?x, rdf::type, ?t]], [?x, logic::all, ?n])),
-        named("cls-int1", rule([[?c, owl::intersectionOf, ?l], [?x, logic::all, ?l]], [?x, rdf::type, ?c])),
+        named(
+            "list",
+            rule([[?n, logic::and, ?n], [?n, rdf::rest, ?r]], [?r, logic::and, ?r])
+        ),
+        named(
+            "cls-int1",
+            rule(
+                [
+                    [?n, logic::and, ?n],
+                    [?n, rdf::rest, rdf::nil],
+                    [?n, rdf::first, ?t],
+                    [?x, rdf::type, ?t]
+                ],
+                [?x, logic::all, ?n]
+            )
+        ),
+        named(
+            "cls-int1",
+            rule(
+                [
+                    [?n, logic::and, ?n],
+                    [?n, rdf::first, ?t],
+                    [?n, rdf::rest, ?r],
+                    [?x, logic::all, ?r],
+                    [?x, rdf::type, ?t]
+                ],
+                [?x, logic::all, ?n]
+            )
+        ),
+        named(
+            "cls-int1",
+            rule(
+                [[?c, owl::intersectionOf, ?l], [?x, logic::all, ?l]],
+                [?x, rdf::type, ?c]
+            )
+        ),
         named("list", rule([[?a, owl::members, ?l]], [?l, logic::apart, ?l])),
         named("list", rule([[?a, owl::distinctMembers, ?l]], [?l, logic::apart, ?l])),
-        named("list", rule([[?n, logic::apart, ?n], [?n, rdf::rest, ?r]], [?r, logic::apart, ?r])),
+        named(
+            "list",
+            rule([[?n, logic::apart, ?n], [?n, rdf::rest, ?r]], [?r, logic::apart, ?r])
+        ),
         named("list", rule([[?n, logic::apart, ?n]], [?n, logic::under, ?n])),
-        clash("eq-diff2", [[?a, rdf::type, owl::AllDifferent], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?x], [?n, rdf::rest, ?r], [?r, logic::has, ?y], [?x, owl::sameAs, ?y]]),
-        clash("eq-diff3", [[?a, rdf::type, owl::AllDifferent], [?a, owl::distinctMembers, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?x], [?n, rdf::rest, ?r], [?r, logic::has, ?y], [?x, owl::sameAs, ?y]]),
-        clash("cax-adc", [[?a, rdf::type, owl::AllDisjointClasses], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?c], [?n, rdf::rest, ?r], [?r, logic::has, ?d], [?x, rdf::type, ?c], [?x, rdf::type, ?d]]),
-        clash("prp-adp", [[?a, rdf::type, owl::AllDisjointProperties], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?p], [?n, rdf::rest, ?r], [?r, logic::has, ?q], [?x, ?p, ?y], [?x, ?q, ?y]]),
-        named("prp-spo2", rule([[?q, owl::propertyChainAxiom, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, rdf::nil], [?x, ?p, ?y], [?y, ?s, ?z]], [?x, ?q, ?z])),
-        named("prp-spo2", rule([[?q, owl::propertyChainAxiom, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, ?k], [?k, rdf::first, ?t], [?k, rdf::rest, rdf::nil], [?x, ?p, ?y], [?y, ?s, ?z], [?z, ?t, ?w]], [?x, ?q, ?w])),
-        named("prp-key", rule([[?c, owl::hasKey, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, rdf::nil], [?x, rdf::type, ?c], [?y, rdf::type, ?c], [?x, ?p, ?v], [?y, ?p, ?v]], [?x, owl::sameAs, ?y])),
-        named("prp-key", rule([[?c, owl::hasKey, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, rdf::nil], [?x, rdf::type, ?c], [?y, rdf::type, ?c], [?x, ?p, ?v], [?y, ?p, ?v], [?x, ?s, ?w], [?y, ?s, ?w]], [?x, owl::sameAs, ?y]))
+        clash(
+            "eq-diff2",
+            [
+                [?a, rdf::type, owl::AllDifferent],
+                [?a, owl::members, ?l],
+                [?l, logic::under, ?n],
+                [?n, rdf::first, ?x],
+                [?n, rdf::rest, ?r],
+                [?r, logic::has, ?y],
+                [?x, owl::sameAs, ?y]
+            ]
+        ),
+        clash(
+            "eq-diff3",
+            [
+                [?a, rdf::type, owl::AllDifferent],
+                [?a, owl::distinctMembers, ?l],
+                [?l, logic::under, ?n],
+                [?n, rdf::first, ?x],
+                [?n, rdf::rest, ?r],
+                [?r, logic::has, ?y],
+                [?x, owl::sameAs, ?y]
+            ]
+        ),
+        clash(
+            "cax-adc",
+            [
+                [?a, rdf::type, owl::AllDisjointClasses],
+                [?a, owl::members, ?l],
+                [?l, logic::under, ?n],
+                [?n, rdf::first, ?c],
+                [?n, rdf::rest, ?r],
+                [?r, logic::has, ?d],
+                [?x, rdf::type, ?c],
+                [?x, rdf::type, ?d]
+            ]
+        ),
+        clash(
+            "prp-adp",
+            [
+                [?a, rdf::type, owl::AllDisjointProperties],
+                [?a, owl::members, ?l],
+                [?l, logic::under, ?n],
+                [?n, rdf::first, ?p],
+                [?n, rdf::rest, ?r],
+                [?r, logic::has, ?q],
+                [?x, ?p, ?y],
+                [?x, ?q, ?y]
+            ]
+        ),
+        named(
+            "prp-spo2",
+            rule(
+                [
+                    [?q, owl::propertyChainAxiom, ?l],
+                    [?l, rdf::first, ?p],
+                    [?l, rdf::rest, ?m],
+                    [?m, rdf::first, ?s],
+                    [?m, rdf::rest, rdf::nil],
+                    [?x, ?p, ?y],
+                    [?y, ?s, ?z]
+                ],
+                [?x, ?q, ?z]
+            )
+        ),
+        named(
+            "prp-spo2",
+            rule(
+                [
+                    [?q, owl::propertyChainAxiom, ?l],
+                    [?l, rdf::first, ?p],
+                    [?l, rdf::rest, ?m],
+                    [?m, rdf::first, ?s],
+                    [?m, rdf::rest, ?k],
+                    [?k, rdf::first, ?t],
+                    [?k, rdf::rest, rdf::nil],
+                    [?x, ?p, ?y],
+                    [?y, ?s, ?z],
+                    [?z, ?t, ?w]
+                ],
+                [?x, ?q, ?w]
+            )
+        ),
+        named(
+            "prp-key",
+            rule(
+                [
+                    [?c, owl::hasKey, ?l],
+                    [?l, rdf::first, ?p],
+                    [?l, rdf::rest, rdf::nil],
+                    [?x, rdf::type, ?c],
+                    [?y, rdf::type, ?c],
+                    [?x, ?p, ?v],
+                    [?y, ?p, ?v]
+                ],
+                [?x, owl::sameAs, ?y]
+            )
+        ),
+        named(
+            "prp-key",
+            rule(
+                [
+                    [?c, owl::hasKey, ?l],
+                    [?l, rdf::first, ?p],
+                    [?l, rdf::rest, ?m],
+                    [?m, rdf::first, ?s],
+                    [?m, rdf::rest, rdf::nil],
+                    [?x, rdf::type, ?c],
+                    [?y, rdf::type, ?c],
+                    [?x, ?p, ?v],
+                    [?y, ?p, ?v],
+                    [?x, ?s, ?w],
+                    [?y, ?s, ?w]
+                ],
+                [?x, owl::sameAs, ?y]
+            )
+        )
     ]
 ).

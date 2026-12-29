@@ -4,21 +4,25 @@
 lib = src::"./library.ebo".
 works = lib::works(::q).
 pub ctx = snapshot(load("../review.ttl"), infer: subclass, incremental: true).
+
 pub once = remove(
     ctx,
     graph {
         b1 topic logic.
     }
 ).
+
 pub twice = remove(
     once,
     graph {
         b1 topic graphs.
     }
 ).
+
 pub before = watch(ctx, works, by: ?r).
 pub middle = advance(before, once).
 pub after = advance(middle, twice).
+
 restored = advance(
     after,
     add(
@@ -28,6 +32,7 @@ restored = advance(
         }
     )
 ).
+
 pub history = [before, middle, after, restored].
 verified = [
     verifyWatch(before),

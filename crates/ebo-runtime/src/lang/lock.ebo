@@ -23,6 +23,7 @@ pub empty(library) = (
     files: emptyMap(),
     links: emptyMap()
 ).
+
 pub pair(a, b) = join([a, b], NUL).
 
 # The value of a key, or null.
@@ -30,6 +31,7 @@ pub known(map, key) = {
     found = get(map, key).
     if(found::tag == "Some", found::value, null())
 }.
+
 pub withPackage(l, id, p) = (
     library: l::library,
     packages: put(l::packages, id, p),
@@ -37,6 +39,7 @@ pub withPackage(l, id, p) = (
     files: l::files,
     links: l::links
 ).
+
 pub withBinding(l, owner, alias, requested, target) = (
     library: l::library,
     packages: l::packages,
@@ -48,6 +51,7 @@ pub withBinding(l, owner, alias, requested, target) = (
     files: l::files,
     links: l::links
 ).
+
 pub withFile(l, location, pin) = (
     library: l::library,
     packages: l::packages,
@@ -55,6 +59,7 @@ pub withFile(l, location, pin) = (
     files: put(l::files, location, pin),
     links: l::links
 ).
+
 pub withLink(l, origin, request, target, components) = (
     library: l::library,
     packages: l::packages,
@@ -80,6 +85,7 @@ pub identity(p) = concat(
         toUtf8(join([p::source, p::revision, p::version, p::manifest, p::entry], NUL))
     )
 ).
+
 pub profileOf(p) = if {
     p::edition == "legacy" => "legacy";
     p::edition == "2027" => "explicit";
@@ -106,6 +112,7 @@ row(id, kind, fields) = join(
 numbered(name, kind, rows) = [
     row(concat(name, toJson(i)), kind, rows[i]) for i in std::nn::arange(0, count(rows), 1)
 ].
+
 pub render(l) = join(
     concat(
         [
@@ -329,6 +336,7 @@ fromNodes(nodes, library, text) = {
         else => l
     }
 }.
+
 pub read(k, text, library) = act(
     "readData",
     (text: text, vocabulary: VOCABULARY),
@@ -373,7 +381,8 @@ pub urlPins(k, l) = {
     }.
     files = concat(
         [
-            (base: e::value::source, path: "package.ebo", pin: e::value::manifest) for e in web if e::value::manifest != ""
+            (base: e::value::source, path: "package.ebo", pin: e::value::manifest) for e in web
+                if e::value::manifest != ""
         ],
         [f for e in inOrder(l::files) for f in own(e)]
     ).

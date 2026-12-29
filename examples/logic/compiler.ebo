@@ -10,10 +10,12 @@ select(kind, opcode) = rule(
     [[?node, a::kind, kind], [?node, a::type, ?sort]],
     [?node, c::op, opcode]
 ).
+
 wire(fromRole, toRole) = rule(
     [[?node, c::op, ?op], [?node, fromRole, ?value]],
     [?node, toRole, ?value]
 ).
+
 result = rule(
     [[?document, a::root, ?node], [?node, c::op, ?op]],
     [?document, c::result, ?node]
@@ -37,9 +39,12 @@ pub base = theory(concat(types::rules, emission)).
 loadInt = rule([[?n, a::kind, a::Integer]], [?n, c::op, c::LoadInt]).
 pub proof = proveRule(base, loadInt).
 pub plan = extend(base, proof).
+
 pub compile(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), plan).
 
 # Assembly produces inert bytes. Only an independently verified value runs.
 pub artifact(tree: Syntax): String = assembleCode(tree, compile(tree)).
+
 pub build(text: String): String = artifact(parseSource(text)).
+
 pub check(text: String): VerifiedCode = verifyCode(text, build(text)).

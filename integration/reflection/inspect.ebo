@@ -3,6 +3,7 @@
 s:: = <urn:ebo:syntax:>.
 program = src::square.
 tree = snapshot(reflect(syntax(program))).
+
 functions = match(
     tree,
     pattern(?name) {

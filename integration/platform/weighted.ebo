@@ -2,11 +2,15 @@
 ...std::collections.
 ...std::rdf::prelude.
 :: = <urn:review:>.
+
 pub questions() = ["urn:check:authorized", "urn:check:eligible", "urn:check:approved"].
+
 pub costs() = [1, 2, 9].
+
 approved = pattern(?person) {
     ?person: Authorized, Eligible.
 }.
+
 entry(a, b, weight) = {
     facts = if(
         a,
@@ -24,6 +28,7 @@ entry(a, b, weight) = {
     result = count(rowRecords(match(snapshot(facts), approved))) > 0.
     (answers: [a, b, result], value: result, weight: weight)
 }.
+
 pub cases() = [
     entry(false, false, 5),
     entry(false, true, 2),

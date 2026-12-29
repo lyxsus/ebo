@@ -12,13 +12,16 @@ indexPlan = represent(decision, edits: "mutable", copies: 4096).
 deployment = place(decision, layout::sites, replicas: 2, failures: 1).
 
 i0 = buildIndex(indexPlan, live::s0).
+
 dropTopic(i, t) = updateIndex(i, [["remove", t]], base: indexRevision(i)).
+
 i1 = dropTopic(
     i0,
     graph {
         b1 topic logic.
     }
 ).
+
 i2 = dropTopic(
     i1,
     graph {
@@ -32,6 +35,7 @@ compare(s, i) = [
     answer(i),
     answer(preview(deployment, s, offline: [::west]))
 ].
+
 decisions = [compare(live::s0, i0), compare(live::s1, i1), compare(live::s2, i2)].
 checked = [
     verifyIndex(i0, live::s0),

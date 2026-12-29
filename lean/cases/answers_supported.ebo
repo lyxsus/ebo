@@ -3,7 +3,12 @@
 ...std::collections.
 ...std::rdf::prelude.
 :: = <urn:x:>.
-g = graph { a p b. b p c. }.
+
+g = graph {
+    a p b.
+    b p c.
+}.
+
 # ---
 1.5 + 1.
 # --- The triples of a graph as records.

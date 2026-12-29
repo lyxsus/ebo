@@ -3,10 +3,12 @@
 owl:: = <http://www.w3.org/2002/07/owl#>.
 
 Person = shape { email: String?; employer: IRI* }.
+
 data = graph {
     bo: Employed.
     Employed { owl::onProperty employer; owl::someValuesFrom Organization }.
 }.
+
 partial = snapshot(data, infer: owlRL).
 bo = view(Person, partial[::bo]).
 employed = exists(bo::employer).

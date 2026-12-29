@@ -3,6 +3,7 @@
 
 model = src::model.
 features = src::features.
+
 pub contract(missing: Int) = (
     architecture: moduleRevision(model),
     preprocessing: moduleRevision(features),
@@ -15,7 +16,9 @@ pub contract(missing: Int) = (
     fit: "largest observed training workload",
     numerical: "CPU Float64, deterministic native order"
 ).
+
 pub Predictor = (apply: Tensor -> Tensor).
+
 pub bind(parameters: model::Params, missing: Int) = {
     transform = features::prepare(missing).
     pub params = parameters.
@@ -28,4 +31,5 @@ pub bind(parameters: model::Params, missing: Int) = {
         (...result, raw: raw, observed: present(raw), inputs: X, rows: rows)
     }.
 }.
+
 pub reload(bytes: Bytes, missing: Int) = bind(restoreModel(model::initialize(), contract(missing), bytes), missing).

@@ -43,7 +43,8 @@ pub folds(pairs) = {
     order = sortOrder([p[0] * 4294967296 + p[1] for p in long]).
     sorted = [long[i] for i in order].
     [
-        (startLine: sorted[i][0], endLine: sorted[i][1] - 1) for i in std::nn::arange(0, count(sorted), 1) if i == 0 | sorted[i] != sorted[i - 1]
+        (startLine: sorted[i][0], endLine: sorted[i][1] - 1) for i in std::nn::arange(0, count(sorted), 1) if i == 0
+            | sorted[i] != sorted[i - 1]
     ]
 }.
 

@@ -14,7 +14,9 @@ pub Architecture = (
     predict: (Params, Tensor) -> Tensor,
     loss: (Params, Tensor, Tensor) -> Float64
 ).
+
 pub prepare(rows, config: Config) = prepareWith(rows, config, model, optimizers::descent).
+
 pub prepareWith(
     rows: Path,
     config: Config,
@@ -28,6 +30,7 @@ pub prepareWith(
     pub update(state, i) = learner::update(state, gradient(objective, state::params)).
     pub evaluate(state) = objective(state::params).
 }.
+
 pub train(rows, config: Config) = {
     fit = features::fit(rows).
     require(
@@ -36,6 +39,7 @@ pub train(rows, config: Config) = {
         message: "Expected workload default differs from fitted training maximum"
     )
 }.
+
 learn(rows, config, fit) = {
     trainer = prepare(rows, config).
     pub state = iterate(trainer::initial, config::steps, trainer::update).

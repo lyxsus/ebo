@@ -875,9 +875,11 @@ gather(lists) = {
 
 # The command with this path, or none.
 command(path) = [c for c in COMMANDS if c::path == path].
+
 groupNames(all) = [g[0] for g in all].
 
 answer(help, path, at) = finish((help: help, path: path, at: at)).
+
 helped(text) = answer(text, "", 0).
 
 # Split the command from its arguments, or answer a request for help.
@@ -1035,8 +1037,7 @@ columns(rows) = {
     }.
     join(
         [
-            join(["  ", r[0], spaces(most - width(r[0])), "  ", r[1], "\n"], "")
-            for r in rows
+            join(["  ", r[0], spaces(most - width(r[0])), "  ", r[1], "\n"], "") for r in rows
         ],
         ""
     )
@@ -1044,9 +1045,7 @@ columns(rows) = {
 
 overview() = {
     daily = [
-        [c::path, c::about]
-        for c in COMMANDS
-        if count(split(c::path, " ")) == 1
+        [c::path, c::about] for c in COMMANDS if count(split(c::path, " ")) == 1
     ].
     join(
         [
@@ -1105,8 +1104,7 @@ usageText(c) = {
                     ""
                 ),
                 "\n"
-            )
-            for i in arange(0, count(forms), 1)
+            ) for i in arange(0, count(forms), 1)
         ],
         ""
     )
@@ -1123,14 +1121,11 @@ helpText(c) = join(
 ).
 
 flags(c) = [
-    w
-    for w in gather(
+    w for w in gather(
         [
-            split(replaceRegex(t, "[\\[\\]|\n]", " "), " ")
-            for t in concat([c::usage], [o[0] for o in c::options])
+            split(replaceRegex(t, "[\\[\\]|\n]", " "), " ") for t in concat([c::usage], [o[0] for o in c::options])
         ]
-    )
-    if matchesRegex(w, "^--")
+    ) if matchesRegex(w, "^--")
 ].
 
 # Explain arguments that fit none of this command's forms.
@@ -1172,6 +1167,7 @@ option(o, name, other) = {
     found = get(o, name).
     if(found::tag == "Some", found::value, other)
 }.
+
 set(o, name) = get(o, name)::tag == "Some".
 
 # Read one argument into `o`. `failed` holds the first problem.
@@ -1280,7 +1276,11 @@ chosen(command, o, hasMain) = {
     types = set(o, "types").
     entry = option(o, "start", if(data, "dataset", "program")).
     named = command in ["run", "check", "fmt", "doc", "link", "symbols"].
-    path = if(set(o, "path"), option(o, "path", ""), if(named & hasMain, "main.ebo", "")).
+    path = if(
+        set(o, "path"),
+        option(o, "path", ""),
+        if(named & hasMain, "main.ebo", "")
+    ).
     exported = command == "export" | command == "extract".
     syntax = set(o, "syntax") | (command == "check" & (path == "-" | entry != "program")).
     if {
@@ -1308,29 +1308,31 @@ chosen(command, o, hasMain) = {
         modules & !syntax & path == "-" => fail(
             concat(command, " requires a source file to scope local reads")
         );
-        else => finish((
-            path: path,
-            entry: entry,
-            format: if(exported, option(o, "format", "ebo"), null()),
-            version: option(o, "version", null()),
-            json: json,
-            types: types,
-            syntax: syntax,
-            network: network,
-            selfHosted: set(o, "selfHosted"),
-            check: set(o, "check"),
-            select: option(o, "select", null()),
-            profile: option(o, "profile", null()),
-            locked: locked,
-            offline: offline,
-            device: option(o, "device", null()),
-            model: option(o, "model", null()),
-            live: set(o, "live"),
-            backward: option(o, "backward", null()),
-            reference: set(o, "reference"),
-            strict: set(o, "strict"),
-            full: set(o, "full"),
-            net: set(o, "net")
-        ))
+        else => finish(
+            (
+                path: path,
+                entry: entry,
+                format: if(exported, option(o, "format", "ebo"), null()),
+                version: option(o, "version", null()),
+                json: json,
+                types: types,
+                syntax: syntax,
+                network: network,
+                selfHosted: set(o, "selfHosted"),
+                check: set(o, "check"),
+                select: option(o, "select", null()),
+                profile: option(o, "profile", null()),
+                locked: locked,
+                offline: offline,
+                device: option(o, "device", null()),
+                model: option(o, "model", null()),
+                live: set(o, "live"),
+                backward: option(o, "backward", null()),
+                reference: set(o, "reference"),
+                strict: set(o, "strict"),
+                full: set(o, "full"),
+                net: set(o, "net")
+            )
+        )
     }
 }.

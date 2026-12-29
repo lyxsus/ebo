@@ -6,11 +6,13 @@ stock = [
     (sku: "oat milk", onHand: 9, reserved: 1, target: 6, price: 210),
     (sku: "tea", onHand: 2, reserved: 2, target: 4, price: 425)
 ].
+
 reorder(item: Item) = {
     free = item::onHand - item::reserved.
     units = max(0, item::target - free).
     (sku: item::sku, units: units, cents: units * item::price)
 }.
+
 lines = map(reorder, stock).
 total = sum(map(line => line::cents, lines)).
 budget = 9000.

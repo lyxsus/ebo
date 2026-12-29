@@ -3,11 +3,13 @@
 ...std::prelude.
 ...std::rdf::prelude.
 ...std::collections.
+
 g = graph {
     bo { friend cy, di }.
     cy { tag "z", "a"; name "same" }.
     di { tag "a"; name "same" }.
 }.
+
 # --- Count distinct keys, retain witnesses and continue after an invalid observation.
 unique(g[::bo]::friend::tag).
 count(g[::bo]::friend::tag).

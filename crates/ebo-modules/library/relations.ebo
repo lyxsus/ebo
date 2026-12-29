@@ -11,7 +11,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:relations#edge>: ebo::Function {
     rdfs::label "edge";
-    rdfs::comment "Follow one RDF predicate from subject to object. Use source: and target: to constrain the endpoints.";
+    rdfs::comment
+        "Follow one RDF predicate from subject to object. Use source: and target: to constrain the endpoints.";
     dcterms::isPartOf <urn:ebo:std:relations>;
     dcterms::subject <urn:ebo:topic:shapes-and-paths>;
     ebo::signature "edge(predicate) → relation";
@@ -29,7 +30,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:relations#closure>: ebo::Function {
     rdfs::label "closure";
-    rdfs::comment "Include zero steps over the carrier as well as all positive paths. Supply carrier: to include isolated keys.";
+    rdfs::comment
+        "Include zero steps over the carrier as well as all positive paths. Supply carrier: to include isolated keys.";
     dcterms::isPartOf <urn:ebo:std:relations>;
     dcterms::subject <urn:ebo:topic:shapes-and-paths>;
     ebo::signature "closure(relation) → relation";
@@ -38,7 +40,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:relations#subjects>: ebo::Function {
     rdfs::label "subjects";
-    rdfs::comment "Bind a single-column pattern or a list of keys to its source snapshot. Equal profiles retain separate keys.";
+    rdfs::comment
+        "Bind a single-column pattern or a list of keys to its source snapshot. Equal profiles retain separate keys.";
     dcterms::isPartOf <urn:ebo:std:relations>;
     dcterms::subject <urn:ebo:topic:keyed-features>;
     ebo::signature "subjects(source, domain) → path";

@@ -101,7 +101,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#successors>: ebo::Function {
     rdfs::label "successors";
-    rdfs::comment "Follow one step from a set of nodes, using a predicate on a graph or a supported two-column edge pattern on a view.";
+    rdfs::comment
+        "Follow one step from a set of nodes, using a predicate on a graph or a supported two-column edge pattern on a \
+            view.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:values-and-collections>;
     ebo::signature "successors(data, nodes, edges) → set";
@@ -110,7 +112,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#fixpoint>: ebo::Function {
     rdfs::label "fixpoint";
-    rdfs::comment "Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start its own reachability proof.";
+    rdfs::comment
+        "Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start \
+            its own reachability proof.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:values-and-collections>;
     ebo::signature "fixpoint(step) → fixed point";
@@ -119,7 +123,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#reduce>: ebo::Function {
     rdfs::label "reduce";
-    rdfs::comment "Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible.";
+    rdfs::comment
+        "Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "reduce(expression, …bindings) → value or residual";
@@ -128,7 +133,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#substitute>: ebo::Function {
     rdfs::label "substitute";
-    rdfs::comment "Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an open calculation.";
+    rdfs::comment
+        "Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an \
+            open calculation.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "substitute(expression, …bindings) → expression";
@@ -137,7 +144,10 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#solve>: ebo::Function {
     rdfs::label "solve";
-    rdfs::comment "With two arguments solve a square full-rank numerical system. With one argument use exact constraints. Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual.";
+    rdfs::comment
+        "With two arguments solve a square full-rank numerical system. With one argument use exact constraints. Find \
+            satisfying bindings in the supported domain. Read the status before using the answers. A search that ran \
+            out of budget can leave a residual.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "solve(goal) / solve(A, b) → report or tensor";
@@ -146,7 +156,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#witness>: ebo::Function {
     rdfs::label "witness";
-    rdfs::comment "Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness.";
+    rdfs::comment
+        "Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "witness(goal) → search report";
@@ -164,7 +175,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#exists>: ebo::Function {
     rdfs::label "exists";
-    rdfs::comment "Check for a path witness or an inferred existential. False needs established absence. With a domain and a predicate, bind one variable in an existential proposition.";
+    rdfs::comment
+        "Check for a path witness or an inferred existential. False needs established absence. With a domain and a \
+            predicate, bind one variable in an existential proposition.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "exists(path) / exists(domain, predicate) → observation or expression";
@@ -182,7 +195,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#prove>: ebo::Function {
     rdfs::label "prove";
-    rdfs::comment "Check a mathematical claim within the available proof methods. Inspect guards and counterexamples before treating it as a rewrite.";
+    rdfs::comment
+        "Check a mathematical claim within the available proof methods. Inspect guards and counterexamples before \
+            treating it as a rewrite.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "prove(claim) → proof report";
@@ -200,7 +215,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#simplify>: ebo::Function {
     rdfs::label "simplify";
-    rdfs::comment "Apply a directed rewrite to a matching expression. A guard that cannot yet be discharged remains an obligation.";
+    rdfs::comment
+        "Apply a directed rewrite to a matching expression. A guard that cannot yet be discharged remains an \
+            obligation.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "simplify(expression, rule) → expression or value";
@@ -209,7 +226,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#encode>: ebo::Function {
     rdfs::label "encode";
-    rdfs::comment "Quote a supported scalar expression or function, providing explicit values for captures. The resulting description is inert.";
+    rdfs::comment
+        "Quote a supported scalar expression or function, providing explicit values for captures. The resulting \
+            description is inert.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "encode(expression, …captures) → description";
@@ -218,7 +237,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#decode>: ebo::Function {
     rdfs::label "decode";
-    rdfs::comment "Validate an encoded expression and recover its structure. Reading it grants no permission to invoke it.";
+    rdfs::comment
+        "Validate an encoded expression and recover its structure. Reading it grants no permission to invoke it.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:reduction-and-solving>;
     ebo::signature "decode(graph) → description";
@@ -245,7 +265,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#dropRows>: ebo::Function {
     rdfs::label "dropRows";
-    rdfs::comment "Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family.";
+    rdfs::comment
+        "Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:linear-algebra>;
     ebo::signature "dropRows(matrix, n) → matrix";
@@ -272,7 +293,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#exp>: ebo::Function {
     rdfs::label "exp";
-    rdfs::comment "Compute the natural exponential. A plain number keeps its precision, and an exact number gives Float64. Large positive inputs can exceed the numerical range.";
+    rdfs::comment
+        "Compute the natural exponential. A plain number keeps its precision, and an exact number gives Float64. Large \
+            positive inputs can exceed the numerical range.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
     ebo::signature "exp(value) → number";
@@ -281,7 +304,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#sqrt>: ebo::Function {
     rdfs::label "sqrt";
-    rdfs::comment "Take a square root. A plain number keeps its precision, and an exact number gives Float64. A negative input fails the finite output check.";
+    rdfs::comment
+        "Take a square root. A plain number keeps its precision, and an exact number gives Float64. A negative input \
+            fails the finite output check.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:dense-models>;
     ebo::signature "sqrt(value) → number or Tensor";
@@ -290,7 +315,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:math#rsqrt>: ebo::Function {
     rdfs::label "rsqrt";
-    rdfs::comment "Take one over the square root. Normalization formulas add a small positive term first to avoid division by zero.";
+    rdfs::comment
+        "Take one over the square root. Normalization formulas add a small positive term first to avoid division by \
+            zero.";
     dcterms::isPartOf <urn:ebo:std:math>;
     dcterms::subject <urn:ebo:topic:dense-models>;
     ebo::signature "rsqrt(value) → number or Tensor";

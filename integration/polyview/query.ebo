@@ -12,6 +12,7 @@ slot(db, term) = if(
     (open: true, name: term, id: store::ANY),
     (open: false, name: term, id: store::idOf(db::terms, term))
 ).
+
 pub compile(db, t) = (
     s: slot(db, t::s),
     p: slot(db, t::p),
@@ -19,11 +20,13 @@ pub compile(db, t) = (
 ).
 
 orAny(found) = if(found::tag == "Some", found::value, store::ANY).
+
 valueOf(slot, row) = if(
     slot::open,
     orAny(get(row, slot::name)),
     slot::id
 ).
+
 pub lookup(db, goal, row) = store::scan(
     db,
     valueOf(goal::s, row),
@@ -37,11 +40,13 @@ agree(state, seen, name, id) = if(
     (ok: state::ok & seen::value == id, row: state::row),
     (ok: state::ok, row: put(state::row, name, id))
 ).
+
 bind(state, slot, id) = if(
     slot::open,
     agree(state, get(state::row, slot::name), slot::name, id),
     (ok: state::ok & slot::id == id, row: state::row)
 ).
+
 pub extend(db, goal, row, i) = bind(
     bind(bind((ok: true, row: row), goal::s, db::s[i]), goal::p, db::p[i]),
     goal::o,
@@ -49,6 +54,7 @@ pub extend(db, goal, row, i) = bind(
 ).
 
 names(goal) = [x::name for x in [goal::s, goal::p, goal::o] if x::open].
+
 connected(goal, known) = count([n for n in names(goal) if n in known]) > 0.
 
 # Prefer a pattern that shares a variable with the rows so far, then the one
@@ -57,6 +63,7 @@ cost(db, goal, known) = {
     size = lookup(db, goal, emptyMap())::size.
     if(connected(goal, known), size, size + db::size + 1)
 }.
+
 without(xs, k) = [xs[i] for i in store::positions(xs) if i != k].
 
 # A goal with since > 0 only accepts facts from that round of inference on.
@@ -64,6 +71,7 @@ matches(db, goal, row) = {
     rows = toList(lookup(db, goal, row)::rows).
     if(goal::since == 0, rows, [i for i in rows if db::rounds[i] >= goal::since])
 }.
+
 step(db, goal, rows) = [
     next::row for row in rows for i in matches(db, goal, row) for next in [extend(db, goal, row, i)] if next::ok
 ].
@@ -86,6 +94,7 @@ pub solve(db, where) = join(
     db,
     map(t => (...compile(db, t), since: 0), where)
 ).
+
 pub textAt(db, row, name) = store::termAt(db::terms, get(row, name)::value).
 
 # One list of terms per solution, in the order of the requested variables.

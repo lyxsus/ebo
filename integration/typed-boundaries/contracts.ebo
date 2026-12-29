@@ -14,7 +14,10 @@ pub result = parseJson(
 ).
 
 # The closed revision requires a label, which may still be null.
-pub strictResult = (...result::{type, properties, additionalProperties}, required: ["id", "balance", "label"]).
+pub strictResult = (
+    ...result::{type, properties, additionalProperties},
+    required: ["id", "balance", "label"]
+).
 
 # Only the two local optional-field schemas enter this path.
 optionalProblems(contract, value) = {
@@ -29,7 +32,8 @@ optionalProblems(contract, value) = {
 # Expose diagnostics for schema changes without allowing a caller to select
 # the schema used by the mapper.
 pub inspectOptional(contractText: String, body: String): List = optionalProblems(
-    parseJson(contractText), parseJson(body)
+    parseJson(contractText),
+    parseJson(body)
 ).
 
 invalid(reasons) = (tag: "Invalid", reasons: reasons, rows: []).
@@ -37,13 +41,21 @@ invalid(reasons) = (tag: "Invalid", reasons: reasons, rows: []).
 pub checkParameters(body: String): Outcome = {
     value = parseJson(body).
     reasons = optionalProblems(parameters, value).
-    if(count(reasons) > 0, invalid(reasons), (tag: "Valid", reasons: [], rows: [value]))
+    if(
+        count(reasons) > 0,
+        invalid(reasons),
+        (tag: "Valid", reasons: [], rows: [value])
+    )
 }.
 
 # Keep the parsed value local. No public call accepts a validation receipt.
 readResult(body, strict) = {
     value = parseJson(body).
-    reasons = if(strict, schema::validate(strictResult, value), optionalProblems(result, value)).
+    reasons = if(
+        strict,
+        schema::validate(strictResult, value),
+        optionalProblems(result, value)
+    ).
     if {
         count(reasons) > 0 => invalid(reasons);
         value::id == "" => (tag: "Refused", reasons: ["empty account id"], rows: []);
@@ -56,4 +68,5 @@ readResult(body, strict) = {
 }.
 
 pub mapResult(body: String): Outcome = readResult(body, false).
+
 pub mapStrictResult(body: String): Outcome = readResult(body, true).

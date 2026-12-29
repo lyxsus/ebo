@@ -1,12 +1,15 @@
 # A relation defines logical row order. Lists give explicit feature order.
 :: = <urn:demo:>.
+
 g = graph {
     cy active yes.
     bo active yes.
 }.
+
 patternOfPeople = pattern(?person) {
     ?person active yes.
 }.
+
 people = match(snapshot(g), patternOfPeople).
 features = [age, salary].
 hidden = [score].

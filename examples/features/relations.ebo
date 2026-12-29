@@ -12,8 +12,24 @@ team = graph {
 }.
 
 # One vector per column. People become positions in terms; ages stay numbers.
-links = rowTensors(match(snapshot(team), pattern(?from, ?to) { ?from knows ?to. })).
-ages = rowTensors(match(snapshot(team), pattern(?who, ?age) { ?who age ?age. })).
+links = rowTensors(
+    match(
+        snapshot(team),
+        pattern(?from, ?to) {
+            ?from knows ?to.
+        }
+    )
+).
+
+ages = rowTensors(
+    match(
+        snapshot(team),
+        pattern(?who, ?age) {
+            ?who age ?age.
+        }
+    )
+).
+
 older = toFloat32(ages::columns::age) + 1.
 
 # Numbers computed on tensors go back into a graph, one triple for each row.
@@ -24,5 +40,12 @@ answer = [
     toList(links::columns::to),
     links::terms,
     toList(older),
-    count(match(snapshot(next), pattern(?who, ?age) { ?who nextAge ?age. }))
+    count(
+        match(
+            snapshot(next),
+            pattern(?who, ?age) {
+                ?who nextAge ?age.
+            }
+        )
+    )
 ].

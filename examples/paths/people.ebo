@@ -1,7 +1,10 @@
 ...std::rdf::prelude.
 :: = <https://example.org/>.
+
 Address = shape { city: String; country: String }.
+
 Organization = shape { name: String; address: Address? }.
+
 Person = shape { name: String; email: String?; employer: Organization*; paper: IRI* }.
 
 knowledge = graph {
@@ -9,6 +12,7 @@ knowledge = graph {
     lab { name "Lab"; address { city "Tbilisi"; country "GE" } }.
     university { name "University"; address { city "Paris"; country "FR" } }.
 }.
+
 bo = view(Person, knowledge[::bo]).
 cities = bo::employer::address::city.
 profile = bo::{name, email, paper, employer::{name, address::{city, country}}}.

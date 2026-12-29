@@ -4,7 +4,11 @@
 ...std::collections.
 :: = <urn:x:>.
 # ---
-[position([::a, ::b, ::c], ::b), position([3, 5, 7], 7), position([3, 3], 3)].
+[
+    position([::a, ::b, ::c], ::b),
+    position([3, 5, 7], 7),
+    position([3, 3], 3)
+].
 # ---
 [format("h.", 3, ".", "attn", -5)].
 # ---

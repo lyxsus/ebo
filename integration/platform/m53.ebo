@@ -3,6 +3,7 @@
 ...std::collections.
 rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 :: = <urn:review:>.
+
 pub questions() = [
     "urn:check:optedIn",
     "urn:check:graphs",
@@ -13,7 +14,9 @@ pub questions() = [
     "urn:check:fellow",
     "urn:check:subclass"
 ].
+
 fact(on, g) = if(on, g, graph {}).
+
 eligible = pattern(?person) {
     q optedIn ?person.
     q topic ?topic.
@@ -22,6 +25,7 @@ eligible = pattern(?person) {
     ?person: Fellow.
     Fellow rdfs::subClassOf Researcher.
 }.
+
 pub goal(b) = {
     facts = fact(
         b[0],

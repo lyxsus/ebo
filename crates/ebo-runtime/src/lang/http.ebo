@@ -9,6 +9,7 @@
 {
     fail, try, ask, finish, follow, isNatural, natural, isText
 } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 # Milliseconds to wait for a client, to read a request, to write a reply and to
@@ -21,7 +22,8 @@ COMPUTE = 15000.
 # Bytes that a connection may read or write, and connections at a time.
 BYTES = 8192.
 ACTIVE = 16.
-USAGE = "usage: ebo-http [--async [--metal | --tunes [--metal] [--workers 1..=8]]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)".
+USAGE =
+    "usage: ebo-http [--async [--metal | --tunes [--metal] [--workers 1..=8]]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)".
 
 after(list, n) = [list[i] for i in std::nn::arange(n, max(count(list), n), 1)].
 

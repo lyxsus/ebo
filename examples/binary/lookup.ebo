@@ -1,5 +1,6 @@
 # A small RDF controller with two sources for the same transition.
 :: = <https://example.org/toggle/>.
+
 facts = graph {
     a { prior off; signal press; result on }.
     b { prior off; signal press; result on }.
@@ -7,9 +8,11 @@ facts = graph {
     d { prior off; signal hold; result off }.
     f { prior on; signal hold; result on }.
 }.
+
 p = pattern(?before, ?event, ?after) {
     ?record { prior ?before; signal ?event; result ?after }.
 }.
+
 records = match(snapshot(facts), p).
 table: LookupTable = discoverTable(records, [[off, on], [press, hold]], [[off, on]]).
 answer = lookup(table, [off, press]).

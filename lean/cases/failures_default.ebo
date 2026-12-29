@@ -2,5 +2,9 @@
 :: = <urn:x:>.
 ...std::prelude.
 ...std::rdf::prelude.
-g = graph { bo tag "a". }.
+
+g = graph {
+    bo tag "a".
+}.
+
 otherwise(g[::bo]::age, 1 / 0).

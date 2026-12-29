@@ -5,17 +5,21 @@ http = src::"./server.ebo".
 depot = src::"./depot.ebo".
 
 pub start() = http::start().
+
 problem(status, reason, head) = http::jsonReply(status, (error: reason), head).
+
 submit(key, head) = if(
     depot::valid(key),
     (op: "compute", value: key, state: (key: key, head: head)),
     problem("400 Bad Request", "unknown depot", head)
 ).
+
 route(path, head) = if(
     matchesRegex(path, "^/depot/[^/]+$"),
     submit(split(path, "/")[2], head),
     http::defaultReply(path, head)
 ).
+
 pub step(buffer, event, chunk) = {
     action = http::receive(buffer, event, chunk).
     if(action::op == "route", route(action::path, action::head), action)
@@ -37,6 +41,7 @@ checked(state, receipt) = if(
     ),
     problem("500 Internal Server Error", "reference mismatch", state::head)
 ).
+
 pub resume(state, event, receipt) = if {
     event == "ok" => checked(state, receipt);
     event == "timeout" => problem("504 Gateway Timeout", "compute timeout", state::head);
@@ -45,5 +50,7 @@ pub resume(state, event, receipt) = if {
 }.
 
 pub test_submit() = route("/depot/a", false)::value == "a".
+
 pub test_invalid() = route("/depot/c", false)::op == "write_close".
+
 pub test_health() = route("/health", false)::op == "write_close".

@@ -7,7 +7,9 @@ start = graph {
     bo age 2.
     cy age 3.
 }.
+
 before = snapshot(start, complete: true, incremental: true).
+
 after = add(
     remove(
         before,
@@ -19,6 +21,7 @@ after = add(
         bo age 4.
     }
 ).
+
 features = src::columns::{age}.
 oldKeys = subjects(before, [::bo, ::cy]).
 newKeys = subjects(after, [::bo, ::cy]).

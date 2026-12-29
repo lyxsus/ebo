@@ -6,12 +6,14 @@ people = snapshot(data, named: staff).
 policy = snapshot(data, named: checks).
 joined = materialize(asserted(schema) | asserted(people), owlRL).
 errors = validate(joined, policy).
+
 trial = remove(
     people,
     graph {
         bo: Employee.
     }
 ).
+
 after = validate(trial, policy).
 original = validate(people, policy).
 # Expect one violation, then zero targets, then the original violation again.

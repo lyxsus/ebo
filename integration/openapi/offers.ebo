@@ -16,6 +16,7 @@ pub mapping = [
 # A number needs a unit. It can name a required field of the same object or
 # be one of the fixed units below.
 fixed = ["item"].
+
 pub unclear(doc, schema, mapping) = {
     row = resolve(doc, resolve(doc, schema)::items).
     certain(name) = if(has(row::properties, name), name in row::required, false).
@@ -29,8 +30,11 @@ pub unclear(doc, schema, mapping) = {
 }.
 
 pub counted(value) = (state: "Known", value: value).
+
 pub unknown = (state: "Unknown").
+
 offer(id, code, amount, currency, stock) = (id: id, code: code, amount: amount, currency: currency, stock: stock).
+
 pub fromJson(rows) = map(
     r => offer(
         sku::(r::sku),
@@ -46,25 +50,32 @@ pub fromJson(rows) = map(
 # with neither statement is an error, like a missing field in the reply.
 pub fromGraph(data) = {
     view = snapshot(data, complete: true).
-    map(id => {
-        row = view[id].
-        stock = known(row::(shop::stock)).
-        offer(
-            id,
-            unique(row::(shop::code)),
-            unique(row::(shop::price)),
-            unique(row::(shop::currency)),
-            if {
-                count(stock) == 1 => counted(stock[0]);
-                known(row::(shop::stockState)) == [shop::Uncounted] => unknown;
-                else => require(false, unknown, message: "expected one stock statement")
-            }
-        )
-    }, known(subjects(view, shop::Offer)))
+    map(
+        id => {
+            row = view[id].
+            stock = known(row::(shop::stock)).
+            offer(
+                id,
+                unique(row::(shop::code)),
+                unique(row::(shop::price)),
+                unique(row::(shop::currency)),
+                if {
+                    count(stock) == 1 => counted(stock[0]);
+                    known(row::(shop::stockState)) == [shop::Uncounted] => unknown;
+                    else => require(false, unknown, message: "expected one stock statement")
+                }
+            )
+        },
+        known(subjects(view, shop::Offer))
+    )
 }.
 
 # Works on the view and never asks where it came from.
 pub inStock(offers, currency) = filter(
     offers,
-    o => if(o::currency == currency, if(o::stock::state == "Known", o::stock::value > 0, false), false)
+    o => if(
+        o::currency == currency,
+        if(o::stock::state == "Known", o::stock::value > 0, false),
+        false
+    )
 ).

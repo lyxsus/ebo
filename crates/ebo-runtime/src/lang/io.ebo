@@ -7,6 +7,7 @@
 ...std::encoding.
 { fail, failed, ask, finish, usage, follow, isText, part, same } = src::steps.
 { acquire, boundPage, pageMatches } = src::grants.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(arguments) = if(
@@ -144,7 +145,8 @@ recalled(s, line) = if(
 checked(s, row) = {
     eof = part(row, "eof").
     if {
-        !same(part(row, "program"), s::run::program) | !same(part(row, "request"), s::request) | !same(part(row, "ordinal"), s::ordinal) | !same(part(row, "digest"), digestOf(part(row, "value"))) =>
+        !same(part(row, "program"), s::run::program) | !same(part(row, "request"), s::request)
+            | !same(part(row, "ordinal"), s::ordinal) | !same(part(row, "digest"), digestOf(part(row, "value"))) =>
             fail("receipt mismatch");
         jsonKind(eof) != "boolean" => fail("missing stream marker");
         boundPage(s::request) => ask(

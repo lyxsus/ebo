@@ -24,14 +24,17 @@ reasons = match(
 # Derive each saved card again from the original facts.
 source = snapshot(load("./members.ebo")).
 again = derive(source, policy).
+
 recheck(row) = {
     goal = [row::fields::person, ::has, ::libraryCard].
     pub ok = verifyEvidence(source, policy, goal, evidenceFor(again, goal)).
 }::ok.
+
 holders = match(
     claimed,
     pattern(?person) {
         ?person has libraryCard.
     }
 ).
+
 checks = map(recheck, rowRecords(holders)).

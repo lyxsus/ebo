@@ -20,6 +20,7 @@ songbook = graph {
     lamb { title "Mary Had a Little Lamb"; melody "E D C D E E E D D D E G G" }.
     grace { title "Amazing Grace"; melody "G C E C E D C A G" }.
 }.
+
 songs = pattern(?song) {
     ?song melody ?notes.
 }.
@@ -28,8 +29,11 @@ songs = pattern(?song) {
 names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"].
 octave = arange(12).
 rest = 12.
+
 pitch(name) = [note for note in octave if names[note] == name][0].
+
 raise(note, steps) = if(note == rest, rest, if(note + steps < 12, note + steps, note + steps - 12)).
+
 fit(notes, size) = take(concat(notes, [rest for i in arange(size)]), size).
 
 # Each note is twelve numbers with a one at its pitch. A rest is all zeros.
@@ -37,6 +41,7 @@ sound = tensor(
     "Float32",
     [[if(note == pitch, 1, 0) for pitch in octave] for note in arange(13)]
 ).
+
 joined(parts) = {
     more(all, i) = concat(all, parts[i + 1]).
     iterate(parts[0], count(parts) - 1, more)
@@ -84,7 +89,9 @@ pub open(blocks) = {
         keys: keys
     )
 }.
+
 pub library() = open(8).
+
 pub shelf() = open(1).
 
 # Ten to twelve notes. The path never becomes Ebo source.
@@ -103,6 +110,7 @@ readings(heard) = {
         [concat(take(heard, i), after(i + 1)) for i in spots]
     )
 }.
+
 # How many whole times size goes into value.
 times(value, size, limit) = count([n for n in arange(limit) if n * size <= value]) - 1.
 
@@ -144,7 +152,9 @@ pub answer(book, path: String) = {
 }.
 
 books = shelf().
+
 found(path) = answer(books, path).
+
 pub test_exact() = found("E-E-F-G-G-F-E-D-C-C-D-E") == (
     tune: "Ode to Joy",
     matched: 12,
@@ -152,9 +162,15 @@ pub test_exact() = found("E-E-F-G-G-F-E-D-C-C-D-E") == (
     semitones: 0,
     compared: 1989000
 ).
+
 pub test_other_key() = found("A-A-Bb-C-C-Bb-A-G-F-F")::semitones == 5.
+
 pub test_wrong_note() = found("C-C-G-G-A-Bb-G-F-F-E")::tune == "Twinkle, Twinkle, Little Star".
+
 pub test_skipped_note() = found("E-E-F-G-F-E-D-C-C-D-E")::matched == 11.
+
 pub test_doubled_note() = found("E-E-F-G-G-G-F-E-D-C-C")::matched == 10.
+
 pub test_middle() = found("Eb-E-Eb-E-B-D-C-A-C-E")::tune == "Für Elise".
+
 pub test_invalid() = map(valid, ["E-E-F-G-G", "E-E-F-G-G-F-E-D-C-H", "E--E-F-G-G-F-E-D-C-C"]) == [false, false, false].

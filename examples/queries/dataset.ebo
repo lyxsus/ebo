@@ -12,27 +12,34 @@ empty = snapshot(source, named: pending).
 homeOf = pattern(?who, ?place) {
     ?who home ?place.
 }.
+
 officeOf = pattern(?who, ?place) {
     ?who office ?place.
 }.
+
 shared = match(facts, homeOf & officeOf).
+
 tagged = match(
     facts,
     pattern(?who) {
         ?who name "Bo"@en.
     }
 ).
+
 number(n) = pattern(?who) {
     ?who num $n.
 }.
+
 exact = match(facts, number("01"^^xsd::integer)).
 different = match(facts, number(1)).
+
 quoted = match(
     facts,
     pattern(?id) {
         ?id rdf::reifies <<(bo employer lab)>>.
     }
 ).
+
 places = match(
     facts,
     pattern(?first) {
@@ -40,9 +47,11 @@ places = match(
         ?list rdf::first ?first.
     }
 ).
+
 targets = pattern(?shape) {
     ?shape sh::targetNode bo.
 }.
+
 checks = match(shapesView, targets).
 absent = match(empty, targets).
 why(exact, who: bo).

@@ -19,15 +19,18 @@ PATCH = concat(NUL, "patch:").
 # state and the answer, or `fault` with the state and the message of a failure.
 # Both are functions of a module. The file is closed before either.
 pub then(s, done) = (s: s, done: done, fault: failed).
+
 pub act(does, value, s, next) = try(does, value, s, next, broken).
 
 broken(s, message) = refuse(s::k, message).
+
 pub refuse(k, message) = ask("closeTables", null(), (k: k, message: message), refused).
 
 refused(s, nothing) = {
     fault = s::k::fault.
     fault(s::k::s, s::message)
 }.
+
 pub deliver(k, value) = {
     done = k::done.
     done(k::s, value)
@@ -134,6 +137,7 @@ loaded(s, data) = deliver(s::k, (revision: s::revision, data: data)).
 # ---- The index ----
 
 AXES = ["s", "p", "o", "g"].
+
 pub axisAt(axis) = {
     found = [i for i in [0, 1, 2, 3] if AXES[i] == axis].
     if(count(found) == 0, null(), found[0])

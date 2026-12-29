@@ -6,6 +6,7 @@ today = represent(plans::decide, edits: "snapshot", copies: 4096).
 future = represent(plans::decide, edits: "mutable", copies: 4096).
 collision = distinguish(future, plans::ctx, plans::one).
 early = buildIndex(future, plans::ctx).
+
 later = updateIndex(
     early,
     [
@@ -17,6 +18,7 @@ later = updateIndex(
         ]
     ]
 ).
+
 last = updateIndex(
     later,
     [
@@ -28,6 +30,7 @@ last = updateIndex(
         ]
     ]
 ).
+
 answers = [answer(early), answer(later), answer(last)].
 checked = [verifyIndex(later, plans::one), verifyIndex(last, plans::short)].
 # Force a one-bit predictor. Every mistaken prediction needs an exact correction.

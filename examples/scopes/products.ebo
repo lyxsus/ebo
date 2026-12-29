@@ -3,7 +3,9 @@ Point = (x: Int, y: Int).
 p: Point = (x: 3, y: 4).
 tagged = (...p, label: "origin offset").
 coords = tagged::{x, y}.
+
 squared(x: Int, y: Int) = x * x + y * y.
+
 result = squared(...coords).
 
 geometry = {
@@ -14,5 +16,6 @@ geometry = {
         scale * (a + b)
     }.
 }.
+
 answer = geometry::measure(p).
 # Expect result 25 and answer 50.

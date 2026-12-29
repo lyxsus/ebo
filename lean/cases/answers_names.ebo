@@ -6,5 +6,7 @@ keys = [west, lab].
 [keys, west == west, west == lab, ::west == west].
 # --- A definition or a parameter of the same name comes first.
 west = 1.
+
 f(lab) = [lab, west, east].
+
 f(2).

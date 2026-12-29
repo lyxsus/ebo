@@ -1,12 +1,16 @@
 # Observe one employer set. All edits affect assertions before projection.
 :: = <https://example.org/review/>.
 keys = [west, lab, east, north].
+
 accepts(s) = count(s) <= 1.
+
 now = discover(accepts, keys, edits: "snapshot").
 insert = discover(accepts, keys, edits: "insert").
 mutable = discover(accepts, keys, edits: "mutable").
+
 # Expect 2, 6, 16 states and 1, 5, 15 nonconstant linear coordinates.
 employers(g) = count(objects(g, bo, employer)) <= 1.
+
 aliases = [[west, lab]].
 materialized = discover(employers, keys, view: "owlSameAs", sameAs: aliases, edits: "insert").
 projected = discover(employers, keys, view: "alias", sameAs: aliases, edits: "insert").
@@ -17,12 +21,15 @@ after = runPlan(mutable, [west, lab], [["remove", west]]).
 
 # Two identical closures can diverge after deleting one assertion.
 editable = discover(employers, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable").
+
 one = graph {
     bo employer west.
 }.
+
 both = graph {
     bo { employer west, lab }.
 }.
+
 dropWest = [["remove", west]].
 separated = distinguish(editable, one, both).
 rechecked = [runPlan(editable, one, dropWest), runPlan(editable, both, dropWest)].

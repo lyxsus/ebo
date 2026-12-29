@@ -11,6 +11,7 @@
 { arange } = std::nn.
 { floor } = std::math.
 { fail, ask, finish, usage, follow } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(op, a) = {
@@ -30,12 +31,14 @@ pub start(op, a) = {
 }.
 
 print(value) = ask("print", toJson(value), null(), printed).
+
 printed(s, nothing) = finish(true).
 
 # `quantize`: the projections of a GPT-2 or Qwen checkpoint go to fewer bits.
 GPT = "\\.(attn\\.c_attn|attn\\.c_proj|mlp\\.c_fc|mlp\\.c_proj)\\.weight$".
 
 gptKey(name) = matchesRegex(name, "^h\\.") & matchesRegex(name, GPT).
+
 qwenKey(name) = matchesRegex(name, "^model\\.layers\\.") & matchesRegex(
     name,
     "_proj\\.weight$"
@@ -109,9 +112,13 @@ markup(s, text) = ask(
     s,
     selected
 ).
+
 selected(s, texts) = paged(s, [join(texts, " ")]).
+
 plain(s, text) = paged(s, [text]).
+
 source(s, text) = ask("parse", text, s, data).
+
 data(s, value) = paged(s, [join(flatten(value), " ")]).
 
 flatten(value) = {
@@ -158,6 +165,7 @@ readTokens(s, nothing) = if(
 ).
 
 rendered(s, text) = ask("encode", text, text, encoded).
+
 encoded(text, ids) = print((ids: ids, text: text)).
 
 # `investigate`: the model picks the passage of a document that answers a
@@ -184,9 +192,7 @@ policy(s, source) = ask(
 ).
 
 terms(text) = [
-    lower(found::text)
-    for found in findRegex(text, "[\\p{Alphabetic}\\p{N}]+")
-    if byteLength(toUtf8(found::text)) > 2
+    lower(found::text) for found in findRegex(text, "[\\p{Alphabetic}\\p{N}]+") if byteLength(toUtf8(found::text)) > 2
 ].
 
 linked(s, nothing) = {
@@ -194,26 +200,30 @@ linked(s, nothing) = {
     if(
         count(keys) < 1 | count(keys) > 64,
         fail("expected 1..64 distinct query terms of length >=3"),
-        scan((
-            a: s::a,
-            document: s::document,
-            keys: keys,
-            page: 0,
-            spans: [],
-            pool: []
-        ))
+        scan(
+            (
+                a: s::a,
+                document: s::document,
+                keys: keys,
+                page: 0,
+                spans: [],
+                pool: []
+            )
+        )
     )
 }.
 
 scan(s) = if {
-    s::page == count(s::document::pages) => open((
-        a: s::a,
-        document: s::document,
-        keys: s::keys,
-        spans: s::spans,
-        pool: s::pool,
-        opened: []
-    ));
+    s::page == count(s::document::pages) => open(
+        (
+            a: s::a,
+            document: s::document,
+            keys: s::keys,
+            spans: s::spans,
+            pool: s::pool,
+            opened: []
+        )
+    );
     else => ask("wordSpans", s::document::pages[s::page], s, spanned)
 }.
 
@@ -226,8 +236,7 @@ windows(words) = {
             word: at,
             start: words[at][0],
             end: words[if(at + WINDOW - 1 < n - 1, at + WINDOW - 1, n - 1)][1]
-        )
-        for at in [i * STRIDE for i in arange(0, if(n == 0, 0, more + 1), 1)]
+        ) for at in [i * STRIDE for i in arange(0, if(n == 0, 0, more + 1), 1)]
     ]
 }.
 
@@ -258,21 +267,22 @@ sliced(c, texts) = {
             start: c::windows[i]::start,
             end: c::windows[i]::end,
             hits: hits(s::keys, texts[i])
-        )
-        for i in arange(0, count(texts), 1)
+        ) for i in arange(0, count(texts), 1)
     ].
     pool = concat(s::pool, [w for w in all if 1 in w::hits]).
     if(
         count(pool) > CANDIDATES,
         fail("too many matching windows"),
-        scan((
-            a: s::a,
-            document: s::document,
-            keys: s::keys,
-            page: s::page + 1,
-            spans: concat(s::spans, [c::words]),
-            pool: pool
-        ))
+        scan(
+            (
+                a: s::a,
+                document: s::document,
+                keys: s::keys,
+                page: s::page + 1,
+                spans: concat(s::spans, [c::words]),
+                pool: pool
+            )
+        )
     )
 }.
 
@@ -291,8 +301,7 @@ open(s) = if {
             inputs: (
                 matchesByTerm: gather([w::hits for w in s::pool]),
                 frequency: [
-                    sum([w::hits[i] for w in s::pool])
-                    for i in arange(0, count(s::keys), 1)
+                    sum([w::hits[i] for w in s::pool]) for i in arange(0, count(s::keys), 1)
                 ],
                 windows: count(s::pool)
             )
@@ -353,25 +362,29 @@ added(k, texts) = {
             text: texts[0]
         )
     ).
-    open((
-        a: s::a,
-        document: s::document,
-        keys: s::keys,
-        spans: s::spans,
-        pool: [w for w in s::pool if w::page != c::page],
-        opened: concat(s::opened, [item])
-    ))
+    open(
+        (
+            a: s::a,
+            document: s::document,
+            keys: s::keys,
+            spans: s::spans,
+            pool: [w for w in s::pool if w::page != c::page],
+            opened: concat(s::opened, [item])
+        )
+    )
 }.
 
 squeezed(text) = join(words(text), " ").
 
 compose(s) = if {
-    count(s::opened) == 0 => print((
-        evidence: null(),
-        opened: [],
-        reason: "no matching windows",
-        sha256: s::document::sha256
-    ));
+    count(s::opened) == 0 => print(
+        (
+            evidence: null(),
+            opened: [],
+            reason: "no matching windows",
+            sha256: s::document::sha256
+        )
+    );
     else => {
         lines = [
             join(
@@ -382,8 +395,7 @@ compose(s) = if {
                     "\n"
                 ],
                 ""
-            )
-            for i in arange(0, count(s::opened), 1)
+            ) for i in arange(0, count(s::opened), 1)
         ].
         message = join(
             [
@@ -396,12 +408,14 @@ compose(s) = if {
             ""
         ).
         labels = concat([LABELS[i] for i in arange(0, count(s::opened), 1)], ["X"]).
-        label((
-            s: s,
-            message: message,
-            labels: labels,
-            actions: []
-        ))
+        label(
+            (
+                s: s,
+                message: message,
+                labels: labels,
+                actions: []
+            )
+        )
     }
 }.
 
@@ -427,12 +441,14 @@ label(s) = if {
 labelled(s, ids) = if(
     count(ids) != 1,
     fail("expected single-token labels"),
-    label((
-        s: s::s,
-        message: s::message,
-        labels: s::labels,
-        actions: concat(s::actions, ids)
-    ))
+    label(
+        (
+            s: s::s,
+            message: s::message,
+            labels: s::labels,
+            actions: concat(s::actions, ids)
+        )
+    )
 ).
 
 prompted(s, text) = ask("encode", text, s, tokenized).
@@ -486,13 +502,15 @@ passed(c, nothing) = decode(c).
 
 answered(c, index) = {
     s = c::s::s.
-    print((
-        choice: c::s::labels[index],
-        evidence: if(index < count(s::opened), s::opened[index], null()),
-        metalRequested: count(s::a) == 5,
-        opened: s::opened,
-        promptTokens: count(c::tokens),
-        question: s::a[3],
-        sha256: s::document::sha256
-    ))
+    print(
+        (
+            choice: c::s::labels[index],
+            evidence: if(index < count(s::opened), s::opened[index], null()),
+            metalRequested: count(s::a) == 5,
+            opened: s::opened,
+            promptTokens: count(c::tokens),
+            question: s::a[3],
+            sha256: s::document::sha256
+        )
+    )
 }.

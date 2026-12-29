@@ -2,6 +2,7 @@
 Square = pattern(?x: Int, ?y: Int) {
     ?y == ?x * ?x.
 }.
+
 forward = solve(Square & (?x == 3)).
 backward = solve(Square & (?y == 9)).
 restricted = solve(Square & (?y == 9) & (?x > 0)).

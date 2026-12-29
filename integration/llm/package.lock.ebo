@@ -1,30 +1,173 @@
 :: = <ebo:lock/>.
-lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
-pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae: Package { name "ebo-json-schema"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-json-schema@0.1.0"; revision ""; manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848" }.
-pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5: Package { name "ebo-llm"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-llm@0.1.0"; revision ""; manifest "2881fa0270a5da2b23872e966faf096900d7c9d2246760ffd438f1673ed3c12b" }.
-ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb: Package { name "ebo-http"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-http@0.1.0"; revision ""; manifest "2ab0018b81e1abcc12dc7d09b30ad0baa08e849112a1c652c13463ee40fd9415" }.
-project: Package { name "llm-qualification"; version "0.1.0"; edition "2027"; entry "main.ebo"; source "workspace"; revision ""; manifest "b6d71bdcd3e0bbdac1724eff9af5927a00b0e2ae80515ad812500fb233c72698" }.
-binding0: Binding { owner pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5; alias "http"; requirement "^0.1"; target ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb }.
-binding1: Binding { owner pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5; alias "schema"; requirement "^0.1"; target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae }.
-binding2: Binding { owner project; alias "llm"; requirement "^0.1"; target pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5 }.
-binding3: Binding { owner project; alias "schema"; requirement "^0.1"; target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae }.
-resource0: Resource { location "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; sha256 "32aab1e46f6383e7640fc31943e1fa26558394c18f13c1b1b564edfc2729e793" }.
-resource1: Resource { location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; sha256 "9618e9bba15273db9b730b4f716075c1afa68ba59af93a886b654b5ddabbe0ea" }.
-resource2: Resource { location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; sha256 "1027cfdcbe1e5af80152e7ca4dc13b8a15e75e4f7bb470fc625c65a64eda550a" }.
-resource3: Resource { location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo"; sha256 "86e8c1c0580d7f6ceb570a9f3c8d128f90a23f03bd0903bb61d42f11b84d5a12" }.
-resource4: Resource { location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo"; sha256 "03dfcfafac718fbe497f0d844cfecccefc87f83be995bf7b6d5fa90835b38fd2" }.
-resource5: Resource { location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo"; sha256 "af019fe68d0224ad0d76835ee410fa74d6c7fdb2d2db2388bce055e7d64edabe" }.
-resource6: Resource { location "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; sha256 "ac825454fdb9889f579abd4d4616c57baa7063cd3fb60c6c082e518f1a1f7ce9" }.
-link0: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link1: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; request "src::contracts"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; components "1" }.
-link2: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; request "src::local"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo"; components "1" }.
-link3: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; request "src::responses"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo"; components "1" }.
-link4: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; request "src::tools"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo"; components "1" }.
-link5: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo"; request "src::contracts"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; components "1" }.
-link6: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo"; request "packages::http"; destination "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; components "0" }.
-link7: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link8: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo"; request "src::contracts"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; components "1" }.
-link9: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link10: Link { origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo"; request "src::contracts"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo"; components "1" }.
-link11: Link { origin "project/main.ebo"; request "packages::llm"; destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo"; components "0" }.
-link12: Link { origin "project/main.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
+lock: Lock {
+    format "ebo-lock/1";
+    stdlib "ebo-std/1";
+    resolver "semver-highest-compatible/1";
+    root project
+}.
+pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae: Package {
+    name "ebo-json-schema";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "pkg:ebo-json-schema@0.1.0";
+    revision "";
+    manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848"
+}.
+pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5: Package {
+    name "ebo-llm";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "pkg:ebo-llm@0.1.0";
+    revision "";
+    manifest "2881fa0270a5da2b23872e966faf096900d7c9d2246760ffd438f1673ed3c12b"
+}.
+ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb: Package {
+    name "ebo-http";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "pkg:ebo-http@0.1.0";
+    revision "";
+    manifest "2ab0018b81e1abcc12dc7d09b30ad0baa08e849112a1c652c13463ee40fd9415"
+}.
+project: Package {
+    name "llm-qualification";
+    version "0.1.0";
+    edition "2027";
+    entry "main.ebo";
+    source "workspace";
+    revision "";
+    manifest "b6d71bdcd3e0bbdac1724eff9af5927a00b0e2ae80515ad812500fb233c72698"
+}.
+binding0: Binding {
+    owner pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5;
+    alias "http";
+    requirement "^0.1";
+    target ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb
+}.
+binding1: Binding {
+    owner pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5;
+    alias "schema";
+    requirement "^0.1";
+    target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae
+}.
+binding2: Binding {
+    owner project;
+    alias "llm";
+    requirement "^0.1";
+    target pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5
+}.
+binding3: Binding {
+    owner project;
+    alias "schema";
+    requirement "^0.1";
+    target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae
+}.
+resource0: Resource {
+    location "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    sha256 "32aab1e46f6383e7640fc31943e1fa26558394c18f13c1b1b564edfc2729e793"
+}.
+resource1: Resource {
+    location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    sha256 "9618e9bba15273db9b730b4f716075c1afa68ba59af93a886b654b5ddabbe0ea"
+}.
+resource2: Resource {
+    location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    sha256 "1027cfdcbe1e5af80152e7ca4dc13b8a15e75e4f7bb470fc625c65a64eda550a"
+}.
+resource3: Resource {
+    location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo";
+    sha256 "86e8c1c0580d7f6ceb570a9f3c8d128f90a23f03bd0903bb61d42f11b84d5a12"
+}.
+resource4: Resource {
+    location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo";
+    sha256 "03dfcfafac718fbe497f0d844cfecccefc87f83be995bf7b6d5fa90835b38fd2"
+}.
+resource5: Resource {
+    location "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo";
+    sha256 "af019fe68d0224ad0d76835ee410fa74d6c7fdb2d2db2388bce055e7d64edabe"
+}.
+resource6: Resource {
+    location "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo";
+    sha256 "ac825454fdb9889f579abd4d4616c57baa7063cd3fb60c6c082e518f1a1f7ce9"
+}.
+link0: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link1: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    request "src::contracts";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    components "1"
+}.
+link2: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    request "src::local";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo";
+    components "1"
+}.
+link3: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    request "src::responses";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo";
+    components "1"
+}.
+link4: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    request "src::tools";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo";
+    components "1"
+}.
+link5: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/local.ebo";
+    request "src::contracts";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    components "1"
+}.
+link6: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo";
+    request "packages::http";
+    destination "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo";
+    components "0"
+}.
+link7: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link8: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/responses.ebo";
+    request "src::contracts";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    components "1"
+}.
+link9: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link10: Link {
+    origin "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/tools.ebo";
+    request "src::contracts";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/contracts.ebo";
+    components "1"
+}.
+link11: Link {
+    origin "project/main.ebo";
+    request "packages::llm";
+    destination "pe0ce083e2f38f1f9c7bc42e086e06758b5c238ea0546ec50abe89f031e9b13a5/lib.ebo";
+    components "0"
+}.
+link12: Link {
+    origin "project/main.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.

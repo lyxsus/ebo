@@ -5,10 +5,13 @@
 ...std::json.
 { arange } = std::nn.
 { fail, ask, finish, usage, follow, object, isNatural, natural, toMap } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 print(text) = ask("write", concat(text, "\n"), null(), wrote).
+
 wrote(s, nothing) = finish(true).
+
 printed(s, text) = print(text).
 
 pub start(a) = {
@@ -39,11 +42,15 @@ pub start(a) = {
 load(a, pin, next) = ask("load", (file: a[1], pin: pin), a, next).
 
 inspected(a, nothing) = ask("receipt", null(), null(), described).
+
 described(s, receipt) = ask("spec", null(), receipt, specified).
+
 specified(receipt, spec) = print(
     object([(name: "receipt", value: receipt), (name: "spec", value: spec)])
 ).
+
 verified(a, nothing) = ask("receipt", null(), null(), printed).
+
 unpacking(a, nothing) = ask("unpack", a[2], null(), verified).
 
 # The options of the commands that execute, each with a value.
@@ -57,7 +64,9 @@ flags(a) = {
         else => checked(a, read::options)
     }
 }.
+
 given(map, name) = if(get(map, name)::tag == "Some", get(map, name)::value, null()).
+
 present(map, name) = get(map, name)::tag == "Some".
 
 pairs(a, at, options) = if {
@@ -80,7 +89,9 @@ checked(a, o) = if {
         pinned
     )
 }.
+
 pinned(s, nothing) = ask("bank", given(s::o, "--bank"), s, banked).
+
 banked(s, nothing) = if(s::a[0] == "discover", discover(s), planned(s)).
 
 discover(s) = {
@@ -94,7 +105,11 @@ discover(s) = {
         !only(o, ["--expect", "--bank", "--uses", "--bytes", "--output"]) => usage();
         else => ask(
             "discover",
-            (uses: natural(uses), bytes: natural(bytes), output: given(o, "--output")),
+            (
+                uses: natural(uses),
+                bytes: natural(bytes),
+                output: given(o, "--output")
+            ),
             null(),
             printed
         )
@@ -106,6 +121,7 @@ planned(s) = if(
     ask("plan", given(s::o, "--plan"), s, inputs),
     inputs(s, null())
 ).
+
 inputs(s, nothing) = {
     o = s::o.
     op = s::a[0].

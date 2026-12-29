@@ -1,6 +1,7 @@
 # A closed module that exports one specific IRI and one shared graph.
 pub v:: = <https://example.org/people/>.
 pub Researcher = v::Researcher.
+
 pub directory = graph {
     v::bo v::office _:room.
 }.

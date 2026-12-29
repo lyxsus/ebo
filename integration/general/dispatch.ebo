@@ -2,11 +2,13 @@
 ...std::tensor::prelude.
 ...std::rdf::prelude.
 :: = <urn:warehouse:>.
+
 requests = graph {
     o1 { depot a; needs kit, cable }.
     o2 { depot a; needs kit }.
     o3 { depot b; needs cable }.
 }.
+
 pub totals(includeCounts) = {
     data = snapshot(requests).
     orders = [::o1, ::o2, ::o3].

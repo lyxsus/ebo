@@ -6,6 +6,7 @@
 ...std::json.
 { fail, try, ask, finish, usage, follow, natural, isNatural } = src::steps.
 { has, isObject, isText, part, same, fromMap } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 # ---- Options ----
@@ -370,10 +371,12 @@ replayed(s, tag) = {
         !same(part(row, "request"), s::action) => fail("replay request mismatch");
         tag == "Open" & isNull(live) & same(reply, files::generation) =>
             go(changed(files, "live", reply));
-        tag == "ReadLine" & holds & same(part(reply, "handle"), files::generation) & isText(part(reply, "line")) & jsonKind(part(reply, "eof")) == "boolean" =>
+        tag == "ReadLine" & holds & same(part(reply, "handle"), files::generation) & isText(part(reply, "line"))
+            & jsonKind(part(reply, "eof")) == "boolean" =>
             go(changed(files, "live", reply::handle));
         tag == "Close" & holds & same(reply, true) => go(changed(files, "live", null()));
-        tag == "Get" & kind == "string" | tag == "Process" & kind == "boolean" | tag == "Clock" & isCount(reply) | tag == "Ask" & isObject(row) & if(isObject(row), has(row, "reply"), false) =>
+        tag == "Get" & kind == "string" | tag == "Process" & kind == "boolean" | tag == "Clock" & isCount(reply)
+            | tag == "Ask" & isObject(row) & if(isObject(row), has(row, "reply"), false) =>
             go(files);
         else => fail("invalid replay resource or observation type")
     }
@@ -460,7 +463,8 @@ lineRead(s, line) = {
 
 observe(s, value) = {
     tag = s::action::tag.
-    fits = tag == "Get" & isText(value) | tag == "Process" & jsonKind(value) == "boolean" | tag == "Clock" & isCount(value).
+    fits = tag == "Get" & isText(value) | tag == "Process" & jsonKind(value) == "boolean" | tag == "Clock"
+        & isCount(value).
     if(
         fits,
         ask("stopped", s::fixed::c::stop, (s: s, value: value), settled),

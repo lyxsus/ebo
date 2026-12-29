@@ -23,6 +23,7 @@ pub relative(folder, path) = if {
     path == folder => "";
     else => remove(path, if(folder == "/", "/", concat(folder, "/")))
 }.
+
 pub inside(folder, path) = !isNull(relative(folder, path)).
 
 # The folder that a path is in.
@@ -30,6 +31,7 @@ pub parent(path) = {
     folder = replaceRegex(path, "/[^/]*$", "").
     if(folder == "", "/", folder)
 }.
+
 pub within(folder, path) = join([if(folder == "/", "", folder), path], "/").
 
 # A path from the project, also for a file above or beside it.

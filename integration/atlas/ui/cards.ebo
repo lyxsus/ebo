@@ -2,6 +2,7 @@
 :: = <https://atlas.example/>.
 
 atlas = project::lib.
+
 pub screen(kb, p, trained, caption) = {
     ranking = atlas::rank(kb, p, trained).
     people = view(atlas::Person, ranking::rows).

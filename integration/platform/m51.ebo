@@ -1,4 +1,5 @@
 ...std::prelude.
+
 pub request(mode) = (
     kind: mode,
     key: "catalog",
@@ -6,4 +7,5 @@ pub request(mode) = (
     selector: "article h2",
     text: "Catalog ready"
 ).
+
 pub resume(mode, reply) = (source: mode, position: reply::ordinal, data: reply::value).

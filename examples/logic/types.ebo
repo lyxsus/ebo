@@ -5,6 +5,7 @@
 a:: = <urn:ebo:syntax:>.
 
 literal(kind, sort) = rule([[?n, a::kind, kind]], [?n, a::type, sort]).
+
 numeric(op) = rule(
     [
         [?n, a::kind, op],
@@ -15,6 +16,7 @@ numeric(op) = rule(
     ],
     [?n, a::type, a::Int]
 ).
+
 reference = rule(
     [[?n, a::target, ?v], [?v, a::type, ?t]],
     [?n, a::type, ?t]
@@ -29,14 +31,17 @@ equality = rule(
     ],
     [?n, a::type, a::Bool]
 ).
+
 bad(op, side) = rule(
     [[?n, a::kind, op], [?n, side, ?v], [?v, a::type, a::Bool]],
     [?n, a::error, a::ExpectedInt]
 ).
+
 propagate(side) = rule(
     [[?n, side, ?v], [?v, a::error, ?why]],
     [?n, a::error, ?why]
 ).
+
 pub rules = [
     literal(a::Integer, a::Int),
     literal(a::Boolean, a::Bool),
@@ -53,4 +58,5 @@ pub rules = [
     propagate(a::right)
 ].
 pub policy = theory(rules).
+
 pub analyze(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), policy).

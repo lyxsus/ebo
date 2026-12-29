@@ -25,7 +25,8 @@
 
 # ---- Tokens ----
 
-BASE = "A-Za-z\\x{00C0}-\\x{00D6}\\x{00D8}-\\x{00F6}\\x{00F8}-\\x{02FF}\\x{0370}-\\x{037D}\\x{037F}-\\x{1FFF}\\x{200C}-\\x{200D}\\x{2070}-\\x{218F}\\x{2C00}-\\x{2FEF}\\x{3001}-\\x{D7FF}\\x{F900}-\\x{FDCF}\\x{FDF0}-\\x{FFFD}".
+BASE =
+    "A-Za-z\\x{00C0}-\\x{00D6}\\x{00D8}-\\x{00F6}\\x{00F8}-\\x{02FF}\\x{0370}-\\x{037D}\\x{037F}-\\x{1FFF}\\x{200C}-\\x{200D}\\x{2070}-\\x{218F}\\x{2C00}-\\x{2FEF}\\x{3001}-\\x{D7FF}\\x{F900}-\\x{FDCF}\\x{FDF0}-\\x{FFFD}".
 FIRST = join([BASE, "_0-9"], "").
 CHARS = join([BASE, "_0-9\\x{00B7}\\x{0300}-\\x{036F}\\x{203F}-\\x{2040}\\-"], "").
 VARS = join([BASE, "_0-9\\x{00B7}\\x{0300}-\\x{036F}\\x{203F}-\\x{2040}"], "").
@@ -39,16 +40,42 @@ ESCAPE = join(["\\\\[tbnrf\"'\\\\]|", UCHAR], "").
 rule(parts) = join(["(", join(parts, ""), ")"], "").
 
 PREFIXED = [
-    "(?:[", BASE, "](?:[", CHARS, ".]*[", CHARS, "])?)?:",
-    "(?:(?:[", FIRST, ":]|", PLX, ")",
-    "(?:(?:[", CHARS, ":.]|", PLX, ")*(?:[", CHARS, ":]|", PLX, "))?)?"
+    "(?:[",
+    BASE,
+    "](?:[",
+    CHARS,
+    ".]*[",
+    CHARS,
+    "])?)?:",
+    "(?:(?:[",
+    FIRST,
+    ":]|",
+    PLX,
+    ")",
+    "(?:(?:[",
+    CHARS,
+    ":.]|",
+    PLX,
+    ")*(?:[",
+    CHARS,
+    ":]|",
+    PLX,
+    "))?)?"
 ].
 
 STRINGS = [
-    "'''(?:(?:''|')?(?:[^'\\\\]|", ESCAPE, "))*'''",
-    "|\"\"\"(?:(?:\"\"|\")?(?:[^\"\\\\]|", ESCAPE, "))*\"\"\"",
-    "|'(?:[^'\\\\\\n\\r]|", ESCAPE, ")*'",
-    "|\"(?:[^\"\\\\\\n\\r]|", ESCAPE, ")*\""
+    "'''(?:(?:''|')?(?:[^'\\\\]|",
+    ESCAPE,
+    "))*'''",
+    "|\"\"\"(?:(?:\"\"|\")?(?:[^\"\\\\]|",
+    ESCAPE,
+    "))*\"\"\"",
+    "|'(?:[^'\\\\\\n\\r]|",
+    ESCAPE,
+    ")*'",
+    "|\"(?:[^\"\\\\\\n\\r]|",
+    ESCAPE,
+    ")*\""
 ].
 
 # Alternation is ordered, so an earlier rule wins. Each group is one kind.
@@ -65,7 +92,11 @@ PATTERN = join(
         rule(["[0-9]+"]),
         rule(STRINGS),
         rule(["[A-Za-z_][A-Za-z0-9_]*"]),
-        rule(["<<\\(|\\)>>|<<|>>|\\{\\||\\|\\}|\\^\\^|\\|\\||&&|!=|<=|>=|[{}()\\[\\].;,=<>!+\\-*/^|?~]"]),
+        rule(
+            [
+                "<<\\(|\\)>>|<<|>>|\\{\\||\\|\\}|\\^\\^|\\|\\||&&|!=|<=|>=|[{}()\\[\\].;,=<>!+\\-*/^|?~]"
+            ]
+        ),
         rule(["(?s:.)"])
     ],
     "|"
@@ -96,7 +127,10 @@ context(source) = {
     n = count(texts).
     size = if(n == 0, 0, found::ends[n - 1]).
     (
-        k: concat([kindOf(groups[i], texts[i]) for i in std::nn::arange(0, n, 1)], ["EOF"]),
+        k: concat(
+            [kindOf(groups[i], texts[i]) for i in std::nn::arange(0, n, 1)],
+            ["EOF"]
+        ),
         t: concat(texts, [""]),
         s: concat(found::starts, [size]),
         n: n + 1,
@@ -110,21 +144,63 @@ context(source) = {
 hexValue(digits) = iterate(
     0,
     count(codepoints(digits)),
-    { step(sum, i) = { c = codepoints(digits)[i]. sum * 16 + if(c >= 97, c - 87, if(c >= 65, c - 55, c - 48)) }. step }
+    {
+        step(sum, i) = {
+            c = codepoints(digits)[i].
+            sum * 16 + if(c >= 97, c - 87, if(c >= 65, c - 55, c - 48))
+        }.
+        step
+    }
 ).
-HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"].
+
+HEX = [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f"
+].
+
 digit(n, place) = HEX[floor(n / place) - 16 * floor(n / (place * 16))].
-jsonUnit(n) = join(["\\u", digit(n, 4096), digit(n, 256), digit(n, 16), digit(n, 1)], "").
+
+jsonUnit(n) = join(
+    ["\\u", digit(n, 4096), digit(n, 256), digit(n, 16), digit(n, 1)],
+    ""
+).
+
 # The character with this code point, read as JSON, which pairs surrogates.
-character(n) = parseJson(join([
-    "\"",
-    if(
-        n < 65536,
-        jsonUnit(n),
-        join([jsonUnit(55296 + floor((n - 65536) / 1024)), jsonUnit(56320 + n - 65536 - 1024 * floor((n - 65536) / 1024))], "")
-    ),
-    "\""
-], "")).
+character(n) = parseJson(
+    join(
+        [
+            "\"",
+            if(
+                n < 65536,
+                jsonUnit(n),
+                join(
+                    [
+                        jsonUnit(55296 + floor((n - 65536) / 1024)),
+                        jsonUnit(56320 + n - 65536 - 1024 * floor((n - 65536) / 1024))
+                    ],
+                    ""
+                )
+            ),
+            "\""
+        ],
+        ""
+    )
+).
+
 unescaped(piece) = if {
     !matchesRegex(piece, "^\\\\") => piece;
     matchesRegex(piece, "^\\\\[uU]") => character(hexValue(replaceRegex(piece, "^..", "")));
@@ -135,13 +211,20 @@ unescaped(piece) = if {
     piece == "\\f" => character(12);
     else => replaceRegex(piece, "^.", "")
 }.
+
 stringValue(raw) = {
     ends = if(matchesRegex(raw, "^(\"\"\"|''')"), "^(\"\"\"|''')|(\"\"\"|''')$", "^.|.$").
     inner = replaceRegex(raw, ends, "").
     if(
         !matchesRegex(inner, "\\\\"),
         inner,
-        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\[\\s\\S]|[^\\\\]+")], "")
+        join(
+            [
+                unescaped(p::text)
+                    for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|\\\\[\\s\\S]|[^\\\\]+")
+            ],
+            ""
+        )
     )
 }.
 
@@ -151,7 +234,12 @@ iriValue(raw) = {
     if(
         !matchesRegex(inner, "\\\\"),
         inner,
-        join([unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|[^\\\\]+")], "")
+        join(
+            [
+                unescaped(p::text) for p in findRegex(inner, "\\\\u[0-9A-Fa-f]{4}|\\\\U[0-9A-Fa-f]{8}|[^\\\\]+")
+            ],
+            ""
+        )
     )
 }.
 
@@ -297,7 +385,11 @@ iri(c, i) = {
         k == "iri" => [["I", iriValue(c::t[i]), count(c::bases) - 1], i + 1];
         k == "pname" => {
             found = lookup(c, prefixName(c::t[i]), count(c::names) - 1).
-            if(found < 0, bad(c, i, 10), [["P", found, replaceRegex(c::t[i], "^[^:]*:|\\\\", "")], i + 1])
+            if(
+                found < 0,
+                bad(c, i, 10),
+                [["P", found, replaceRegex(c::t[i], "^[^:]*:|\\\\", "")], i + 1]
+            )
         };
         else => bad(c, i, 2)
     }
@@ -305,7 +397,11 @@ iri(c, i) = {
 
 varName(t) = replaceRegex(t, "^[?$]", "").
 
-variable(c, i) = if(at(c, i, "var"), [["V", varName(c::t[i])], i + 1], bad(c, i, 1)).
+variable(c, i) = if(
+    at(c, i, "var"),
+    [["V", varName(c::t[i])], i + 1],
+    bad(c, i, 1)
+).
 
 label(t) = replaceRegex(t, "^_:", "").
 
@@ -488,8 +584,7 @@ relateAll(acc, s, entries, c, i) = {
 # Whether every annotated object has a predicate that can carry annotations.
 annotatable(entries) = {
     wrong = [
-        e for e in entries
-        if !allowed(e[0]) & count([o for o in e[1] if count(o[1]) != 0]) != 0
+        e for e in entries if !allowed(e[0]) & count([o for o in e[1] if count(o[1]) != 0]) != 0
     ].
     count(wrong) == 0
 }.
@@ -534,7 +629,10 @@ collection(c, i, paths, acc) = {
         node = ["A", 0 - item[2] - 1].
         more = concat(
             state[1],
-            [["t", node, ["R", "first"], item[0]], ["t", node, ["R", "rest"], state[0]]]
+            [
+                ["t", node, ["R", "first"], item[0]],
+                ["t", node, ["R", "rest"], state[0]]
+            ]
         ).
         [node, concat(more, item[1])]
     }.
@@ -606,7 +704,13 @@ annotations(c, i, paths, reifiers, acc) = if {
     at(c, i, "{|") => {
         node = ["A", i].
         block = annotationBlock(c, i, paths, node).
-        annotations(c, block[1], paths, concat(reifiers, [node]), concat(acc, block[0]))
+        annotations(
+            c,
+            block[1],
+            paths,
+            concat(reifiers, [node]),
+            concat(acc, block[0])
+        )
     };
     else => [reifiers, acc, i]
 }.
@@ -707,7 +811,8 @@ sameSubject(c, i, paths, acc) = if {
 
 startsTerm(c, i) = {
     k = kind(c, i).
-    k == "var" | k == "iri" | k == "pname" | k == "bnode" | k == "str" | k == "[" | k == "(" | k == "<<" | k == "<<(" | isLiteralStart(c, i)
+    k == "var" | k == "iri" | k == "pname" | k == "bnode" | k == "str" | k == "[" | k == "(" | k == "<<" | k == "<<("
+        | isLiteralStart(c, i)
 }.
 
 # `a b c.` with one token for each part, which is most of what data holds.
@@ -716,7 +821,9 @@ plainTriple(c, i) = {
     b = kind(c, i + 1).
     d = kind(c, i + 2).
     e = kind(c, i + 3).
-    (a == "var" | a == "iri" | a == "pname") & (b == "iri" | b == "pname" | b == "var") & (d == "var" | d == "iri" | d == "pname" | d == "int" | d == "str" & e != "^^" & e != "lang") & (e == "." | e == "}")
+    (a == "var" | a == "iri" | a == "pname") & (b == "iri" | b == "pname" | b == "var") & (
+        d == "var" | d == "iri" | d == "pname" | d == "int" | d == "str" & e != "^^" & e != "lang"
+    ) & (e == "." | e == "}")
 }.
 
 plainPart(c, i) = {
@@ -740,7 +847,10 @@ block(c, i, paths, acc) = {
     one = if(
         plainTriple(c, i) & declared(c, i),
         [
-            concat(acc, [["t", plainPart(c, i), plainPart(c, i + 1), plainPart(c, i + 2)]]),
+            concat(
+                acc,
+                [["t", plainPart(c, i), plainPart(c, i + 1), plainPart(c, i + 2)]]
+            ),
             i + 3
         ],
         sameSubject(c, i, paths, acc)
@@ -820,7 +930,11 @@ negatedOne(c, i) = {
 negatedMore(c, i, out) = {
     x = negatedOne(c, i).
     more = concat(out, [x]).
-    if(at(c, x[2], "|"), negatedMore(c, x[2] + 1, more), [more, x[2]])
+    if(
+        at(c, x[2], "|"),
+        negatedMore(c, x[2] + 1, more),
+        [more, x[2]]
+    )
 }.
 
 negated(c, i) = if(
@@ -838,7 +952,10 @@ negated(c, i) = if(
     },
     {
         x = negatedOne(c, i).
-        [if(x[0], ["Rev", ["Neg", [x[1]]]], ["Neg", [x[1]]]), x[2]]
+        [
+            if(x[0], ["Rev", ["Neg", [x[1]]]], ["Neg", [x[1]]]),
+            x[2]
+        ]
     }
 ).
 
@@ -867,7 +984,11 @@ buildBgp(patterns) = if(
                 [state[0], concat(state[1], [[x[1], x[2], x[3]]])],
                 [
                     concat(
-                        if(count(state[1]) == 0, state[0], concat(state[0], [["Bgp", state[1]]])),
+                        if(
+                            count(state[1]) == 0,
+                            state[0],
+                            concat(state[0], [["Bgp", state[1]]])
+                        ),
                         [["Path", x[1], x[2], x[3]]]
                     ),
                     []
@@ -875,7 +996,11 @@ buildBgp(patterns) = if(
             )
         }.
         read = iterate([[], []], count(patterns), step).
-        parts = if(count(read[1]) == 0, read[0], concat(read[0], [["Bgp", read[1]]])).
+        parts = if(
+            count(read[1]) == 0,
+            read[0],
+            concat(read[0], [["Bgp", read[1]]])
+        ).
         more(acc, i) = join2(acc, parts[i + 1]).
         iterate(parts[0], count(parts) - 1, more)
     }
@@ -902,7 +1027,8 @@ inScope(p, acc) = {
     if {
         tag == "Bgp" => tripleVariables(p[1], acc);
         tag == "Path" => termVariables(p[3], termVariables(p[1], acc));
-        tag == "Join" | tag == "LeftJoin" | tag == "Union" | tag == "Lateral" => inScope(p[2], inScope(p[1], acc));
+        tag == "Join" | tag == "LeftJoin" | tag == "Union" | tag == "Lateral" =>
+            inScope(p[2], inScope(p[1], acc));
         tag == "Graph" => inScope(p[2], termVariables(p[1], acc));
         tag == "Extend" => inScope(p[1], concat(acc, [p[2][1]]));
         tag == "Minus" => inScope(p[1], acc);
@@ -920,13 +1046,18 @@ defined(p, acc) = {
     tag = p[0].
     if {
         tag == "Bgp" | tag == "Path" => acc;
-        tag == "Join" | tag == "LeftJoin" | tag == "Lateral" | tag == "Union" | tag == "Minus" => defined(p[2], defined(p[1], acc));
+        tag == "Join" | tag == "LeftJoin" | tag == "Lateral" | tag == "Union" | tag == "Minus" =>
+            defined(p[2], defined(p[1], acc));
         tag == "Graph" | tag == "Service" | tag == "Filter" => defined(p[2], acc);
         tag == "Extend" => defined(p[1], concat(acc, [p[2][1]]));
         tag == "Values" => concat(acc, [v[1] for v in p[1]]);
         tag == "Group" => {
             inner = defined(p[1], []).
-            concat(acc, [a[0][1] for a in p[3]], [v for v in inner if v in [x[1] for x in p[2]]])
+            concat(
+                acc,
+                [a[0][1] for a in p[3]],
+                [v for v in inner if v in [x[1] for x in p[2]]]
+            )
         };
         tag == "Project" => {
             inner = defined(p[1], []).
@@ -938,7 +1069,8 @@ defined(p, acc) = {
 
 startsGraphPattern(c, i) = {
     k = kind(c, i).
-    k == "{" | k == "FILTER" | k == "OPTIONAL" | k == "BIND" | k == "UNION" | k == "GRAPH" | k == "MINUS" | k == "VALUES" | k == "SERVICE" | k == "LATERAL"
+    k == "{" | k == "FILTER" | k == "OPTIONAL" | k == "BIND" | k == "UNION" | k == "GRAPH" | k == "MINUS"
+        | k == "VALUES" | k == "SERVICE" | k == "LATERAL"
 }.
 
 # `{ ... }`: [pattern, filters, position]. The filters apply to the whole group.
@@ -991,7 +1123,11 @@ elements(c, i, g, filters, depth) = if(
                 v = variable(c, want(c, x[1], "AS", 9)).
                 j = shut(c, v[1]).
                 taken = v[0][1] in inScope(g, []).
-                [["Extend", g, v[0], x[0]], filters, if(taken, fail(c, i, 18), j)]
+                [
+                    ["Extend", g, v[0], x[0]],
+                    filters,
+                    if(taken, fail(c, i, 18), j)
+                ]
             };
             k == "MINUS" => {
                 x = group(c, i + 1, depth).
@@ -1072,7 +1208,12 @@ manyColumns(c, i, width, rows) = if(
     {
         x = rowItems(c, i + 1, []).
         j = shut(c, x[1]).
-        manyColumns(c, if(count(x[0]) == width, j, fail(c, i, 23)), width, concat(rows, [x[0]]))
+        manyColumns(
+            c,
+            if(count(x[0]) == width, j, fail(c, i, 23)),
+            width,
+            concat(rows, [x[0]])
+        )
     },
     [rows, i]
 ).
@@ -1177,7 +1318,11 @@ sums(c, left, depth) = {
     if {
         k == "+" | k == "-" => {
             right = product(c, left[1] + 1, depth).
-            sums(c, [[if(k == "+", "Add", "Subtract"), left[0], right[0]], right[1]], depth)
+            sums(
+                c,
+                [[if(k == "+", "Add", "Subtract"), left[0], right[0]], right[1]],
+                depth
+            )
         };
         else => left
     }
@@ -1190,7 +1335,11 @@ products(c, left, depth) = {
     if {
         k == "*" | k == "/" => {
             right = unary(c, left[1] + 1, depth).
-            products(c, [[if(k == "*", "Multiply", "Divide"), left[0], right[0]], right[1]], depth)
+            products(
+                c,
+                [[if(k == "*", "Multiply", "Divide"), left[0], right[0]], right[1]],
+                depth
+            )
         };
         else => left
     }
@@ -1222,7 +1371,8 @@ primary(c, i, depth) = {
     if {
         k == "var" => variable(c, i);
         k == "(" => bracketed(c, i, depth);
-        k == "str" | k == "int" | k == "dec" | k == "dbl" | k == "TRUE" | k == "FALSE" => literal(c, i);
+        k == "str" | k == "int" | k == "dec" | k == "dbl" | k == "TRUE" | k == "FALSE" =>
+            literal(c, i);
         k == "iri" | k == "pname" => iriOrCall(c, i, depth);
         k == "<<(" => expressionTriple(c, i, depth);
         (k == "+" | k == "-") & isNumber(kind(c, i + 1)) => literal(c, i);
@@ -1231,7 +1381,11 @@ primary(c, i, depth) = {
 }.
 
 expressionTriple(c, i, depth) = {
-    s = if(at(c, i + 1, "var") | isIri(c, i + 1), varOrIri(c, i + 1), bad(c, i + 1, 0)).
+    s = if(
+        at(c, i + 1, "var") | isIri(c, i + 1),
+        varOrIri(c, i + 1),
+        bad(c, i + 1, 0)
+    ).
     p = verb(c, s[1]).
     k = kind(c, p[1]).
     o = if {
@@ -1241,7 +1395,10 @@ expressionTriple(c, i, depth) = {
         isLiteralStart(c, p[1]) => literal(c, p[1]);
         else => bad(c, p[1], 0)
     }.
-    [["Call", "TRIPLE", [s[0], p[0], o[0]]], want(c, o[1], ")>>", 31)]
+    [
+        ["Call", "TRIPLE", [s[0], p[0], o[0]]],
+        want(c, o[1], ")>>", 31)
+    ]
 }.
 
 iriOrCall(c, i, depth) = {
@@ -1258,7 +1415,11 @@ iriOrCall(c, i, depth) = {
 more(c, i, depth, out) = {
     x = expression(c, i, depth).
     list = concat(out, [x[0]]).
-    if(at(c, x[1], ","), more(c, x[1] + 1, depth, list), [list, x[1]])
+    if(
+        at(c, x[1], ","),
+        more(c, x[1] + 1, depth, list),
+        [list, x[1]]
+    )
 }.
 
 # `()` or `(e, ...)`.
@@ -1280,23 +1441,65 @@ argumentList(c, i, depth) = expressionList(c, i, depth).
 arguments(c, i, name, least, most, depth) = {
     args = expressionList(c, i, depth).
     n = count(args[0]).
-    [["Call", name, args[0]], if(n < least | n > most, fail(c, i, 4), args[1])]
+    [
+        ["Call", name, args[0]],
+        if(n < least | n > most, fail(c, i, 4), args[1])
+    ]
 }.
 
 noArguments = ["RAND", "NOW", "UUID", "STRUUID"].
 
 oneArgument = [
-    "STR", "LANG", "LANGDIR", "DATATYPE", "IRI", "URI", "ABS", "CEIL", "FLOOR",
-    "ROUND", "STRLEN", "UCASE", "LCASE", "ENCODE_FOR_URI", "YEAR", "MONTH",
-    "DAY", "HOURS", "MINUTES", "SECONDS", "TIMEZONE", "TZ", "MD5", "SHA1",
-    "SHA256", "SHA384", "SHA512", "ISIRI", "ISURI", "ISBLANK", "ISLITERAL",
-    "ISNUMERIC", "HASLANG", "HASLANGDIR", "SUBJECT", "PREDICATE", "OBJECT",
+    "STR",
+    "LANG",
+    "LANGDIR",
+    "DATATYPE",
+    "IRI",
+    "URI",
+    "ABS",
+    "CEIL",
+    "FLOOR",
+    "ROUND",
+    "STRLEN",
+    "UCASE",
+    "LCASE",
+    "ENCODE_FOR_URI",
+    "YEAR",
+    "MONTH",
+    "DAY",
+    "HOURS",
+    "MINUTES",
+    "SECONDS",
+    "TIMEZONE",
+    "TZ",
+    "MD5",
+    "SHA1",
+    "SHA256",
+    "SHA384",
+    "SHA512",
+    "ISIRI",
+    "ISURI",
+    "ISBLANK",
+    "ISLITERAL",
+    "ISNUMERIC",
+    "HASLANG",
+    "HASLANGDIR",
+    "SUBJECT",
+    "PREDICATE",
+    "OBJECT",
     "ISTRIPLE"
 ].
 
 twoArguments = [
-    "LANGMATCHES", "CONTAINS", "STRSTARTS", "STRENDS", "STRBEFORE", "STRAFTER",
-    "STRLANG", "STRDT", "ADJUST"
+    "LANGMATCHES",
+    "CONTAINS",
+    "STRSTARTS",
+    "STRENDS",
+    "STRBEFORE",
+    "STRAFTER",
+    "STRLANG",
+    "STRDT",
+    "ADJUST"
 ].
 
 aggregates = ["COUNT", "SUM", "MIN", "MAX", "AVG", "SAMPLE", "GROUP_CONCAT"].
@@ -1333,7 +1536,11 @@ builtIn(c, i, depth) = {
         w == "SAMETERM" => {
             args = expressionList(c, i + 1, depth).
             list = args[0].
-            if(count(list) == 2, [["SameTerm", list[0], list[1]], args[1]], bad(c, i, 3))
+            if(
+                count(list) == 2,
+                [["SameTerm", list[0], list[1]], args[1]],
+                bad(c, i, 3)
+            )
         };
         w == "EXISTS" => {
             x = group(c, i + 1, depth + 1).
@@ -1366,11 +1573,17 @@ aggregate(c, i, depth) = {
                 separated,
                 {
                     s = want(c, want(c, x[1] + 1, "SEPARATOR", 3), "=", 3).
-                    [if(at(c, s, "str"), [stringValue(text(c, s))], []), if(at(c, s, "str"), s + 1, fail(c, s, 11))]
+                    [
+                        if(at(c, s, "str"), [stringValue(text(c, s))], []),
+                        if(at(c, s, "str"), s + 1, fail(c, s, 11))
+                    ]
                 },
                 [[], x[1]]
             ).
-            [["Agg", name, ["Fold", w, x[0], unique, tail[0]]], shut(c, tail[1])]
+            [
+                ["Agg", name, ["Fold", w, x[0], unique, tail[0]]],
+                shut(c, tail[1])
+            ]
         }
     }
 }.
@@ -1391,7 +1604,9 @@ constraint(c, i, depth) = {
 
 startsConstraint(c, i) = {
     k = kind(c, i).
-    k == "(" | k == "iri" | k == "pname" | k in oneArgument | k in twoArguments | k in aggregates | k in noArguments | k == "REGEX" | k == "SUBSTR" | k == "REPLACE" | k == "CONCAT" | k == "STRLANGDIR" | k == "TRIPLE" | k == "BNODE" | k == "BOUND" | k == "COALESCE" | k == "IF" | k == "SAMETERM" | k == "EXISTS" | k == "NOT"
+    k == "(" | k == "iri" | k == "pname" | k in oneArgument | k in twoArguments | k in aggregates | k in noArguments
+        | k == "REGEX" | k == "SUBSTR" | k == "REPLACE" | k == "CONCAT" | k == "STRLANGDIR" | k == "TRIPLE"
+        | k == "BNODE" | k == "BOUND" | k == "COALESCE" | k == "IF" | k == "SAMETERM" | k == "EXISTS" | k == "NOT"
 }.
 
 # ---- Aggregates ----
@@ -1410,10 +1625,16 @@ extract(e, found, nested) = {
             if(
                 count(same) != 0,
                 [same[0], found, nested | deeper],
-                [["V", e[1]], concat(found, [[["V", e[1]], body]]), nested | deeper]
+                [
+                    ["V", e[1]],
+                    concat(found, [[["V", e[1]], body]]),
+                    nested | deeper
+                ]
             )
         };
-        tag == "Or" | tag == "And" | tag == "Equal" | tag == "SameTerm" | tag == "Greater" | tag == "GreaterOrEqual" | tag == "Less" | tag == "LessOrEqual" | tag == "Add" | tag == "Subtract" | tag == "Multiply" | tag == "Divide" => {
+        tag == "Or" | tag == "And" | tag == "Equal" | tag == "SameTerm" | tag == "Greater" | tag == "GreaterOrEqual"
+            | tag == "Less" | tag == "LessOrEqual" | tag == "Add" | tag == "Subtract" | tag == "Multiply"
+            | tag == "Divide" => {
             a = extract(e[1], found, nested).
             b = extract(e[2], a[1], a[2]).
             [[tag, a[0], b[0]], b[1], b[2]]
@@ -1462,7 +1683,10 @@ bound(e, names) = {
     all(list) = count([x for x in list if !bound(x, names)]) == 0.
     if {
         tag == "V" => e[1] in names;
-        tag == "Or" | tag == "And" | tag == "Equal" | tag == "SameTerm" | tag == "Greater" | tag == "GreaterOrEqual" | tag == "Less" | tag == "LessOrEqual" | tag == "Add" | tag == "Subtract" | tag == "Multiply" | tag == "Divide" => bound(e[1], names) & bound(e[2], names);
+        tag == "Or" | tag == "And" | tag == "Equal" | tag == "SameTerm" | tag == "Greater" | tag == "GreaterOrEqual"
+            | tag == "Less" | tag == "LessOrEqual" | tag == "Add" | tag == "Subtract" | tag == "Multiply"
+            | tag == "Divide" =>
+            bound(e[1], names) & bound(e[2], names);
         tag == "Not" | tag == "Plus" | tag == "Neg-" => bound(e[1], names);
         tag == "If" => bound(e[1], names) & bound(e[2], names) & bound(e[3], names);
         tag == "In" => bound(e[1], names) & all(e[2]);
@@ -1484,7 +1708,11 @@ selectClause(c, i, depth) = {
         [option, "*", j + 1],
         {
             read = members(c, j, [], depth).
-            [option, read[0], if(count(read[0]) == 0, fail(c, j, 1), read[1])]
+            [
+                option,
+                read[0],
+                if(count(read[0]) == 0, fail(c, j, 1), read[1])
+            ]
         }
     )
 }.
@@ -1603,7 +1831,11 @@ modifiers(c, i, depth) = {
     g = if(grouped, groupConditions(c, i + 2, [], [], depth), [[], [], i]).
     g2 = if(grouped & count(g[0]) == 0, fail(c, i + 2, 26), g[2]).
     h = if(at(c, g2, "HAVING"), havings(c, g2 + 1, [], depth), [[], g2]).
-    h2 = if(at(c, g2, "HAVING") & count(h[0]) == 0, fail(c, g2 + 1, 26), h[1]).
+    h2 = if(
+        at(c, g2, "HAVING") & count(h[0]) == 0,
+        fail(c, g2 + 1, 26),
+        h[1]
+    ).
     ordered = at(c, h2, "ORDER") & at(c, h2 + 1, "BY").
     o = if(ordered, orders(c, h2 + 2, [], depth), [[], h2]).
     o2 = if(ordered & count(o[0]) == 0, fail(c, h2 + 2, 26), o[1]).
@@ -1635,7 +1867,11 @@ collect(members, m) = {
             }
         )
     }.
-    s = if(members == "*", ["*", [], false], iterate([[], [], false], count(members), selected)).
+    s = if(
+        members == "*",
+        ["*", [], false],
+        iterate([[], [], false], count(members), selected)
+    ).
     having = m::having.
     h = extractAll(having, s[1], s[2]).
     order = m::order.
@@ -1644,7 +1880,9 @@ collect(members, m) = {
     (
         members: s[0],
         having: h[0],
-        order: [[order[i][0], keys[i]] for i in std::nn::arange(0, count(order), 1)],
+        order: [
+            [order[i][0], keys[i]] for i in std::nn::arange(0, count(order), 1)
+        ],
         found: o[1],
         nested: o[2]
     )
@@ -1665,7 +1903,12 @@ selection(p, members, aggregated, implicit) = if {
     members == "*" => {
         seen = distinct(inScope(p, [])).
         sorted = [seen[i] for i in sortOrder(seen)].
-        [p, [["V", v] for v in sorted], sorted, if(aggregated & !implicit, 17, -1)]
+        [
+            p,
+            [["V", v] for v in sorted],
+            sorted,
+            if(aggregated & !implicit, 17, -1)
+        ]
     };
     else => {
         step(state, i) = {
@@ -1768,7 +2011,11 @@ constructTriples(c, i, acc) = if(
     startsTerm(c, i),
     {
         one = sameSubject(c, i, false, acc).
-        if(at(c, one[1], "."), constructTriples(c, one[1] + 1, one[0]), [one[0], one[1]])
+        if(
+            at(c, one[1], "."),
+            constructTriples(c, one[1] + 1, one[0]),
+            [one[0], one[1]]
+        )
     },
     [acc, i]
 ).
@@ -1820,7 +2067,11 @@ describeNames(c, i, out) = if {
     at(c, i, "var") => describeNames(c, i + 1, concat(out, [[["V", varName(c::t[i])]]]));
     isIri(c, i) => {
         x = iri(c, i).
-        describeNames(c, x[1], concat(out, [[["V", join([".d", toJson(i)], "")], x[0]]]))
+        describeNames(
+            c,
+            x[1],
+            concat(out, [[["V", join([".d", toJson(i)], "")], x[0]]])
+        )
     };
     else => [out, i]
 }.
@@ -1844,7 +2095,8 @@ describeQuery(c, i) = {
 
 # A label may not be used on both sides of a brace that opens or closes a group.
 # The braces of VALUES data are not of groups.
-dataBrace(c, i) = i >= 2 & c::k[i - 1] == "var" & c::k[i - 2] == "VALUES" | i >= 1 & c::k[i - 1] == ")" & dataColumns(c, i - 2).
+dataBrace(c, i) = i >= 2 & c::k[i - 1] == "var" & c::k[i - 2] == "VALUES" | i >= 1 & c::k[i - 1] == ")"
+    & dataColumns(c, i - 2).
 
 dataColumns(c, i) = if {
     i < 1 => false;
@@ -1875,7 +2127,12 @@ crossing(c, first, last) = if(
                     name = c::t[i].
                     seen = state[2].
                     wrong = count([x for x in seen if x[0] == name & x[1] != state[0]]) != 0.
-                    [state[0], data, concat(seen, [[name, state[0]]]), if(wrong, i, -1)]
+                    [
+                        state[0],
+                        data,
+                        concat(seen, [[name, state[0]]]),
+                        if(wrong, i, -1)
+                    ]
                 };
                 else => state
             }
@@ -1900,7 +2157,11 @@ quads(c, i, out) = if {
         t = template(c, brace(c, name[1]), []).
         read = t[0].
         into = name[0].
-        quads(c, eat(c, closing(c, t[1]), "."), concat(out, [quad(x, into) for x in read]))
+        quads(
+            c,
+            eat(c, closing(c, t[1]), "."),
+            concat(out, [quad(x, into) for x in read])
+        )
     };
     else => [out, i]
 }.
@@ -1966,7 +2227,11 @@ modify(c, i) = {
     using = if(given & count(u[0]) == 0, [[named]], u[0]).
     [
         ["Modify", delete, insert, using, w[0]],
-        if(crossing(c, where, w[1]) < 0, w[1], fail(c, crossing(c, where, w[1]), 21))
+        if(
+            crossing(c, where, w[1]) < 0,
+            w[1],
+            fail(c, crossing(c, where, w[1]), 21)
+        )
     ]
 }.
 
@@ -1987,7 +2252,10 @@ operation(c, i) = {
         k == "DELETE" & at(c, i + 1, "WHERE") => {
             x = quadBlock(c, i + 2).
             found = x[0].
-            [["DeleteWhere", found, joinAll([wherePattern(q) for q in found])], x[1]]
+            [
+                ["DeleteWhere", found, joinAll([wherePattern(q) for q in found])],
+                x[1]
+            ]
         };
         k == "DELETE" | k == "INSERT" | k == "WITH" => modify(c, i);
         k == "LOAD" => {

@@ -1,2 +1,3 @@
 pub hello(data, request) = "Hello, world!".
+
 pub routes() = [(method: "GET", path: "/hello", handler: "hello")].

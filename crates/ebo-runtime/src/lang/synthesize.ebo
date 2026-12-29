@@ -7,21 +7,29 @@
 ...std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, usage, follow, natural, isNatural } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 range(n) = [i for i in arange(0, n, 1)].
+
 floor(x) = std::math::floor(x).
+
 present(map, key) = get(map, key)::tag == "Some".
+
 found(map, key) = get(map, key)::value.
+
 largest(list) = {
     step(m, i) = if(list[i] > m, list[i], m).
     iterate(0, count(list), step)
 }.
+
 position(list, x) = {
     step(at, i) = if(at < 0 & list[i] == x, i, at).
     iterate(-1, count(list), step)
 }.
+
 print(text) = ask("write", concat(text, "\n"), null(), wrote).
+
 wrote(s, nothing) = finish(true).
 
 pub start(a) = if(
@@ -29,6 +37,7 @@ pub start(a) = if(
     usage(),
     ask("link", (file: a[0], slot: "p"), (a: a), linked)
 ).
+
 linked(s, digests) = axis(
     (a: s::a, digest: digests[0]),
     "actions",
@@ -43,12 +52,16 @@ axis(s, name, next) = try(
     listedAxis,
     failedAs
 ).
+
 failedAs(k, message) = fail(message).
+
 badAxis() = fail("expected 1..16 distinct IRIs per axis").
+
 listedAxis(k, values) = {
     good = jsonKind(values) == "array" & count(values) >= 1 & count(values) <= 16.
     if(!good, badAxis(), checkIris(k, values, 0))
 }.
+
 checkIris(k, values, at) = if {
     at == count(values) => {
         distinct = count(uniqueKeys(values)) == count(values).
@@ -58,7 +71,9 @@ checkIris(k, values, at) = if {
     jsonKind(values[at]) != "string" => badAxis();
     else => try("checkIri", values[at], (k: k, values: values, at: at), goodIri, badIri)
 }.
+
 goodIri(c, nothing) = checkIris(c::k, c::values, c::at + 1).
+
 badIri(c, message) = badAxis().
 
 gotActions(s, actions) = {
@@ -81,19 +96,34 @@ gotActions(s, actions) = {
 
 # The table that the program gives.
 gotStates(s, states) = observe(
-    (a: s::a, digest: s::digest, actions: s::actions, states: states, y: [], cells: []),
+    (
+        a: s::a,
+        digest: s::digest,
+        actions: s::actions,
+        states: states,
+        y: [],
+        cells: []
+    ),
     0
 ).
+
 observe(s, i) = if(
     i == count(s::states),
     tabled(s),
-    ask("call", (slot: "p", function: "observe", arguments: [i]), (s: s, i: i), observed)
+    ask(
+        "call",
+        (slot: "p", function: "observe", arguments: [i]),
+        (s: s, i: i),
+        observed
+    )
 ).
+
 observed(c, value) = if(
     jsonKind(value) != "boolean",
     fail("expected Boolean observation"),
     cell(with(c::s, concat(c::s::y, [value]), c::s::cells), c::i, 0)
 ).
+
 with(s, y, cells) = (
     a: s::a,
     digest: s::digest,
@@ -102,6 +132,7 @@ with(s, y, cells) = (
     y: y,
     cells: cells
 ).
+
 cell(s, i, a) = if(
     a == count(s::actions),
     observe(s, i + 1),
@@ -112,6 +143,7 @@ cell(s, i, a) = if(
         stepped
     )
 ).
+
 stepped(c, value) = {
     inside = if(jsonKind(value) != "integer", false, value >= 0 & value < count(c::s::states)).
     if(
@@ -120,20 +152,23 @@ stepped(c, value) = {
         cell(with(c::s, c::s::y, concat(c::s::cells, [value])), c::i, c::a + 1)
     )
 }.
+
 tabled(s) = {
     m = count(s::actions).
     n = count(s::states).
     table = [[s::cells[i * m + a] for i in range(n)] for a in range(m)].
-    solve((
-        a: s::a,
-        digest: s::digest,
-        actions: s::actions,
-        states: s::states,
-        y: s::y,
-        table: table,
-        learning: null(),
-        rest: [s::a[i] for i in arange(2, count(s::a), 1)]
-    ))
+    solve(
+        (
+            a: s::a,
+            digest: s::digest,
+            actions: s::actions,
+            states: s::states,
+            y: s::y,
+            table: table,
+            learning: null(),
+            rest: [s::a[i] for i in arange(2, count(s::a), 1)]
+        )
+    )
 }.
 
 # Learning from membership probes, with a bound on the number of states.
@@ -157,19 +192,21 @@ learn(s, bound) = {
     if(
         isNull(suffix),
         fail("suffix budget exhausted"),
-        prefix((
-            s: s,
-            bound: bound,
-            suffix: suffix,
-            cache: emptyMap(),
-            probes: 0,
-            words: [],
-            signatures: [],
-            access: [],
-            rows: [[] for a in range(m)],
-            pending: [[]],
-            at: 0
-        ))
+        prefix(
+            (
+                s: s,
+                bound: bound,
+                suffix: suffix,
+                cache: emptyMap(),
+                probes: 0,
+                words: [],
+                signatures: [],
+                access: [],
+                rows: [[] for a in range(m)],
+                pending: [[]],
+                at: 0
+            )
+        )
     )
 }.
 
@@ -179,6 +216,7 @@ prefix(q) = if(
     learned(q),
     signature(q, q::pending[q::at], 0, [], q::cache, q::probes, q::words)
 ).
+
 signature(q, head, t, sig, cache, probes, words) = if(
     t == count(q::suffix),
     placed(q, head, sig, cache, probes, words),
@@ -199,12 +237,22 @@ signature(q, head, t, sig, cache, probes, words) = if(
             else => ask(
                 "call",
                 (slot: "p", function: "probe", arguments: [word]),
-                (q: q, head: head, t: t, sig: sig, cache: cache, probes: probes, words: words, word: word),
+                (
+                    q: q,
+                    head: head,
+                    t: t,
+                    sig: sig,
+                    cache: cache,
+                    probes: probes,
+                    words: words,
+                    word: word
+                ),
                 probed
             )
         }
     }
 ).
+
 probed(c, value) = if(
     jsonKind(value) != "boolean",
     fail("probe must return Boolean"),
@@ -218,61 +266,87 @@ probed(c, value) = if(
         concat(c::words, [c::word])
     )
 ).
+
 placed(q, head, sig, cache, probes, words) = {
     at = position([toJson(x) for x in q::signatures], toJson(sig)).
     id = if(at < 0, count(q::signatures), at).
     new = id == count(q::signatures).
-    if(new & id >= q::bound, fail(format("state bound contradicted at ", toJson(head))), {
-        m = count(q::rows).
-        pending = if(new, concat(q::pending, [concat(head, [a]) for a in range(m)]), q::pending).
-        last = count(head) - 1.
-        rows = if(
-            last < 0,
-            q::rows,
-            [if(a == head[last], concat(q::rows[a], [id]), q::rows[a]) for a in range(m)]
-        ).
-        prefix((
-            s: q::s,
-            bound: q::bound,
-            suffix: q::suffix,
-            cache: cache,
-            probes: probes,
-            words: words,
-            signatures: if(new, concat(q::signatures, [sig]), q::signatures),
-            access: if(new, concat(q::access, [head]), q::access),
-            rows: rows,
-            pending: pending,
-            at: q::at + 1
-        ))
-    })
+    if(
+        new & id >= q::bound,
+        fail(format("state bound contradicted at ", toJson(head))),
+        {
+            m = count(q::rows).
+            pending = if(
+                new,
+                concat(q::pending, [concat(head, [a]) for a in range(m)]),
+                q::pending
+            ).
+            last = count(head) - 1.
+            rows = if(
+                last < 0,
+                q::rows,
+                [
+                    if(a == head[last], concat(q::rows[a], [id]), q::rows[a]) for a in range(m)
+                ]
+            ).
+            prefix(
+                (
+                    s: q::s,
+                    bound: q::bound,
+                    suffix: q::suffix,
+                    cache: cache,
+                    probes: probes,
+                    words: words,
+                    signatures: if(new, concat(q::signatures, [sig]), q::signatures),
+                    access: if(new, concat(q::access, [head]), q::access),
+                    rows: rows,
+                    pending: pending,
+                    at: q::at + 1
+                )
+            )
+        }
+    )
 }.
 
 run(rows, word) = {
     step(state, i) = rows[word[i]][state].
     iterate(0, count(word), step)
 }.
+
 split(x, z) = {
     step(at, k) = if(at < 0 & x[k] != z[k], k, at).
     iterate(-1, count(x), step)
 }.
+
 learned(q) = {
     y = [x[0] for x in q::signatures].
     wrong = [w for w in q::words if y[run(q::rows, w)] != found(q::cache, toJson(w))].
     witnesses = [
-        [j, i, q::suffix[split(q::signatures[i], q::signatures[j])]]
-        for i in range(count(q::signatures)) for j in range(i)
+        [j, i, q::suffix[split(q::signatures[i], q::signatures[j])]] for i in range(count(q::signatures))
+            for j in range(i)
     ].
     s = q::s.
-    if(count(wrong) > 0, fail(format("probe replay failed at ", toJson(wrong[0]))), solve((
-        a: s::a,
-        digest: s::digest,
-        actions: s::actions,
-        states: [format("urn:ebo:learned:", i) for i in range(count(y))],
-        y: y,
-        table: q::rows,
-        learning: (stateBound: q::bound, probes: q::probes, access: q::access, distinguish: witnesses),
-        rest: [s::a[i] for i in arange(4, count(s::a), 1)]
-    )))
+    if(
+        count(wrong) > 0,
+        fail(format("probe replay failed at ", toJson(wrong[0]))),
+        solve(
+            (
+                a: s::a,
+                digest: s::digest,
+                actions: s::actions,
+                states: [format("urn:ebo:learned:", i) for i in range(count(y))],
+                y: y,
+                table: q::rows,
+                learning: (
+                    stateBound: q::bound,
+                    probes: q::probes,
+                    access: q::access,
+                    distinguish: witnesses
+                ),
+                rest: [s::a[i] for i in arange(4, count(s::a), 1)]
+            )
+        )
+    )
 }.
 
 # The coarsest partition that the observations and transitions keep.
@@ -289,13 +363,16 @@ renumber(keys) = {
     }.
     iterate((codes: emptyMap(), next: 0, out: []), count(keys), step)::out
 }.
+
 classes(table, y, part) = {
-    next = renumber([
-        toJson((y: y[s], to: [part[row[s]] for row in table]))
-        for s in range(count(y))
-    ]).
+    next = renumber(
+        [
+            toJson((y: y[s], to: [part[row[s]] for row in table])) for s in range(count(y))
+        ]
+    ).
     if(toJson(next) == toJson(part), part, classes(table, y, next))
 }.
+
 compose(a, b) = [b[i] for i in a].
 
 solve(s) = {
@@ -308,29 +385,58 @@ solve(s) = {
     left = [if(i == j, 1, 0) for row in s::table for j in row for i in range(n)].
     right = [if(i == c, 1, 0) for c in part for i in range(k)].
     q = (s: s, part: part, k: k, outputs: outputs, t: t).
-    ask("counts", (device: s::a[1], left: left, right: right, k: n), q, projected)
+    ask(
+        "counts",
+        (device: s::a[1], left: left, right: right, k: n),
+        q,
+        projected
+    )
 }.
 
 # Truth tables of four variables are 16 bits of a number.
 bit(x, k) = floor(x / pow2(k)) - 2 * floor(x / pow2(k + 1)).
-pow2(k) = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536][k].
+
+pow2(k) = [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096,
+    8192,
+    16384,
+    32768,
+    65536
+][k].
+
 nibble(x, k) = {
     scale = [1, 16, 256, 4096][k].
     high = floor(x / scale).
     high - 16 * floor(high / 16)
 }.
+
 andTable() = [
-    bit(x, 0) * bit(y, 0) + 2 * bit(x, 1) * bit(y, 1) + 4 * bit(x, 2) * bit(y, 2)
-        + 8 * bit(x, 3) * bit(y, 3)
-    for x in range(16) for y in range(16)
+    bit(x, 0) * bit(y, 0) + 2 * bit(x, 1) * bit(y, 1) + 4 * bit(x, 2) * bit(y, 2) + 8 * bit(x, 3) * bit(y, 3)
+        for x in range(16) for y in range(16)
 ].
-both(table, a, b) = table[16 * nibble(a, 0) + nibble(b, 0)]
-    + 16 * table[16 * nibble(a, 1) + nibble(b, 1)]
-    + 256 * table[16 * nibble(a, 2) + nibble(b, 2)]
-    + 4096 * table[16 * nibble(a, 3) + nibble(b, 3)].
+
+both(table, a, b) = table[16 * nibble(a, 0) + nibble(b, 0)] + 16 * table[
+    16 * nibble(a, 1) + nibble(
+        b,
+        1
+    )
+] + 256 * table[16 * nibble(a, 2) + nibble(b, 2)] + 4096 * table[16 * nibble(a, 3) + nibble(b, 3)].
 
 # The cheapest expression of each function, up to four gates.
 leaf(name) = (cost: 0, op: "", left: 0, right: 0, leaf: name).
+
 add(acc, f, cost, op, a, b) = if(
     present(acc::best, f),
     acc,
@@ -339,11 +445,11 @@ add(acc, f, cost, op, a, b) = if(
         layer: concat(acc::layer, [f])
     )
 ).
+
 grow(table, grown, cost) = {
     layers = grown::layers.
     pairs = [
-        [a, b]
-        for i in range(cost) for a in layers[i] for b in layers[cost - i - 1]
+        [a, b] for i in range(cost) for a in layers[i] for b in layers[cost - i - 1]
     ].
     step(acc, p) = {
         a = pairs[p][0].
@@ -356,6 +462,7 @@ grow(table, grown, cost) = {
     done = iterate((best: grown::best, layer: []), count(pairs), step).
     (best: done::best, layers: concat(layers, [done::layer]))
 }.
+
 gates() = {
     table = andTable().
     first = [0, 43690, 52428, 61680, 65280, 65535].
@@ -370,6 +477,7 @@ permutations() = {
     all = [[nibble2(x, i) for i in range(4)] for x in range(256)].
     [p for p in all if count(uniqueKeys(p)) == 4]
 }.
+
 nibble2(x, i) = {
     high = floor(x / pow2(2 * i)).
     high - 4 * floor(high / 4)
@@ -378,8 +486,10 @@ nibble2(x, i) = {
 # The bits of a number that the three outputs need, for one choice of codes.
 functions(t, y, state, op) = {
     rows = [
-        (row: pow2(state[s] + 4 * op[a]), bits: state[t[a][s]] + if(y[s], 4, 0))
-        for s in range(4) for a in range(4)
+        (
+            row: pow2(state[s] + 4 * op[a]),
+            bits: state[t[a][s]] + if(y[s], 4, 0)
+        ) for s in range(4) for a in range(4)
     ].
     one(i) = {
         step(f, r) = f + bit(rows[r]::bits, i) * rows[r]::row.
@@ -387,6 +497,7 @@ functions(t, y, state, op) = {
     }.
     [one(0), one(1), one(2)]
 }.
+
 circuit(t, y) = if(
     count(t) != 4 | count(y) != 4,
     null(),
@@ -399,30 +510,38 @@ circuit(t, y) = if(
             op = choices[i][1].
             f = functions(t, y, state, op).
             known = present(best, f[0]) & present(best, f[1]) & present(best, f[2]).
-            if(!known, acc, {
-                cost = found(best, f[0])::cost + found(best, f[1])::cost
-                    + found(best, f[2])::cost.
-                if(
-                    cost < acc::cost,
-                    (cost: cost, state: state, op: op, outputs: f),
-                    acc
-                )
-            })
+            if(
+                !known,
+                acc,
+                {
+                    cost = found(best, f[0])::cost + found(best, f[1])::cost + found(best, f[2])::cost.
+                    if(
+                        cost < acc::cost,
+                        (cost: cost, state: state, op: op, outputs: f),
+                        acc
+                    )
+                }
+            )
         }.
         chosen = iterate(
             (cost: 1000, state: [], op: [], outputs: []),
             count(choices),
             step
         ).
-        if(chosen::cost == 1000, null(), (
-            cost: chosen::cost,
-            state: chosen::state,
-            op: chosen::op,
-            outputs: chosen::outputs,
-            gates: best
-        ))
+        if(
+            chosen::cost == 1000,
+            null(),
+            (
+                cost: chosen::cost,
+                state: chosen::state,
+                op: chosen::op,
+                outputs: chosen::outputs,
+                gates: best
+            )
+        )
     }
 ).
+
 evaluate(m, f, x) = {
     g = found(m::gates, f).
     if {
@@ -445,14 +564,19 @@ evaluate(m, f, x) = {
         }
     }
 }.
+
 render(m, f) = {
     g = found(m::gates, f).
     if(
         g::leaf != "",
         g::leaf,
-        join(["(", render(m, g::left), " ", g::op, " ", render(m, g::right), ")"], "")
+        join(
+            ["(", render(m, g::left), " ", g::op, " ", render(m, g::right), ")"],
+            ""
+        )
     )
 }.
+
 execute(m, s, a) = {
     x = m::state[s] + 4 * m::op[a].
     next = evaluate(m, m::outputs[0], x) + 2 * evaluate(m, m::outputs[1], x).
@@ -471,18 +595,20 @@ projected(s, counts) = {
     k = s::k.
     c = circuit(s::t, s::outputs).
     wrong = [
-        [i, a]
-        for i in range(n) for a in range(count(s::t)) if {
+        [i, a] for i in range(n) for a in range(count(s::t)) if {
             result = apply(c, s::t, s::outputs, s::part[i], a).
             to = s::s::table[a][i].
-            !(result::state == s::part[to] & result::y == s::s::y[i]
-                | result::state == s::part[to] & result::y == s::outputs[s::part[to]])
-                | counts[(a * n + i) * k + result::state] != 1
+            !(
+                result::state == s::part[to] & result::y == s::s::y[i] | result::state == s::part[to]
+                    & result::y == s::outputs[s::part[to]]
+            ) | counts[(a * n + i) * k + result::state] != 1
         }
     ].
     if(
         count(wrong) > 0,
-        fail(format("counterexample state ", wrong[0][0], " action ", wrong[0][1])),
+        fail(
+            format("counterexample state ", wrong[0][0], " action ", wrong[0][1])
+        ),
         report(s, c)
     )
 }.
@@ -497,6 +623,7 @@ report(s, c) = {
         else => fail("expected one action list")
     }
 }.
+
 worded(k, word) = if(
     jsonKind(word) != "array",
     fail("expected a list of actions"),
@@ -525,38 +652,48 @@ traced(s, c, word) = {
     t = s::t.
     m = count(t).
     ops = [position(s::s::actions, key) for key in word].
-    if(count([a for a in ops if a < 0]) > 0, fail("unknown action"), {
-        step(acc, i) = {
-            state = apply(c, t, s::outputs, acc::state, ops[i])::state.
-            (state: state, trace: concat(acc::trace, [s::outputs[state]]))
-        }.
-        start = (state: s::part[0], trace: [s::outputs[s::part[0]]]).
-        walked = iterate(start, count(ops), step).
-        last = schedule(t, s::outputs, ops, false).
-        indexed = schedule(t, s::outputs, ops, true).
-        commute = [
-            [b, a]
-            for a in range(m) for b in range(a)
-            if toJson(compose(t[a], t[b])) == toJson(compose(t[b], t[a]))
-        ].
-        if(isNull(last) | isNull(indexed), fail("schedule replay mismatch"), print(toJson((
-            schedules: (final: last::stages, indexed: indexed::stages),
-            bank: bank(t, s::k),
-            inverse: inverseLabels(t, s::k),
-            learning: s::s::learning,
-            states: s::s::states,
-            actions: s::s::actions,
-            classes: s::part,
-            outputs: s::outputs,
-            machine: t,
-            device: s::s::a[1],
-            verifiedTransitions: m * count(s::s::states),
-            circuit: code(s, c),
-            finalStateCommutes: commute,
-            messages: messages(t, s::k),
-            trace: walked::trace
-        ))))
-    })
+    if(
+        count([a for a in ops if a < 0]) > 0,
+        fail("unknown action"),
+        {
+            step(acc, i) = {
+                state = apply(c, t, s::outputs, acc::state, ops[i])::state.
+                (state: state, trace: concat(acc::trace, [s::outputs[state]]))
+            }.
+            start = (state: s::part[0], trace: [s::outputs[s::part[0]]]).
+            walked = iterate(start, count(ops), step).
+            last = schedule(t, s::outputs, ops, false).
+            indexed = schedule(t, s::outputs, ops, true).
+            commute = [
+                [b, a] for a in range(m) for b in range(a) if toJson(compose(t[a], t[b])) == toJson(compose(t[b], t[a]))
+            ].
+            if(
+                isNull(last) | isNull(indexed),
+                fail("schedule replay mismatch"),
+                print(
+                    toJson(
+                        (
+                            schedules: (final: last::stages, indexed: indexed::stages),
+                            bank: bank(t, s::k),
+                            inverse: inverseLabels(t, s::k),
+                            learning: s::s::learning,
+                            states: s::s::states,
+                            actions: s::s::actions,
+                            classes: s::part,
+                            outputs: s::outputs,
+                            machine: t,
+                            device: s::s::a[1],
+                            verifiedTransitions: m * count(s::s::states),
+                            circuit: code(s, c),
+                            finalStateCommutes: commute,
+                            messages: messages(t, s::k),
+                            trace: walked::trace
+                        )
+                    )
+                )
+            )
+        }
+    )
 }.
 
 # How many bits hold the numbers up to x.
@@ -564,44 +701,52 @@ width(x) = if(x == 0, 0, 1 + width(floor(x / 2))).
 
 messages(t, n) = {
     first = range(n).
-    visit(acc, i) = if(acc::over | i >= count(acc::all), acc, {
-        one(state, a) = if(state::over, state, {
-            f = compose(state::all[i], t[a]).
-            key = toJson(f).
-            known = present(state::index, key).
-            if {
-                !known & count(state::all) == 4096 => (
-                    over: true,
-                    all: state::all,
-                    index: state::index,
-                    next: state::next,
-                    row: state::row
-                );
-                else => (
-                    over: false,
-                    all: if(known, state::all, concat(state::all, [f])),
-                    index: if(known, state::index, put(state::index, key, count(state::all))),
-                    next: state::next,
-                    row: concat(
-                        state::row,
-                        [if(known, found(state::index, key), count(state::all))]
-                    )
-                )
-            }
-        }).
-        row = iterate(
-            (over: false, all: acc::all, index: acc::index, next: acc::next, row: []),
-            count(t),
-            one
-        ).
-        (
-            over: row::over,
-            all: row::all,
-            index: row::index,
-            next: concat(acc::next, [row::row]),
-            row: []
-        )
-    }).
+    visit(acc, i) = if(
+        acc::over | i >= count(acc::all),
+        acc,
+        {
+            one(state, a) = if(
+                state::over,
+                state,
+                {
+                    f = compose(state::all[i], t[a]).
+                    key = toJson(f).
+                    known = present(state::index, key).
+                    if {
+                        !known & count(state::all) == 4096 => (
+                            over: true,
+                            all: state::all,
+                            index: state::index,
+                            next: state::next,
+                            row: state::row
+                        );
+                        else => (
+                            over: false,
+                            all: if(known, state::all, concat(state::all, [f])),
+                            index: if(known, state::index, put(state::index, key, count(state::all))),
+                            next: state::next,
+                            row: concat(
+                                state::row,
+                                [if(known, found(state::index, key), count(state::all))]
+                            )
+                        )
+                    }
+                }
+            ).
+            row = iterate(
+                (over: false, all: acc::all, index: acc::index, next: acc::next, row: []),
+                count(t),
+                one
+            ).
+            (
+                over: row::over,
+                all: row::all,
+                index: row::index,
+                next: concat(acc::next, [row::row]),
+                row: []
+            )
+        }
+    ).
     done = iterate(
         (
             over: false,
@@ -628,76 +773,102 @@ messages(t, n) = {
 
 # The smallest set of actions whose words give every action.
 ones(x) = if(x == 0, 0, x - 2 * floor(x / 2) + ones(floor(x / 2))).
+
 words(t, n, mask) = {
     identity = range(n).
     complete(seen) = count([v for v in t if !present(seen, toJson(v))]) == 0.
-    visit(acc, i) = if(acc::status != "" | i >= count(acc::queue), acc, {
-        x = acc::queue[i].
-        one(state, a) = if(state::status != "" | bit(mask, a) == 0, state, {
-            y = compose(x, t[a]).
-            key = toJson(y).
-            known = present(state::seen, key).
-            if {
-                !known & count(state::queue) == 4096 => (
-                    status: "budget",
-                    queue: state::queue,
-                    seen: state::seen
-                );
-                else => {
-                    word = concat(found(state::seen, toJson(x)), [a]).
-                    seen = if(known, state::seen, put(state::seen, key, word)).
-                    queue = if(known, state::queue, concat(state::queue, [y])).
-                    (
-                        status: if(complete(seen), "verified", ""),
-                        queue: queue,
-                        seen: seen
-                    )
+    visit(acc, i) = if(
+        acc::status != "" | i >= count(acc::queue),
+        acc,
+        {
+            x = acc::queue[i].
+            one(state, a) = if(
+                state::status != "" | bit(mask, a) == 0,
+                state,
+                {
+                    y = compose(x, t[a]).
+                    key = toJson(y).
+                    known = present(state::seen, key).
+                    if {
+                        !known & count(state::queue) == 4096 => (
+                            status: "budget",
+                            queue: state::queue,
+                            seen: state::seen
+                        );
+                        else => {
+                            word = concat(found(state::seen, toJson(x)), [a]).
+                            seen = if(known, state::seen, put(state::seen, key, word)).
+                            queue = if(known, state::queue, concat(state::queue, [y])).
+                            (
+                                status: if(complete(seen), "verified", ""),
+                                queue: queue,
+                                seen: seen
+                            )
+                        }
+                    }
                 }
-            }
-        }).
-        iterate(acc, count(t), one)
-    }).
+            ).
+            iterate(acc, count(t), one)
+        }
+    ).
     iterate(
-        (status: "", queue: [identity], seen: put(emptyMap(), toJson(identity), [])),
+        (
+            status: "",
+            queue: [identity],
+            seen: put(emptyMap(), toJson(identity), [])
+        ),
         4096,
         visit
     )
 }.
-bank(t, n) = if(count(t) > 8, (status: "budget"), {
-    all = range(pow2(count(t))).
-    order = sortOrder([format(ones(x), "/", 1000 + x) for x in all]).
-    masks = [all[i] for i in order].
-    search(t, n, masks, 0)
-}).
-search(t, n, masks, at) = if(at == count(masks), (status: "budget"), {
-    done = words(t, n, masks[at]).
-    if {
-        done::status == "budget" => (status: "budget");
-        done::status == "verified" => (
-            status: "verified",
-            mask: masks[at],
-            words: [found(done::seen, toJson(v)) for v in t]
-        );
-        else => search(t, n, masks, at + 1)
+
+bank(t, n) = if(
+    count(t) > 8,
+    (status: "budget"),
+    {
+        all = range(pow2(count(t))).
+        order = sortOrder([format(ones(x), "/", 1000 + x) for x in all]).
+        masks = [all[i] for i in order].
+        search(t, n, masks, 0)
     }
-}).
+).
+
+search(t, n, masks, at) = if(
+    at == count(masks),
+    (status: "budget"),
+    {
+        done = words(t, n, masks[at]).
+        if {
+            done::status == "budget" => (status: "budget");
+            done::status == "verified" => (
+                status: "verified",
+                mask: masks[at],
+                words: [found(done::seen, toJson(v)) for v in t]
+            );
+            else => search(t, n, masks, at + 1)
+        }
+    }
+).
 
 # Put each action of a word in the first stage that its order allows.
 schedule(t, y, word, trace) = {
     n = count(y).
-    clash(a, b) = count([
-        s for s in range(n) if {
-            x = t[a][s].
-            z = t[b][s].
-            t[b][x] != t[a][z] | trace & (y[x] != y[t[a][z]] | y[z] != y[t[b][x]])
-        }
-    ]) > 0.
+    clash(a, b) = count(
+        [
+            s for s in range(n) if {
+                x = t[a][s].
+                z = t[b][s].
+                t[b][x] != t[a][z] | trace & (y[x] != y[t[a][z]] | y[z] != y[t[b][x]])
+            }
+        ]
+    ) > 0.
     step(acc, i) = {
         a = word[i].
-        stage = largest([
-            if(clash(a, b), acc::last[b], 0)
-            for b in range(count(t))
-        ]).
+        stage = largest(
+            [
+                if(clash(a, b), acc::last[b], 0) for b in range(count(t))
+            ]
+        ).
         stages = if(
             count(acc::stages) == stage,
             concat(acc::stages, [[]]),
@@ -705,12 +876,10 @@ schedule(t, y, word, trace) = {
         ).
         (
             stages: [
-                if(j == stage, concat(stages[j], [i]), stages[j])
-                for j in range(count(stages))
+                if(j == stage, concat(stages[j], [i]), stages[j]) for j in range(count(stages))
             ],
             last: [
-                if(b == a, largest([acc::last[b], stage + 1]), acc::last[b])
-                for b in range(count(t))
+                if(b == a, largest([acc::last[b], stage + 1]), acc::last[b]) for b in range(count(t))
             ]
         )
     }.
@@ -737,8 +906,7 @@ schedule(t, y, word, trace) = {
         )
     }.
     wrong = [
-        s for s in range(n)
-        if toJson(replay(s, range(count(word)))) != toJson(replay(s, order))
+        s for s in range(n) if toJson(replay(s, range(count(word)))) != toJson(replay(s, order))
     ].
     if(count(wrong) > 0, null(), (stages: done::stages))
 }.
@@ -765,36 +933,88 @@ rdf(s, c) = {
     quoted(x) = toJson(x).
     head = [
         ":: = <urn:ebo:controller/>.",
-        join([
-            "_:machine: Machine { digest ", quoted(s::s::digest), "; initial <",
-            states[0], ">; classes ", toJson(s::k), "; checked ",
-            toJson(count(actions) * count(states)), " }."
-        ], "")
-    ].
-    facts = [
-        line
-        for i in range(count(states)) for line in concat(
-            [join([
-                "<", states[i], ">: State { partition ", toJson(s::part[i]),
-                "; visible ", toJson(s::s::y[i]), " }."
-            ], "")],
-            [join([
-                "_:t", toJson(i), "x", toJson(a), ": Transition { ::from <", states[i],
-                ">; ::action <", actions[a], ">; ::to <",
-                states[s::s::table[a][i]], "> }."
-            ], "") for a in range(count(actions))]
+        join(
+            [
+                "_:machine: Machine { digest ",
+                quoted(s::s::digest),
+                "; initial <",
+                states[0],
+                ">; classes ",
+                toJson(s::k),
+                "; checked ",
+                toJson(count(actions) * count(states)),
+                " }."
+            ],
+            ""
         )
     ].
-    machine = if(isNull(c), [], concat(
+    facts = [
+        line for i in range(count(states)) for line in concat(
+            [
+                join(
+                    [
+                        "<",
+                        states[i],
+                        ">: State { partition ",
+                        toJson(s::part[i]),
+                        "; visible ",
+                        toJson(s::s::y[i]),
+                        " }."
+                    ],
+                    ""
+                )
+            ],
+            [
+                join(
+                    [
+                        "_:t",
+                        toJson(i),
+                        "x",
+                        toJson(a),
+                        ": Transition { ::from <",
+                        states[i],
+                        ">; ::action <",
+                        actions[a],
+                        ">; ::to <",
+                        states[s::s::table[a][i]],
+                        "> }."
+                    ],
+                    ""
+                ) for a in range(count(actions))
+            ]
+        )
+    ].
+    machine = if(
+        isNull(c),
+        [],
         concat(
-            [join(["<", actions[a], "> opcode ", toJson(c::op[a]), "."], "") for a in range(count(actions))],
-            [join(["<", states[i], "> encoding ", toJson(c::state[s::part[i]]), "."], "") for i in range(count(states))]
-        ),
-        [join([
-            "_:out", toJson(i), ": Output { bit ", toJson(i), "; expression ",
-            quoted(render(c, c::outputs[i])), " }."
-        ], "") for i in range(count(c::outputs))]
-    )).
+            concat(
+                [
+                    join(["<", actions[a], "> opcode ", toJson(c::op[a]), "."], "") for a in range(count(actions))
+                ],
+                [
+                    join(
+                        ["<", states[i], "> encoding ", toJson(c::state[s::part[i]]), "."],
+                        ""
+                    ) for i in range(count(states))
+                ]
+            ),
+            [
+                join(
+                    [
+                        "_:out",
+                        toJson(i),
+                        ": Output { bit ",
+                        toJson(i),
+                        "; expression ",
+                        quoted(render(c, c::outputs[i])),
+                        " }."
+                    ],
+                    ""
+                ) for i in range(count(c::outputs))
+            ]
+        )
+    ).
     text = join(concat(concat(head, facts), machine), "\n").
     print(text)
 }.

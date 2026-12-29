@@ -4,4 +4,8 @@
 ...std::tensor.
 ...std::types.
 # --- Cells.
-[square(Float32[1.5, -2]), onesLike(Float32[1.5, -2]), zerosLike(Float32[[1.5], [-2]])].
+[
+    square(Float32[1.5, -2]),
+    onesLike(Float32[1.5, -2]),
+    zerosLike(Float32[[1.5], [-2]])
+].

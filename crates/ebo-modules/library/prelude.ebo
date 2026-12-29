@@ -20,7 +20,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:prelude#if>: ebo::Function {
     rdfs::label "if";
-    rdfs::comment "Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. For several conditions in a row write if { test => value; else => value }.";
+    rdfs::comment
+        "Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual \
+            expression. For several conditions in a row write if { test => value; else => value }.";
     dcterms::isPartOf <urn:ebo:std:prelude>;
     dcterms::subject <urn:ebo:topic:values-and-collections>;
     ebo::signature "if(condition, yes, no) → value";
@@ -56,7 +58,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:prelude#caseOf>: ebo::Function {
     rdfs::label "caseOf";
-    rdfs::comment "Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema labels.";
+    rdfs::comment
+        "Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema \
+            labels.";
     dcterms::isPartOf <urn:ebo:std:prelude>;
     dcterms::subject <urn:ebo:topic:higher-derivatives>;
     ebo::signature "caseOf(schema, value, handlers) → Value";

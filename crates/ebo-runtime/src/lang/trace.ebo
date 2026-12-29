@@ -7,25 +7,32 @@
 ...std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, follow } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 object(members) = join(
-    ["{", join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","), "}"],
+    [
+        "{",
+        join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","),
+        "}"
+    ],
     ""
 ).
 
 # `options` follow the script.
-pub start(data, program, binding, script, options) = scan((
-    data: data,
-    program: program,
-    binding: binding,
-    script: script,
-    options: options,
-    at: 0,
-    permits: [],
-    model: null(),
-    features: null()
-)).
+pub start(data, program, binding, script, options) = scan(
+    (
+        data: data,
+        program: program,
+        binding: binding,
+        script: script,
+        options: options,
+        at: 0,
+        permits: [],
+        model: null(),
+        features: null()
+    )
+).
 
 PROBLEM = "expected --permit ID or --live-ranker MODEL --features PATTERN".
 
@@ -96,10 +103,12 @@ next(s) = if(
     ask("finishTrace", null(), null(), ended),
     ask("head", null(), s, stepped)
 ).
+
 ended(s, nothing) = finish(true).
 
 # The event of a step ends it.
 done(s, event) = ask("settle", event, s, settled).
+
 settled(s, nothing) = next(
     state(
         s::permits,
@@ -112,7 +121,9 @@ settled(s, nothing) = next(
         s::completed
     )
 ).
+
 status(s, name) = done(s, object([["status", toJson(name)]])).
+
 refusal(s, reason) = done(
     s,
     object([["reason", toJson(reason)], ["status", toJson("refused")]])
@@ -147,8 +158,11 @@ stepped(s, nothing) = {
         )
     }
 }.
+
 selected(s, nothing) = status(s, "selected").
+
 focused(s, nothing) = status(s, "focused").
+
 edited(s, nothing) = status(s, "edited").
 
 previewed(c, event) = {
@@ -167,13 +181,12 @@ previewed(c, event) = {
         event
     )
 }.
+
 notPreviewed(c, message) = refusal(c::s, message).
 
 # The attempts at an intent, in the order sent.
 attemptsAt(s, id) = [
-    get(s::attempts, name)::value
-    for name in s::order
-    if get(s::attempts, name)::value::id == id
+    get(s::attempts, name)::value for name in s::order if get(s::attempts, name)::value::id == id
 ].
 
 cancel(s, id) = if(
@@ -201,7 +214,9 @@ cancel(s, id) = if(
         }
     }
 ).
+
 removed(c, nothing) = cancelledAs(c, "cancelled").
+
 cancelledAs(c, name) = done(
     c::s,
     object([["id", toJson(c::id)], ["status", toJson(name)]])
@@ -224,11 +239,13 @@ dispatch(s, id, name) = if {
     );
     id in s::cancelled => done(
         s,
-        object([
-            ["id", toJson(id)],
-            ["reason", toJson("cancelled")],
-            ["status", toJson("refused")]
-        ])
+        object(
+            [
+                ["id", toJson(id)],
+                ["reason", toJson("cancelled")],
+                ["status", toJson("refused")]
+            ]
+        )
     );
     else => done(
         setAttempt(
@@ -237,11 +254,13 @@ dispatch(s, id, name) = if {
             (id: id, response: null(), committed: false),
             concat(s::order, [name])
         ),
-        object([
-            ["attempt", toJson(name)],
-            ["id", toJson(id)],
-            ["status", toJson("dispatched")]
-        ])
+        object(
+            [
+                ["attempt", toJson(name)],
+                ["id", toJson(id)],
+                ["status", toJson("dispatched")]
+            ]
+        )
     )
 }.
 
@@ -258,6 +277,7 @@ deliver(s, name) = {
         )
     )
 }.
+
 delivered(c, result) = done(
     setAttempt(
         c::s,
@@ -265,12 +285,14 @@ delivered(c, result) = done(
         (id: c::id, response: result::response, committed: result::committed),
         c::s::order
     ),
-    object([
-        ["attempt", toJson(c::name)],
-        ["id", toJson(c::id)],
-        ["result", result::response],
-        ["status", toJson("delivered")]
-    ])
+    object(
+        [
+            ["attempt", toJson(c::name)],
+            ["id", toJson(c::id)],
+            ["result", result::response],
+            ["status", toJson("delivered")]
+        ]
+    )
 ).
 
 respond(s, name) = {
@@ -281,6 +303,7 @@ respond(s, name) = {
         else => responded(s, name, found::value)
     }
 }.
+
 responded(s, name, a) = {
     completed = if(
         a::committed,
@@ -305,12 +328,15 @@ responded(s, name, a) = {
         reported(c, null())
     )
 }.
+
 reported(c, nothing) = done(
     c::s,
-    object([
-        ["attempt", toJson(c::name)],
-        ["id", toJson(c::a::id)],
-        ["result", c::a::response],
-        ["status", toJson("responded")]
-    ])
+    object(
+        [
+            ["attempt", toJson(c::name)],
+            ["id", toJson(c::a::id)],
+            ["result", c::a::response],
+            ["status", toJson("responded")]
+        ]
+    )
 ).

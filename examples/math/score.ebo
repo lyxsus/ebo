@@ -8,6 +8,7 @@ freshness = 0.3.
 penalty = 1 / 8.
 
 clamp(x: Float64): Float64 = max(0, min(1, x)).
+
 decay(days: Int): Float64 = exp(-Float64(days) / 30).
 
 score(match: Float64, days: Int, reports: Int, saved: Bool): Float64 = {

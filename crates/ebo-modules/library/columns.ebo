@@ -29,7 +29,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#combine>: ebo::Function {
     rdfs::label "combine";
-    rdfs::comment "Apply + - * / min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0, and / always gives floats.";
+    rdfs::comment
+        "Apply + - * / min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0, \
+            and / always gives floats.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "combine(op, left, right) → Tensor";
@@ -65,7 +67,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#equalRange>: ebo::Function {
     rdfs::label "equalRange";
-    rdfs::comment "For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column.";
+    rdfs::comment
+        "For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted \
+            column.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "equalRange(sorted, wanted, low, high) → Record";
@@ -119,7 +123,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#packColumn>: ebo::Function {
     rdfs::label "packColumn";
-    rdfs::comment "Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange reads it like a plain column.";
+    rdfs::comment
+        "Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange \
+            reads it like a plain column.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "packColumn(column) → Record";
@@ -137,7 +143,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#columnAt>: ebo::Function {
     rdfs::label "columnAt";
-    rdfs::comment "The values at some rows of a column kept in several parts, one after another. A row outside them gives other.";
+    rdfs::comment
+        "The values at some rows of a column kept in several parts, one after another. A row outside them gives other.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "columnAt(parts, rows, other) → Tensor";
@@ -155,7 +162,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#packTexts>: ebo::Function {
     rdfs::label "packTexts";
-    rdfs::comment "Store texts end to end as heap, starts and a table of prefixes, keeping each shared IRI prefix once. Functions that search need them sorted, or a store from textIndex.";
+    rdfs::comment
+        "Store texts end to end as heap, starts and a table of prefixes, keeping each shared IRI prefix once. \
+            Functions that search need them sorted, or a store from textIndex.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "packTexts(texts) → Record";
@@ -164,7 +173,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#textIndex>: ebo::Function {
     rdfs::label "textIndex";
-    rdfs::comment "Join text stores into one that keeps every row, with its sort order and, for every run of three bytes, the string literals that hold it.";
+    rdfs::comment
+        "Join text stores into one that keeps every row, with its sort order and, for every run of three bytes, the \
+            string literals that hold it.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "textIndex(stores) → Record";
@@ -191,7 +202,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#matchTexts>: ebo::Function {
     rdfs::label "matchTexts";
-    rdfs::comment "Test stored string literals for \"contains\", \"starts\", \"ends\", \"regex\" or \"language\". A text that is not a string gives -1, unless the mode begins with \"str:\".";
+    rdfs::comment
+        "Test stored string literals for \"contains\", \"starts\", \"ends\", \"regex\" or \"language\". A text that is \
+            not a string gives -1, unless the mode begins with \"str:\".";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "matchTexts(stores, rows, mode, pattern) → Tensor";
@@ -200,7 +213,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#searchTexts>: ebo::Function {
     rdfs::label "searchTexts";
-    rdfs::comment "The rows of the string literals that pass \"contains\", \"starts\" or \"ends\", using the index to read only likely ones.";
+    rdfs::comment
+        "The rows of the string literals that pass \"contains\", \"starts\" or \"ends\", using the index to read only \
+            likely ones.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "searchTexts(stores, mode, pattern) → Tensor";
@@ -209,7 +224,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:columns#valueTexts>: ebo::Function {
     rdfs::label "valueTexts";
-    rdfs::comment "A text store of typed literals. Kind 0 is an integer, 1 a boolean, 2 a date in days since 1970 and 3 a UTC time in milliseconds since then.";
+    rdfs::comment
+        "A text store of typed literals. Kind 0 is an integer, 1 a boolean, 2 a date in days since 1970 and 3 a UTC \
+            time in milliseconds since then.";
     dcterms::isPartOf <urn:ebo:std:columns>;
     dcterms::subject <urn:ebo:topic:whole-columns>;
     ebo::signature "valueTexts(kinds, numbers) → Record";

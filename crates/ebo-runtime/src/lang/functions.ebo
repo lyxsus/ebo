@@ -625,6 +625,7 @@ pub prepare(shared) = {
 }.
 
 prepared(c, digests) = finish(c).
+
 pub work(c, text) = {
     job = parseJson(text).
     ask(
@@ -667,7 +668,8 @@ serveRoutes(s, routes) = if(
     fail("expected routes list"),
     {
         missing = [
-            join(["missing ", name], "") for r in routes for name in ["method", "path", "handler"] if !isText(part(r, name))
+            join(["missing ", name], "") for r in routes for name in ["method", "path", "handler"]
+                if !isText(part(r, name))
         ].
         table = [
             (route: join([r::method, " ", r::path], ""), handler: r::handler) for r in routes if count(missing) == 0
@@ -717,7 +719,9 @@ serveUsers(p, users) = {
     ).
     fits(u) = if(
         isObject(u),
-        isText(part(u, "name")) & isText(part(u, "token")) & texts(part(u, "routes")) & (isNull(part(u, "database")) | isText(part(u, "database"))) & count([e for e in entries(u) if !(e::key in known)]) == 0,
+        isText(part(u, "name")) & isText(part(u, "token")) & texts(part(u, "routes")) & (
+            isNull(part(u, "database")) | isText(part(u, "database"))
+        ) & count([e for e in entries(u) if !(e::key in known)]) == 0,
         false
     ).
     valid = if(
@@ -767,7 +771,11 @@ admitted(o, last) = {
     c = o::c.
     u = c::users[count(c::known)].
     routes = [t::route for t in c::p::s::table].
-    wrong = c::named & u::name == "" | !matchesRegex(u::token, "^[!-~]{32,}$") | count([r for r in u::routes if !(r in routes)]) > 0 | count([k for k in c::known if k::name == u::name | k::token == u::token]) > 0.
+    wrong = c::named & u::name == "" | !matchesRegex(u::token, "^[!-~]{32,}$") | count(
+        [
+            r for r in u::routes if !(r in routes)
+        ]
+    ) > 0 | count([k for k in c::known if k::name == u::name | k::token == u::token]) > 0.
     if(
         wrong,
         fail("invalid principal, credential or route"),

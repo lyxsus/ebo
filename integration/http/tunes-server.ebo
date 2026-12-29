@@ -12,6 +12,7 @@ submit(notes, head) = if(
     (op: "compute", value: notes, state: head),
     problem("400 Bad Request", "send 10 to 12 notes such as E-E-F-G-G-F-E-D-C-C", head)
 ).
+
 route(path, head) = if(
     matchesRegex(path, "^/tune/[^/]+$"),
     submit(split(path, "/")[2], head),
@@ -19,6 +20,7 @@ route(path, head) = if(
 ).
 
 pub start() = http::start().
+
 pub step(buffer, event, chunk) = {
     action = http::receive(buffer, event, chunk).
     if(action::op == "route", route(action::path, action::head), action)
@@ -26,6 +28,7 @@ pub step(buffer, event, chunk) = {
 
 # Two slips in twelve notes is the most we accept before we name a tune.
 named(found) = 6 * found::matched >= 5 * found::notes.
+
 reply(receipt, head) = {
     found = receipt::value.
     work = (
@@ -40,6 +43,7 @@ reply(receipt, head) = {
         http::jsonReply("404 Not Found", (error: "no tune comes close", ...work), head)
     )
 }.
+
 pub resume(head, event, receipt) = if(
     event == "ok",
     reply(receipt, head),
@@ -55,6 +59,9 @@ pub resume(head, event, receipt) = if(
 ).
 
 pub test_submit() = route("/tune/E-E-F-G-G-F-E-D-C-C", false)::value == "E-E-F-G-G-F-E-D-C-C".
+
 pub test_invalid() = route("/tune/hello", false)::op == "write_close".
+
 pub test_health() = route("/health", false)::op == "write_close".
+
 pub test_threshold() = [named((matched: n, notes: 12)) for n in [9, 10]] == [false, true].

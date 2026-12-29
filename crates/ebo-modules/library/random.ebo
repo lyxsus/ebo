@@ -11,7 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:random#uniform>: ebo::Function {
     rdfs::label "uniform";
-    rdfs::comment "Draw keyed uniform values with two arguments. Put equal weight on positions in a finite nonempty list. The items can be functions.";
+    rdfs::comment
+        "Draw keyed uniform values with two arguments. Put equal weight on positions in a finite nonempty list. The \
+            items can be functions.";
     dcterms::isPartOf <urn:ebo:std:random>;
     dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
     ebo::signature "uniform(items) / uniform(stream, axes) → distribution or tensor";

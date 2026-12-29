@@ -1,7 +1,9 @@
 :: = <urn:library:>.
 ada: Reader { borrows paper }.
 paper: Paper { title "Transactions" }.
+
 graph provenance {
     paper source catalog.
 }.
+
 graph pending {}.

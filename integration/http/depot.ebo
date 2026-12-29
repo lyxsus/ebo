@@ -12,6 +12,7 @@ orders = graph {
 
 # Only known keys select an IRI. Never evaluate a path as Ebo or mint a new IRI.
 pub valid(key: String) = if(key == "a", true, key == "b").
+
 site(key) = require(valid(key), if(key == "a", ::a, ::b), message: "unknown depot").
 
 # Select one row before dispatch. Both contractions join on the order ID.
@@ -44,7 +45,11 @@ pub reference(key: String) = {
 }.
 
 pub test_two_kits() = answer("a") == (depot: "a", items: 3, kinds: 2).
+
 pub test_one_cable() = answer("b") == (depot: "b", items: 1, kinds: 1).
+
 pub test_agreement() = [answer("a"), answer("b")] == [reference("a"), reference("b")].
+
 pub test_invalid() = valid("c") == false.
+
 pub test_json() = std::json::parseJson(std::json::toJson(answer("a"))) == reference("a").

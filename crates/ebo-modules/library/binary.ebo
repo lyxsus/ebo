@@ -47,7 +47,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:binary#tensorBytes>: ebo::Function {
     rdfs::label "tensorBytes";
-    rdfs::comment "Return the canonical bits of a dense tensor. Packed integer fields start at the low end of the first byte.";
+    rdfs::comment
+        "Return the canonical bits of a dense tensor. Packed integer fields start at the low end of the first byte.";
     dcterms::isPartOf <urn:ebo:std:binary>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "tensorBytes(tensor) → Bytes";
@@ -56,7 +57,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:binary#byteLength>: ebo::Function {
     rdfs::label "byteLength";
-    rdfs::comment "Measure the byte length of a buffer or tensor payload, including final padding. The element count can differ.";
+    rdfs::comment
+        "Measure the byte length of a buffer or tensor payload, including final padding. The element count can differ.";
     dcterms::isPartOf <urn:ebo:std:binary>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "byteLength(value) → Int";
@@ -65,7 +67,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:binary#binaryResource>: ebo::Function {
     rdfs::label "binaryResource";
-    rdfs::comment "Internal binding generated for an imported SafeTensors file. Import the file on the native host and select a named tensor. Handwriting this call cannot create a binary resource.";
+    rdfs::comment
+        "Internal binding generated for an imported SafeTensors file. Import the file on the native host and select a \
+            named tensor. Handwriting this call cannot create a binary resource.";
     dcterms::isPartOf <urn:ebo:std:binary>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
     ebo::signature "binaryResource(name) → host resource"

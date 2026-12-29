@@ -12,8 +12,11 @@ delimiter = "\r\n\r\n".
 pub start() = (op: "read", value: "").
 
 response(status, extra, body) = (op: "respond", status: status, extra: extra, body: body).
+
 reject(status) = response(status, "", concat(status, "\n")).
+
 bad() = reject("400 Bad Request").
+
 tooLarge() = reject("431 Request Header Fields Too Large").
 
 encodeAs(reply, head, mime) = {
@@ -40,11 +43,13 @@ encodeAs(reply, head, mime) = {
 }.
 
 encode(reply, head) = encodeAs(reply, head, "text/plain").
+
 pub jsonReply(status, value, head) = encodeAs(
     response(status, "", std::json::toJson(value)),
     head,
     "application/json"
 ).
+
 pub defaultReply(path, head) = encode(route(path), head).
 
 route(path) = if {
@@ -68,7 +73,8 @@ dispatch(line) = {
 # Reject unsupported framing, repeated fields and folded continuation lines.
 badFields = (valid: false, host: false, sized: false).
 
-validHost(line, parts) = matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$") & (count(parts) < 3 | parseInt(trim(parts[2])) < 65536).
+validHost(line, parts) = matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$")
+    & (count(parts) < 3 | parseInt(trim(parts[2])) < 65536).
 
 field(state, line) = {
     parts = split(line, ":").
@@ -142,9 +148,13 @@ pub step(buffer, event, chunk) = {
 pub test_fragments() = {
     firstPart = step("", "bytes", toUtf8("GET / HTTP/1.1\r\nHost: localhost\r\n\r")).
     reply = step(firstPart::value, "bytes", toUtf8("\n")).
-    fromUtf8(reply::value) == "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16\r\nConnection: close\r\n\r\nHello from Ebo!\n"
+    fromUtf8(
+        reply::value
+    ) == "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16\r\nConnection: close\r\n\r\nHello from Ebo!\n"
 }.
+
 pub test_disconnect() = step("", "eof", hex"")::op == "close".
+
 pub test_utf8_length() = {
     reply = encode(response("200 OK", "", "café"), false).
     matchesRegex(fromUtf8(reply::value), "Content-Length: 5\r\n")

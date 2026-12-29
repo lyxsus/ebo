@@ -2,16 +2,19 @@
 :: = <https://example.org/review/>.
 rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 owl:: = <http://www.w3.org/2002/07/owl#>.
+
 g = graph {
     lab employs bo.
     employs owl::inverseOf employer.
     employer { rdfs::domain Fellow; rdfs::range Organization }.
     Fellow rdfs::subClassOf Researcher.
 }.
+
 staff = pattern(?who: Researcher, ?where: Organization) {
     ?who { employer ?where }.
     ?who: Researcher.
 }.
+
 before = match(snapshot(g, infer: rdfsClosure), staff).
 ctx = snapshot(g, infer: owlRL).
 after = match(ctx, staff).

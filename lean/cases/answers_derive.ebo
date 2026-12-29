@@ -4,12 +4,52 @@
 ...std::rdf::prelude.
 :: = <urn:x:>.
 t = theory([rule([[?x, ::p, ?y], [?y, ::p, ?z]], [?x, ::p, ?z])]).
+
 # --- A transitive closure.
-c = conclusions(derive(snapshot(graph { a p b. b p c. c p d. }), t)).
-[count(c), c - graph { a p b. b p c. c p d. }].
+c = conclusions(
+    derive(
+        snapshot(
+            graph {
+                a p b.
+                b p c.
+                c p d.
+            }
+        ),
+        t
+    )
+).
+
+[
+    count(c),
+    c - graph {
+        a p b.
+        b p c.
+        c p d.
+    }
+].
 # ---
-conclusions(derive(snapshot(graph { a p b. b p a. }), t)).
+conclusions(
+    derive(
+        snapshot(
+            graph {
+                a p b.
+                b p a.
+            }
+        ),
+        t
+    )
+).
 # ---
-conclusions(derive(snapshot(graph { }), t)).
+conclusions(derive(snapshot(graph {}), t)).
 # --- A variable predicate.
-conclusions(derive(snapshot(graph { a p b. }), theory([rule([[?x, ?q, ?y]], [?x, ?y, ?q])]), budget: 100)).
+conclusions(
+    derive(
+        snapshot(
+            graph {
+                a p b.
+            }
+        ),
+        theory([rule([[?x, ?q, ?y]], [?x, ?y, ?q])]),
+        budget: 100
+    )
+).

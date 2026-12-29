@@ -6,13 +6,17 @@
 units = pattern(?u) {
     ?u: Unit.
 }.
+
 held = pattern(?u) {
     ?u status reserved.
 }.
+
 sent = pattern(?u) {
     ?u status shipped.
 }.
+
 countRows(data, query) = count(rowRecords(match(snapshot(data), query))).
+
 pub stock(data, request) = {
     total = countRows(data, units).
     waiting = countRows(data, held).
@@ -92,19 +96,25 @@ catalog = [
         }
     )
 ].
+
 # An unknown name matches no entry. Selecting it as a field would be an error.
 lookup(request) = [u for u in catalog if u::name == request::unit].
+
 deny(reason) = (commit: false, value: reason).
+
 change(message, del, addRows) = (commit: true, value: message, delete: del, insert: addRows).
+
 pub reserve(data, request) = {
     found = lookup(request).
     if(count(found) == 1, reserveUnit(data, found[0]), deny("unknown unit"))
 }.
+
 reserveUnit(data, unit) = if {
     countRows(data, unit::exists) != 1 => deny("unknown unit");
     countRows(data, unit::item) != 0 => deny("unavailable");
     else => change("reserved", graph {}, unit::hold)
 }.
+
 finish(data, request, ship) = {
     found = lookup(request).
     if(
@@ -113,6 +123,7 @@ finish(data, request, ship) = {
         deny("unknown unit")
     )
 }.
+
 finishUnit(data, unit, ship) = {
     rows = rowRecords(match(snapshot(data), unit::item)).
     if {
@@ -122,15 +133,21 @@ finishUnit(data, unit, ship) = {
         else => change("released", unit::hold, graph {})
     }
 }.
+
 pub release(data, request) = finish(data, request, false).
+
 pub fulfill(data, request) = finish(data, request, true).
+
 pub shipments(data, request) = countRows(data, sent).
+
 # One shipment per unit. A consumer retries with the same unit until acknowledged.
 pendingUnit(data, unit) = {
     rows = rowRecords(match(snapshot(data), unit::item)).
     count(rows) == 1 & rows[0]::fields::s == ::shipped & countRows(data, unit::done) == 0
 }.
+
 pub pending(data, request) = [u::name for u in catalog if pendingUnit(data, u)].
+
 pub acknowledge(data, request) = {
     found = lookup(request).
     if {
@@ -139,6 +156,7 @@ pub acknowledge(data, request) = {
         else => deny("no pending shipment")
     }
 }.
+
 pub routes() = [
     (method: "GET", path: "/pending", handler: "pending"),
     (method: "POST", path: "/ack", handler: "acknowledge"),

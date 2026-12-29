@@ -12,7 +12,8 @@ p = parse(source, "Program").
 shape(n) = join([n::node, "(", join(map(shape, n::kids), ""), ")"], "").
 
 errors = [
-    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics if p::raw[d::token] < count(p::tokens)
+    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics
+        if p::raw[d::token] < count(p::tokens)
 ].
 reading = (
     tokens: count(p::tokens),

@@ -9,8 +9,11 @@
 } = src::steps.
 { then, head, snapshot, commit, apply, find, axisAt } = src::revisions.
 team = src::functions.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
+
 pub prepare(shared) = team::prepare(shared).
+
 pub work(c, text) = team::work(c, text).
 
 after(list, n) = [list[i] for i in std::nn::arange(n, max(count(list), n), 1)].

@@ -6,6 +6,7 @@
 ...std::json.
 
 { fail, ask, finish, finished, follow, usage, natural, has, toMap, fromMap } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(arguments) = if(count(arguments) != 4, usage(), sized(arguments, arguments[2])).
@@ -50,7 +51,8 @@ dispatch(s, batch) = if {
             jsonKind(batch::states) != "object" => fail("expected states");
             else => {
                 numbered = [
-                    (to: messages[i]::to, at: i, body: messages[i]::body) for i in std::nn::arange(0, count(messages), 1)
+                    (to: messages[i]::to, at: i, body: messages[i]::body)
+                        for i in std::nn::arange(0, count(messages), 1)
                 ].
                 boxes = groupByKey(numbered, "to").
                 unknown = [b for b in boxes if !has(batch::states, b::key)].

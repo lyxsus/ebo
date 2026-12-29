@@ -5,11 +5,13 @@
 trained = reload(src::trained::artifact, defaults::missing).
 kb = research::knowledge.
 q = research::submission.
+
 # A local policy does not shadow the library's lexical dependency.
 eligible(p) = pattern(?r) {
     $p optedIn ?r.
     ?r employer east.
 }.
+
 ranking = rank(kb, q, trained).
 scores = ranking::scores.
 winner = best(ranking).

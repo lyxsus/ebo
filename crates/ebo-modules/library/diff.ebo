@@ -20,7 +20,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:diff#gradient>: ebo::Function {
     rdfs::label "gradient";
-    rdfs::comment "Supply x to evaluate directly. Construct a derivative for a supported scalar function. Apply the returned function at an input.";
+    rdfs::comment
+        "Supply x to evaluate directly. Construct a derivative for a supported scalar function. Apply the returned \
+            function at an input.";
     dcterms::isPartOf <urn:ebo:std:diff>;
     dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
     ebo::signature "gradient(function) / gradient(function, x) → function or gradient";
@@ -29,7 +31,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:diff#recompute>: ebo::Function {
     rdfs::label "recompute";
-    rdfs::comment "Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape.";
+    rdfs::comment
+        "Recompute a pure module-level tensor function during the first derivative to release its intermediate \
+            activations. Nested derivatives use the ordinary tape.";
     dcterms::isPartOf <urn:ebo:std:diff>;
     dcterms::subject <urn:ebo:topic:higher-derivatives>;
     ebo::signature "recompute(f, x) → Tensor";
@@ -38,7 +42,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:diff#batchMean>: ebo::Function {
     rdfs::label "batchMean";
-    rdfs::comment "Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size.";
+    rdfs::comment
+        "Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion \
+            to its size.";
     dcterms::isPartOf <urn:ebo:std:diff>;
     dcterms::subject <urn:ebo:topic:higher-derivatives>;
     ebo::signature "batchMean(loss, parameters, rows) → scalar";
@@ -65,7 +71,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:diff#valueAndGrad>: ebo::Function {
     rdfs::label "valueAndGrad";
-    rdfs::comment "Compute a scalar result and its gradient together. Repeated uses of a parameter contribute to the same gradient.";
+    rdfs::comment
+        "Compute a scalar result and its gradient together. Repeated uses of a parameter contribute to the same \
+            gradient.";
     dcterms::isPartOf <urn:ebo:std:diff>;
     dcterms::subject <urn:ebo:topic:differentiation>;
     ebo::signature "valueAndGrad(f, x) → pair";

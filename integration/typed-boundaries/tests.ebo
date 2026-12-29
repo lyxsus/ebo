@@ -10,7 +10,12 @@ pub test_parameters() = [
     checkParameters("{\"tenant\":\"acme\"}")::tag,
     checkParameters("{\"tenant\":\"acme\",\"cursor\":null}")::tag,
     checkParameters("{\"tenant\":\"acme\",\"cursor\":7}")::reasons
-] == [["value.tenant: missing"], "Valid", "Valid", ["value.cursor: expected string or null, got integer"]].
+] == [
+    ["value.tenant: missing"],
+    "Valid",
+    "Valid",
+    ["value.cursor: expected string or null, got integer"]
+].
 
 pub test_label_presence() = [
     mapResult(body)::rows[0]::label::tag,
@@ -30,7 +35,11 @@ pub test_unsupported() = [
     inspectOptional(toJson(result), body),
     inspectOptional("{\"type\":\"object\",\"properties\":{\"id\":{\"pattern\":\"x\"}}}", body),
     inspectOptional("{\"type\":\"object\"}", body)
-] == [[], ["schema.id: unsupported keyword pattern"], ["unsupported optional contract"]].
+] == [
+    [],
+    ["schema.id: unsupported keyword pattern"],
+    ["unsupported optional contract"]
+].
 
 pub test_changed_payload() = [
     mapResult(body)::tag,

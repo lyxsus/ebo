@@ -9,10 +9,13 @@ colleague(p) = pattern(?r) {
     ?a employer ?org.
     ?r employer ?org.
 }.
+
 authorOf(p) = pattern(?r) {
     $p author ?r.
 }.
+
 enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
+
 pub eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
 
 rows = match(ctx, eligible(::q, 2)).

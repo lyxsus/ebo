@@ -11,7 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discover>: ebo::Function {
     rdfs::label "discover";
-    rdfs::comment "Search a finite key domain for sufficient state under the permitted edits and view. A limited search can return a reference fallback.";
+    rdfs::comment
+        "Search a finite key domain for sufficient state under the permitted edits and view. A limited search can \
+            return a reference fallback.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "discover(consumer, keys) → summary plan";
@@ -20,7 +22,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#distinguish>: ebo::Function {
     rdfs::label "distinguish";
-    rdfs::comment "Find an allowed observation or edit sequence that separates two inputs. The answer depends on the plan’s declared scope.";
+    rdfs::comment
+        "Find an allowed observation or edit sequence that separates two inputs. The answer depends on the plan’s \
+            declared scope.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "distinguish(plan, left, right) → comparison";
@@ -47,7 +51,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discoverChoice>: ebo::Function {
     rdfs::label "discoverChoice";
-    rdfs::comment "Search for a representation of a finite function choice that preserves the consumer’s reuse of that choice.";
+    rdfs::comment
+        "Search for a representation of a finite function choice that preserves the consumer’s reuse of that choice.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "discoverChoice(consumer, size) → search report";
@@ -56,7 +61,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discoverPool>: ebo::Function {
     rdfs::label "discoverPool";
-    rdfs::comment "Search for a composable summary of the supported weighted mean. Compare the distinguishing case for a mean-only message.";
+    rdfs::comment
+        "Search for a composable summary of the supported weighted mean. Compare the distinguishing case for a \
+            mean-only message.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "discoverPool(consumer) → search report";
@@ -65,7 +72,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#compilePool>: ebo::Function {
     rdfs::label "compilePool";
-    rdfs::comment "Prepare an exact positive-weight pooling plan or a direct fallback. The depth limit controls the expression search.";
+    rdfs::comment
+        "Prepare an exact positive-weight pooling plan or a direct fallback. The depth limit controls the expression \
+            search.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "compilePool(consumer) → pool plan";
@@ -74,7 +83,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#executeWeights>: ebo::Function {
     rdfs::label "executeWeights";
-    rdfs::comment "Evaluate disjoint chunks of token identifiers, positive weights and values. Inspect the decoded answer with answer.";
+    rdfs::comment
+        "Evaluate disjoint chunks of token identifiers, positive weights and values. Inspect the decoded answer with \
+            answer.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:discover-summaries>;
     ebo::signature "executeWeights(plan, chunks) → pool execution";
@@ -101,7 +112,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discoverQuery>: ebo::Function {
     rdfs::label "discoverQuery";
-    rdfs::comment "Explore observations and reading protocols for one finite query key. Set questions: to limit probes and rounds: to compare round counts.";
+    rdfs::comment
+        "Explore observations and reading protocols for one finite query key. Set questions: to limit probes and \
+            rounds: to compare round counts.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "discoverQuery(view, pattern, key) → search report";
@@ -110,7 +123,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#compileQuery>: ebo::Function {
     rdfs::label "compileQuery";
-    rdfs::comment "Compile a bounded observation for one key. The observe: label selects the question and varying: controls which assertions may change.";
+    rdfs::comment
+        "Compile a bounded observation for one key. The observe: label selects the question and varying: controls \
+            which assertions may change.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "compileQuery(view, pattern, key) → query plan";
@@ -137,7 +152,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#answer>: ebo::Function {
     rdfs::label "answer";
-    rdfs::comment "Decode a supported query run, preview, pool execution or index. The observation determines what the value means.";
+    rdfs::comment
+        "Decode a supported query run, preview, pool execution or index. The observation determines what the value \
+            means.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "answer(result) → observed value";
@@ -146,7 +163,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#checkCut>: ebo::Function {
     rdfs::label "checkCut";
-    rdfs::comment "Analyze information shared between two parties using finite rows of left input, right input and desired output.";
+    rdfs::comment
+        "Analyze information shared between two parties using finite rows of left input, right input and desired \
+            output.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "checkCut(rows) → analysis";
@@ -155,7 +174,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#checkRetry>: ebo::Function {
     rdfs::label "checkRetry";
-    rdfs::comment "Ask whether a retry is safe in the finite delivery model. The flags describe a possible prior arrival and an atomic receipt.";
+    rdfs::comment
+        "Ask whether a retry is safe in the finite delivery model. The flags describe a possible prior arrival and an \
+            atomic receipt.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "checkRetry(pending, receipt) → analysis";
@@ -164,7 +185,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#place>: ebo::Function {
     rdfs::label "place";
-    rdfs::comment "Choose worker locations subject to capacity, replication and failure assumptions. The plan launches no workers.";
+    rdfs::comment
+        "Choose worker locations subject to capacity, replication and failure assumptions. The plan launches no \
+            workers.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "place(plan, sites) → placement";
@@ -173,7 +196,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#preview>: ebo::Function {
     rdfs::label "preview";
-    rdfs::comment "Simulate a placement against a snapshot. Pass offline: to model unavailable workers without starting processes.";
+    rdfs::comment
+        "Simulate a placement against a snapshot. Pass offline: to model unavailable workers without starting \
+            processes.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:query-plans-and-placement>;
     ebo::signature "preview(placement, view) → preview";
@@ -182,7 +207,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#represent>: ebo::Function {
     rdfs::label "represent";
-    rdfs::comment "Choose a layout for a finite domain or plan. State what can be asked, what can change and how many copies share the plan.";
+    rdfs::comment
+        "Choose a layout for a finite domain or plan. State what can be asked, what can change and how many copies \
+            share the plan.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "represent(input) → representation";
@@ -209,7 +236,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#updateIndex>: ebo::Function {
     rdfs::label "updateIndex";
-    rdfs::comment "Apply allowed edits to an index. Supply base: to check the starting revision before accepting the change.";
+    rdfs::comment
+        "Apply allowed edits to an index. Supply base: to check the starting revision before accepting the change.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "updateIndex(index, edits) → index";
@@ -227,7 +255,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#packIndex>: ebo::Function {
     rdfs::label "packIndex";
-    rdfs::comment "Pack multiple inputs under a shared representation. The payload size and the cost of the plan are separate.";
+    rdfs::comment
+        "Pack multiple inputs under a shared representation. The payload size and the cost of the plan are separate.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "packIndex(plan, inputs) → packed block";
@@ -236,7 +265,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#contains>: ebo::Function {
     rdfs::label "contains";
-    rdfs::comment "Ask whether a key is present when this operation is available. Completeness affects what absence establishes.";
+    rdfs::comment
+        "Ask whether a key is present when this operation is available. Completeness affects what absence establishes.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "contains(index, key) → membership";
@@ -245,7 +275,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#size>: ebo::Function {
     rdfs::label "size";
-    rdfs::comment "Read the set size under a representation that supports it. Counting set members ignores duplicate inputs.";
+    rdfs::comment
+        "Read the set size under a representation that supports it. Counting set members ignores duplicate inputs.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "size(index) → size observation";
@@ -254,7 +285,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#enumerate>: ebo::Function {
     rdfs::label "enumerate";
-    rdfs::comment "Recover members from a representation that explicitly supports enumeration. A size-only layout need not support it.";
+    rdfs::comment
+        "Recover members from a representation that explicitly supports enumeration. A size-only layout need not \
+            support it.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:indexes>;
     ebo::signature "enumerate(index) → members";
@@ -263,7 +296,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discoverTable>: ebo::Function {
     rdfs::label "discoverTable";
-    rdfs::comment "Compile a total finite mapping from rows with explicit key and value domains. Repeated evidence for the same answer can share one table entry.";
+    rdfs::comment
+        "Compile a total finite mapping from rows with explicit key and value domains. Repeated evidence for the same \
+            answer can share one table entry.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:finite-lookup-tables>;
     ebo::signature "discoverTable(rows, inputDomains, outputDomains) → LookupTable";
@@ -272,7 +307,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#verifyTable>: ebo::Function {
     rdfs::label "verifyTable";
-    rdfs::comment "Check the packed mapping against the original rows. Keep those rows when a reader may ask for evidence.";
+    rdfs::comment
+        "Check the packed mapping against the original rows. Keep those rows when a reader may ask for evidence.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:finite-lookup-tables>;
     ebo::signature "verifyTable(table, rows) → Bool";
@@ -299,7 +335,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:discovery#discoverGather>: ebo::Function {
     rdfs::label "discoverGather";
-    rdfs::comment "Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed.";
+    rdfs::comment
+        "Compose a sequence of indexed selections into a single route. Repeating an index can discard information and \
+            is allowed.";
     dcterms::isPartOf <urn:ebo:std:discovery>;
     dcterms::subject <urn:ebo:topic:finite-lookup-tables>;
     ebo::signature "discoverGather(bank, actions) → Tensor";

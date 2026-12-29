@@ -26,13 +26,19 @@ pub probeCount = 8.
 pub shape = [4, 4, 4].
 
 pub advance(s, e) = [states[0, s[0], e], states[1, s[1], e]].
+
 pub order(s, e) = toList(concat(orders[0, s[0], e], orders[1, s[1], e])).
+
 pub kernel(s, e) = [advance(s, e), order(s, e)].
+
 invoke(bank, x, j) = x[bank[j]].
+
 pub perform(bank, x, q) = invoke(
     bank,
     invoke(bank, invoke(bank, invoke(bank, x, q[0]), q[1]), q[2]),
     q[3]
 ).
+
 pub turn(bank, z, e) = [advance(z[0], e), perform(bank, z[1], order(z[0], e))].
+
 test = [shape, toList(identifiers), probeSeed, probeCount, kernel([0, 0], 0)].

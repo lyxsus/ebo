@@ -2,7 +2,9 @@
 :: = <https://example.org/review/>.
 keys = [a, b, c, d, e, f].
 aliases = [[a, b], [b, c], [d, e]].
+
 three(g) = count(objects(g, bo, employer)) == 3.
+
 plan = discover(three, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable").
 # Expect 64 deterministic states, 6 bits and 42 nonconstant coordinates.
 

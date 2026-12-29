@@ -11,7 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:http#httpRequest>: ebo::Function {
     rdfs::label "httpRequest";
-    rdfs::comment "Send one request and return status, headers and body, the body as Bytes. Headers are [name, value] pairs. Needs ebo run --allow-net.";
+    rdfs::comment
+        "Send one request and return status, headers and body, the body as Bytes. Headers are [name, value] pairs. \
+            Needs ebo run --allow-net.";
     dcterms::isPartOf <urn:ebo:std:http>;
     dcterms::subject <urn:ebo:topic:text-and-portable-data>;
     ebo::signature "httpRequest(method, url, headers, body) → record";

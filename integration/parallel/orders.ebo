@@ -8,6 +8,7 @@ requests = graph {
     ::o2 { ::depot ::a; ::needs ::kit }.
     ::o3 { ::depot ::b; ::needs ::cable }.
 }.
+
 data = snapshot(requests).
 orders = [::o1, ::o2, ::o3].
 depots = transpose(incidence(data, ::depot, orders, [::a, ::b])).

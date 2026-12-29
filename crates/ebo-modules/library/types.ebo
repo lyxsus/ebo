@@ -11,7 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:types#Float32>: ebo::Function {
     rdfs::label "Float32";
-    rdfs::comment "Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or tensor, use toFloat32.";
+    rdfs::comment
+        "Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or \
+            tensor, use toFloat32.";
     dcterms::isPartOf <urn:ebo:std:types>;
     dcterms::subject <urn:ebo:topic:linear-algebra>;
     ebo::signature "Float32(number) → floating point";

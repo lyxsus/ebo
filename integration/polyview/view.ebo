@@ -15,6 +15,7 @@ fuse(supports) = {
     missed(rest, c) = rest * (1 - c::confidence / 100).
     1 - reduceList(supports, 1, missed)
 }.
+
 reduceList(xs, initial, f) = {
     step(a, i) = f(a, xs[i]).
     iterate(initial, count(xs), step)
@@ -41,7 +42,9 @@ weigh(group) = {
 
 # Higher confidence wins, then the newer claim, then the later text.
 outranks(b, a) = b::confidence > a::confidence | (b::confidence == a::confidence & b::at >= a::at).
+
 better(a, b) = if(outranks(b, a), b, a).
+
 strongest(xs) = reduceList(xs, xs[0], better).
 
 rivals(records, functional) = groupByKey(
@@ -92,7 +95,9 @@ percent(x) = {
 }.
 
 cite(c) = format(c::source, " in ", c::id, " at ", c::confidence, "%").
+
 line(id, status, because) = (fact: id, status: status, because: because).
+
 rated(id, word, r) = line(
     id,
     format(word, " at ", percent(r::confidence), "%"),
@@ -118,6 +123,7 @@ reason(view, id) = {
 }.
 
 isRule(entry) = std::text::matchesRegex(entry::status, "^rule ").
+
 visit(view, state, i) = {
     next = reason(view, state::queue[i]).
     premises = if(isRule(next), [x for x in next::because if !(x in state::queue)], []).
@@ -126,6 +132,7 @@ visit(view, state, i) = {
         lines: concat(state::lines, [next])
     )
 }.
+
 walk(view, state, i) = if(
     i < count(state::queue),
     walk(view, visit(view, state, i), i + 1),
@@ -142,10 +149,15 @@ side(r) = (
     backing: uniqueKeys([c::source for c in r::supports]),
     against: uniqueKeys([c::source for c in r::denials])
 ).
+
 contested(r) = count(r::supports) > 0 & count(r::denials) > 0.
+
 divided(g) = count([f for f in g::facts if count(f::supports) > 0]) > 1 | some(g::facts, contested).
+
 some(xs, test) = count([x for x in xs if test(x)]) > 0.
+
 about(r) = (s: r::s, p: r::p).
+
 pub disputes(view) = {
     folded = view::folded.
     functional = folded::functional.

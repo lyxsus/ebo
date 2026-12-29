@@ -11,6 +11,7 @@
 pub fail(message) = (does: "fail", value: message).
 
 pub failed(s, message) = fail(message).
+
 pub try(does, value, s, next, otherwise) = (
     does: does,
     value: value,
@@ -18,20 +19,27 @@ pub try(does, value, s, next, otherwise) = (
     next: next,
     otherwise: otherwise
 ).
+
 pub ask(does, value, s, next) = try(does, value, s, next, failed).
+
 pub finish(value) = (does: "return", value: value).
+
 pub finished(s, answer) = finish(answer).
+
 pub usage() = ask("usage", null(), null(), finished).
+
 pub follow(step, ok, answer) = {
     next = if(ok, step::next, step::otherwise).
     next(step::state, answer)
 }.
 
 pub has(record, name) = get(record, name)::tag == "Some".
+
 pub isObject(value) = jsonKind(value) == "object".
 
 # A field, or null for what is no record or has no such field.
 pub part(value, name) = if(isObject(value) & has(value, name), get(value, name)::value, null()).
+
 pub isText(value) = jsonKind(value) == "string".
 
 # Whether two values have the same JSON text. 2 and 2.0 differ.
@@ -43,6 +51,7 @@ member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
 pub fromMap(map) = parseJson(
     join(["{", join([member(p) for p in entries(map)], ","), "}"], "")
 ).
+
 pub toMap(record) = {
     pairs = entries(record).
     keep(map, i) = put(map, pairs[i]::key, pairs[i]::value).
@@ -51,15 +60,18 @@ pub toMap(record) = {
 
 # A whole number of an argument that the host's 64 bits hold.
 pub LARGEST = parseJson("18446744073709551615").
+
 pub isNatural(text) = if(matchesRegex(text, "^[+]?[0-9]{1,40}$"), natural(text) <= LARGEST, false).
 
 # `parseInt` stops at 63 bits.
 pub natural(text) = parseJson(replaceRegex(text, "^[+]?0*([0-9])", "$1")).
+
 pub numberProblem(text) = if {
     text == "" => "cannot parse integer from empty string";
     matchesRegex(text, "^[+]?[0-9]+$") => "number too large to fit in target type";
     else => "invalid digit found in string"
 }.
+
 pub badNumber(text) = fail(numberProblem(text)).
 
 # An object from names with JSON texts. The names are in order in the answer.

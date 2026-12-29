@@ -2,7 +2,12 @@
 :: = <urn:x:>.
 ...std::prelude.
 ...std::rdf::prelude.
-g = graph { bo { tag cy, "urn:x:cy" }. bo tag cy. }.
+
+g = graph {
+    bo { tag cy, "urn:x:cy" }.
+    bo tag cy.
+}.
+
 unique(g[::bo]::tag).
 count(g[::bo]::tag).
 g[::bo]::tag.

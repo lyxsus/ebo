@@ -2,6 +2,7 @@
 ...std::rdf::prelude.
 :: = <urn:shop:>.
 sku:: = <urn:shop:sku:>.
+
 pub data = graph {
     sku::cable: Offer { code "cable"; price 0.10; currency "EUR"; stock 0 }.
     sku::hinge: Offer { code "hinge"; price 12345678901234567.89; currency "USD"; stockState Uncounted }.

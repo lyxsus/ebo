@@ -30,6 +30,7 @@ known = buildIndex(partial, [west]).
 
 # The same count consumer as M10, with actual bit packing.
 limit(xs) = count(xs) <= 1.
+
 compact = represent(discover(limit, domain, edits: "snapshot"), copies: 2048).
 block = packIndex(
     compact,

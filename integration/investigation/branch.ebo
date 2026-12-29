@@ -3,6 +3,8 @@
 x = reshape(toFloat32(tokens), [1, count(tokens), 1]).
 context = cachedAttention(x * 0, x, x, 0).
 start = if(position == 0, 0, carry[0]).
+
 step(s, i) = 2 * s + tokens[i].
+
 nextState = [iterate(start, count(tokens), step)].
 answer = [nextState[0], context[0, count(tokens) - 1, 0]].

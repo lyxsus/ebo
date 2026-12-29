@@ -7,23 +7,30 @@
 ...std::json.
 { arange } = std::nn.
 { fail, ask, finish, usage, follow } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 # A report of members that are JSON texts, sorted by name.
 object(records) = {
     pairs = gather([entries(record) for record in records]).
     order = sortOrder([pair::key for pair in pairs]).
-    members = [join([toJson(pairs[i]::key), ":", pairs[i]::value], "") for i in order].
+    members = [
+        join([toJson(pairs[i]::key), ":", pairs[i]::value], "") for i in order
+    ].
     join(["{", join(members, ","), "}"], "")
 }.
+
 gather(lists) = {
     step(all, i) = concat(all, lists[i]).
     iterate([], count(lists), step)
 }.
 
 write(text) = ask("write", text, null(), wrote).
+
 wrote(s, nothing) = finish(true).
+
 print(records) = write(concat(object(records), "\n")).
+
 printed(s, record) = print([record]).
 
 # Whether packets are compact, and the arguments after that flag.
@@ -60,12 +67,14 @@ pub start(a) = {
 }.
 
 proposed(a, nothing) = ask("neuralFrame", a[2], a, framed).
+
 framed(a, nothing) = ask(
     "propose",
     (subject: a[3], predicate: a[4], object: a[5]),
     a,
     proposal
 ).
+
 proposal(a, p) = if {
     count(a) == 6 => write(p::ebo);
     count(a) == 7 & a[count(a) - 1] == "--json" => print([p::members]);
@@ -73,12 +82,14 @@ proposal(a, p) = if {
 }.
 
 accepted(a, nothing) = ask("neuralFrame", a[3], a, acceptedFrame).
+
 acceptedFrame(a, nothing) = ask(
     "propose",
     (subject: a[4], predicate: a[5], object: a[6]),
     a,
     approving
 ).
+
 approving(a, p) = ask(
     "accept",
     (directory: a[1], approve: a[8]),
@@ -129,7 +140,9 @@ compared(a, nothing) = {
 }.
 
 incoming(s, nothing) = forward(s).
+
 forward(s) = ask("forward", s::route, s, forwarded).
+
 forwarded(s, nothing) = ask(
     "exchangePackets",
     (
@@ -140,5 +153,7 @@ forwarded(s, nothing) = ask(
     s,
     exchanged
 ).
+
 exchanged(s, traffic) = ask("results", null(), traffic, reported).
+
 reported(traffic, results) = print([traffic, results]).

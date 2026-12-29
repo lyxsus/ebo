@@ -11,7 +11,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#rule>: ebo::Function {
     rdfs::label "rule";
-    rdfs::comment "Construct a positive rule. Each variable in the head must be supplied by the body. The rule asserts nothing on its own.";
+    rdfs::comment
+        "Construct a positive rule. Each variable in the head must be supplied by the body. The rule asserts nothing \
+            on its own.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "rule(premises, conclusion) → Clause";
@@ -29,7 +31,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#derive>: ebo::Function {
     rdfs::label "derive";
-    rdfs::comment "Apply supported rules in rounds on a finite IRI graph. A budget bounds the search and a failed search publishes no partial closure.";
+    rdfs::comment
+        "Apply supported rules in rounds on a finite IRI graph. A budget bounds the search and a failed search \
+            publishes no partial closure.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "derive(view, theory) → Derivation";
@@ -38,7 +42,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#conclusions>: ebo::Function {
     rdfs::label "conclusions";
-    rdfs::comment "Materialize initial facts and derived conclusions for ordinary queries. Keep the derivation separately for evidence.";
+    rdfs::comment
+        "Materialize initial facts and derived conclusions for ordinary queries. Keep the derivation separately for \
+            evidence.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "conclusions(derivation) → Graph";
@@ -47,7 +53,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#evidenceFor>: ebo::Function {
     rdfs::label "evidenceFor";
-    rdfs::comment "Retrieve positive support for a ground triple or an unknown result. Missing support does not establish the opposite.";
+    rdfs::comment
+        "Retrieve positive support for a ground triple or an unknown result. Missing support does not establish the \
+            opposite.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "evidenceFor(derivation, triple) → Evidence";
@@ -56,7 +64,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#verifyEvidence>: ebo::Function {
     rdfs::label "verifyEvidence";
-    rdfs::comment "Replay evidence for the supplied goal in the same snapshot and ordered theory. The consumer chooses the goal.";
+    rdfs::comment
+        "Replay evidence for the supplied goal in the same snapshot and ordered theory. The consumer chooses the goal.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "verifyEvidence(view, theory, goal, evidence) → Bool";
@@ -65,7 +74,12 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#reflect>: ebo::Function {
     rdfs::label "reflect";
-    rdfs::comment "Describe a value as inert RDF that another query can inspect. A module gives its definitions with their signatures, # comments, types, calls and host requests, and src gives every linked file. std gives the whole standard library and a standard name gives its own entry. With code: true, a module or src gives its whole syntax, in which every name leads to its declaration. Syntax, rules, theories, derivations, proofs and why answers over rows are also supported.";
+    rdfs::comment
+        "Describe a value as inert RDF that another query can inspect. A module gives its definitions with their \
+            signatures, # comments, types, calls and host requests, and src gives every linked file. std gives the \
+            whole standard library and a standard name gives its own entry. With code: true, a module or src gives its \
+            whole syntax, in which every name leads to its declaration. Syntax, rules, theories, derivations, proofs \
+            and why answers over rows are also supported.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "reflect(value) → Graph";
@@ -74,7 +88,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#proveRule>: ebo::Function {
     rdfs::label "proveRule";
-    rdfs::comment "Attempt to derive a proposed rule using the original theory with the clause premises as assumptions. Distinguish a counterexample from budget exhaustion.";
+    rdfs::comment
+        "Attempt to derive a proposed rule using the original theory with the clause premises as assumptions. \
+            Distinguish a counterexample from budget exhaustion.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "proveRule(theory, clause) → rule proof report";
@@ -83,7 +99,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#verifyRule>: ebo::Function {
     rdfs::label "verifyRule";
-    rdfs::comment "Check a proposed shortcut against the specified theory and clause, keeping the claim variables rigid.";
+    rdfs::comment
+        "Check a proposed shortcut against the specified theory and clause, keeping the claim variables rigid.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "verifyRule(theory, clause, proof) → Bool";
@@ -101,7 +118,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#discoverRules>: ebo::Function {
     rdfs::label "discoverRules";
-    rdfs::comment "Search predicate slots in a bounded set of templates. Agreement on training examples only proposes candidates for checking.";
+    rdfs::comment
+        "Search predicate slots in a bounded set of templates. Agreement on training examples only proposes candidates \
+            for checking.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "discoverRules(theory, training, label, templates) → rule search";
@@ -110,7 +129,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#ruleResults>: ebo::Function {
     rdfs::label "ruleResults";
-    rdfs::comment "Inspect the individual rule proof reports produced by a discovery request. Look for both proved and rejected candidates.";
+    rdfs::comment
+        "Inspect the individual rule proof reports produced by a discovery request. Look for both proved and rejected \
+            candidates.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "ruleResults(search) → List";
@@ -119,7 +140,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#extend>: ebo::Function {
     rdfs::label "extend";
-    rdfs::comment "Make proved shortcuts available while retaining the base theory. A shortcut proof can be expanded back to original rules.";
+    rdfs::comment
+        "Make proved shortcuts available while retaining the base theory. A shortcut proof can be expanded back to \
+            original rules.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
     ebo::signature "extend(theory, result) → execution plan";
@@ -173,7 +196,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#verifyCode>: ebo::Function {
     rdfs::label "verifyCode";
-    rdfs::comment "Replay the artifact proof against its source before executing it. Reject mismatched source, instructions or evidence.";
+    rdfs::comment
+        "Replay the artifact proof against its source before executing it. Reject mismatched source, instructions or \
+            evidence.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
     ebo::signature "verifyCode(text, artifact) → VerifiedCode";
@@ -191,7 +216,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#parseProgram>: ebo::Function {
     rdfs::label "parseProgram";
-    rdfs::comment "Parse a whole program from text into its syntax. reflect turns it into a graph that reviseProgram and invokeGraph accept.";
+    rdfs::comment
+        "Parse a whole program from text into its syntax. reflect turns it into a graph that reviseProgram and \
+            invokeGraph accept.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
     ebo::signature "parseProgram(text) → Syntax";
@@ -209,7 +236,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#invokeGraph>: ebo::Function {
     rdfs::label "invokeGraph";
-    rdfs::comment "Run a public function of a program graph in an isolated evaluator. The contract states input and output types and a fuel limit. File, network and model access are refused.";
+    rdfs::comment
+        "Run a public function of a program graph in an isolated evaluator. The contract states input and output types \
+            and a fuel limit. File, network and model access are refused.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
     ebo::signature "invokeGraph(graph, name, arguments, contract) → value";

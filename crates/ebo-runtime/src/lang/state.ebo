@@ -7,6 +7,7 @@
 
 { fail, try, ask, finish, finished, usage, follow } = src::steps.
 { has, isObject, isText, fromMap, toMap, isNatural, natural, badNumber } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 within(folder, name) = join([replaceRegex(folder, "([^/])$", "$1/"), name], "").
@@ -416,7 +417,8 @@ is(request, name, value) = {
 # The user of a request as Some or None.
 userOf(s, request) = {
     keys = [
-        replaceRegex(v, "^Bearer ", "") for v in take(header(request, "authorization"), 1) if matchesRegex(v, "^Bearer ")
+        replaceRegex(v, "^Bearer ", "") for v in take(header(request, "authorization"), 1)
+            if matchesRegex(v, "^Bearer ")
     ].
     if(
         isNull(s::app::users) | count(keys) == 0,

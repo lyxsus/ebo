@@ -20,6 +20,7 @@ training = snapshot(
         C { rdfs::subClassOf D; near D }.
     }
 ).
+
 templates = [
     rule([[?x, ?p, ?a]], [?x, ::member, ?a]),
     rule([[?x, ?p, ?a], [?a, ?q, ?b]], [?x, ::member, ?b]),
@@ -42,6 +43,7 @@ held = snapshot(
         S rdfs::subClassOf T.
     }
 ).
+
 slow = derive(held, base).
 fast = derive(held, plan).
 agree = isomorphic(conclusions(slow), conclusions(fast)).

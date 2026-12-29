@@ -7,6 +7,7 @@ freshness = 0.3.
 penalty = 1 / 8.
 
 clamp(x: Float32): Float32 = max(0, min(1, x)).
+
 decay(days: Int): Float32 = 30 / (30 + Float32(max(0, days))).
 
 rank(match: Float32, days: Int, reports: Int, saved: Bool): Float32 = {

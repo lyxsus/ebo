@@ -1,5 +1,19 @@
 :: = <urn:k:>.
-ctx = snapshot(graph {a {p b; q c; t d}.}).
-all = pattern(?x) {?x {p b; q c; t d}.}.
-compiled = compileQuery(ctx,all,[a],rounds:1).
-plan = place(compiled,[[one,3,2,2,1],[two,6,2,2,1],[three,5,2,2,1]],replicas:2,failures:1).
+
+ctx = snapshot(
+    graph {
+        a { p b; q c; t d }.
+    }
+).
+
+all = pattern(?x) {
+    ?x { p b; q c; t d }.
+}.
+
+compiled = compileQuery(ctx, all, [a], rounds: 1).
+plan = place(
+    compiled,
+    [[one, 3, 2, 2, 1], [two, 6, 2, 2, 1], [three, 5, 2, 2, 1]],
+    replicas: 2,
+    failures: 1
+).

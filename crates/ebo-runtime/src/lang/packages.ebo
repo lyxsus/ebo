@@ -13,6 +13,7 @@
 { projectProfile } = src::project.
 projects = src::project.
 resolve = src::resolve.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 # The end of a program that answers a value.
@@ -42,7 +43,9 @@ pub configure(c, p, location, profile) = {
 entryChecked(s, nothing) = projects::validate(then(s, configured), s::c, s::p, false).
 
 configured(s, nothing) = finish(s::p).
+
 pub load(c, p, importer, request) = projects::load(last, c, p, importer, request).
+
 pub verify(c, p, modules) = projects::verify(last, c, p, modules).
 
 # What the linker reads during a fetch. The answer has the next state.
@@ -55,8 +58,11 @@ pub replayRead(s, importer, request) = projects::read(
 ).
 
 replayed(s, source) = finish((state: s, source: source)).
+
 pub resolveRead(s, importer, request) = resolve::read(last, s::c, s::r, importer, request).
+
 pub fetch(c, entry, update) = resolve::fetch(last, c, entry, update).
+
 pub recover(c, p, entry) = projects::recover(last, c, p, entry).
 
 # ---- Commands ----

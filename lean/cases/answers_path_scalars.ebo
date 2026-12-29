@@ -2,7 +2,11 @@
 :: = <urn:x:>.
 ...std::prelude.
 ...std::rdf::prelude.
-g = graph { bo { flag true; amount 1.5; delta -2; percent -0.25 }. }.
+
+g = graph {
+    bo { flag true; amount 1.5; delta -2; percent -0.25 }.
+}.
+
 g[::bo]::flag.
 g[::bo]::amount.
 g[::bo]::delta.

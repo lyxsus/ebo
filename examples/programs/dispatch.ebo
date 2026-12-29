@@ -11,13 +11,16 @@ tom: Technician { covers east; knows wiring, plumbing }.
 tom busy morning.
 
 schedule = snapshot(self, complete: true).
+
 matches = pattern(?who, ?skill) {
     job { area ?zone; needs ?skill }.
     ?who: Technician { covers ?zone; knows ?skill }.
 }.
+
 occupied(slot) = pattern(?who) {
     ?who busy $slot.
 }.
+
 needed = count(self[::job]::needs).
 qualified = atLeast(matches, needed, by: ?who, distinct: ?skill).
 available = qualified - occupied(::morning).

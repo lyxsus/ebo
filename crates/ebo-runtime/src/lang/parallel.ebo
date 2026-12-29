@@ -4,6 +4,7 @@
 ...std::collections.
 ...std::json.
 { fail, ask, finish, follow, isNatural, natural } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 usage() = fail(
@@ -44,10 +45,13 @@ checked(o) = if(
     fail("expected 1..8 workers"),
     ask("compile", (file: o::a[0], name: o::a[1]), o, compiled)
 ).
+
 compiled(o, nothing) = if(
     o::plan,
     ask("plan", null(), null(), printed),
     ask("run", (workers: o::workers, device: o::device), null(), printed)
 ).
+
 printed(s, text) = ask("write", concat(text, "\n"), null(), wrote).
+
 wrote(s, nothing) = finish(true).

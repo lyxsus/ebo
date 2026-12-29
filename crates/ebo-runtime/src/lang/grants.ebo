@@ -72,9 +72,8 @@ bytes(g, found) = if(found::whole, answer(g, found::bytes), refuse(g, "binary li
 # A grant key can be an alias. Only expose a URL already known to the caller.
 pub boundPage(request) = same(part(request, "kind"), "Page") & has(request, "expectedUrl").
 
-pub pageMatches(request, target, url) = url::exact
-    & (url::scheme == "http" | url::scheme == "https")
-    & url::user == "" & !url::password & same(part(request, "expectedUrl"), target).
+pub pageMatches(request, target, url) = url::exact & (url::scheme == "http" | url::scheme == "https") & url::user == ""
+    & !url::password & same(part(request, "expectedUrl"), target).
 
 address(g, url) = if {
     url::scheme != "http" & url::scheme != "https" | url::user != "" | url::password =>
@@ -129,7 +128,8 @@ dataset(g, counts) = answer(
 
 selected(g, found) = if {
     !found::whole => refuse(g, "page projection limit");
-    has(g, "effectiveUrl") => answer(g, (effectiveUrl: g::effectiveUrl, texts: found::texts));
+    has(g, "effectiveUrl") =>
+        answer(g, (effectiveUrl: g::effectiveUrl, texts: found::texts));
     else => answer(g, found::texts)
 }.
 

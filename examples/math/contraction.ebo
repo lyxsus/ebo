@@ -11,6 +11,7 @@ pub T = incidence(ctx, ::topic, papers, topics).
 reachable = contract(A, T, Boolean).
 paths = contract(A, T, Natural).
 distinct = asNat(A) @ asNat(anyOver(topics, T)).
+
 # Expect all eight reachable cells true. Row sums of paths are [3,2,2,2].
 # Distinct works are [2,1,2,2]. A two-paper rule must reject Cy.
 
@@ -18,6 +19,7 @@ distinct = asNat(A) @ asNat(anyOver(topics, T)).
 pub onTopic = pattern(?r, ?t) {
     ?w { author ?r; topic ?t }.
 }.
+
 observed = match(ctx, onTopic).
 lowered = tabulate(ctx, onTopic, reviewers, topics, Natural).
 explained = tabulate(ctx, onTopic, reviewers, topics, Provenance).

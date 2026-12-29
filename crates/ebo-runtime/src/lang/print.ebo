@@ -144,6 +144,7 @@ pub called(name, items, length) = if(
 ).
 
 pub word(text) = textual(text, size(text)).
+
 pub list(items) = sequence("[", items, "]", 2).
 
 # Reports with no notation of their own read as named arguments.
@@ -233,14 +234,16 @@ pub table(heads, columns, rows) = {
         count(rows) == 0,
         [],
         [
-            largest([size(r[j]) for r in concat(rows, over) if j < count(r)]) for j in std::nn::arange(0, count(rows[0]), 1)
+            largest([size(r[j]) for r in concat(rows, over) if j < count(r)])
+                for j in std::nn::arange(0, count(rows[0]), 1)
         ]
     ).
     row(head, cells) = glue(
         concat(
             ["  ", head, spaces(lead - size(head))],
             [
-                glue(["  ", spaces(widths[j] - size(cells[j])), cells[j]]) for j in std::nn::arange(0, count(cells), 1) if j < count(widths)
+                glue(["  ", spaces(widths[j] - size(cells[j])), cells[j]]) for j in std::nn::arange(0, count(cells), 1)
+                    if j < count(widths)
             ],
             ["\n"]
         )

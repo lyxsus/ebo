@@ -42,8 +42,7 @@ nests(n) = n::node == "Fields" & count([1 for k in n::kids if k::node == "Fact"]
 leaves(n) = flatten(
     [
         if {
-            k::node == "" =>
-                [(at: k::at, parent: if(nests(n), "ClassFields", n::node), until: -1)];
+            k::node == "" => [(at: k::at, parent: if(nests(n), "ClassFields", n::node), until: -1)];
             k::node == "PubKw" => [(at: k::at, parent: "PubKw", until: -1)];
             k::node == "QuotedText" => [(at: k::at, parent: n::node, until: k::kids[0])];
             else => leaves(k)
@@ -111,7 +110,9 @@ token(s, spots, quotes, t, i) = {
     closing = kind in ["RBrace", "RBracket", "RParen"].
     open = if(closing, last(s::opens), (item: 0, width: 0)).
     broken = closing & open::item + 1 < here & (
-        lookup(above, open::item, false) | s::width - open::width > 88 | (kind == "RBrace" & parent in ["Pattern", "GraphBody", "Block", "Choice", "ClassFields"])
+        lookup(above, open::item, false) | s::width - open::width > 88 | (
+            kind == "RBrace" & parent in ["Pattern", "GraphBody", "Block", "Choice", "ClassFields"]
+        )
     ).
     opens = if {
         opening => concat(s::opens, [(item: here, width: s::width)]);
@@ -228,7 +229,8 @@ wrapArms(state, part) = {
         ).
         next = if {
             choice & k in ["LBrace", "Semi"] => concat(arms, [(start: i + 1, arrow: -1)]);
-            choice & k in ["FatArrow", "Colon"] => concat(pop(arms), [(start: last(arms)::start, arrow: i)]);
+            choice & k in ["FatArrow", "Colon"] =>
+                concat(pop(arms), [(start: last(arms)::start, arrow: i)]);
             else => arms
         }.
         (arms: next, wrapped: wrapped)
@@ -355,7 +357,9 @@ delimiters(items, expanded, i, end, header, width) = if(
         k = items[i]::kind.
         body = header & i == end & k == "LBrace".
         if(
-            !(k in ["Semi", "Dot", "Comma"] | (k in closer & !lookup(expanded, i, false)) | body),
+            !(
+                k in ["Semi", "Dot", "Comma"] | (k in closer & !lookup(expanded, i, false)) | body
+            ),
             width,
             {
                 wider = width + items[i]::size + spaced(items, i).
@@ -392,7 +396,8 @@ wrapField(c, items, expanded, level, s, n) = {
     indentation = 4 * (level + lookup(s::depth, low, 0)).
     simple = count(values) == 1 & values[0]::node in ["Literal", "Reference"].
     if(
-        (count(values) > 1 | simple) & indentation + delimiters(items, expanded, high, high, false, flatWidth(items, low, high)) > MAX_WIDTH,
+        (count(values) > 1 | simple)
+            & indentation + delimiters(items, expanded, high, high, false, flatWidth(items, low, high)) > MAX_WIDTH,
         continued(c, items, s, values),
         s
     )
@@ -426,7 +431,8 @@ wrapHeader(c, items, expanded, level, s, n) = {
     long = [g for g in header::groups if count(g) > 1].
     each(t, i) = continued(c, items, t, long[i]).
     if(
-        count(long) > 0 & indentation + delimiters(items, expanded, end, end, true, flatWidth(items, low, end)) > MAX_WIDTH,
+        count(long) > 0
+            & indentation + delimiters(items, expanded, end, end, true, flatWidth(items, low, end)) > MAX_WIDTH,
         iterate(s, count(long), each),
         s
     )
@@ -517,7 +523,9 @@ boundaries(c, items, root) = {
         span = lookup(at, i, none).
         before = if(i > 0, items[i - 1], item).
         delimited = i > 0 & (
-            (before::kind == "Equal" & before::parent == "Definition") | (before::kind in ["Colon", "FatArrow"] & before::parent == "Choice")
+            (before::kind == "Equal" & before::parent == "Definition") | (
+                before::kind in ["Colon", "FatArrow"] & before::parent == "Choice"
+            )
         ) & !(k == "Comment" | k in closer).
         if {
             k in ["Amp", "Pipe"] & parent == "Binary" =>
@@ -529,7 +537,11 @@ boundaries(c, items, root) = {
             delimited => put(
                 map,
                 i,
-                (group: false, end: max(span::end, i + 1), rank: if(parent in ["Binary", "Generator", "Guard"], 2, 0))
+                (
+                    group: false,
+                    end: max(span::end, i + 1),
+                    rank: if(parent in ["Binary", "Generator", "Guard"], 2, 0)
+                )
             );
             else => map
         }
@@ -570,7 +582,8 @@ rdfStrings(c, items, n, data) = {
         if(
             n::node == "Literal" & data,
             [
-                itemAt(c, k::at) for k in n::kids if k::node == "" & items[itemAt(c, max(k::at, 0))]::kind in ["StringLit", "Localized"]
+                itemAt(c, k::at) for k in n::kids if k::node == ""
+                    & items[itemAt(c, max(k::at, 0))]::kind in ["StringLit", "Localized"]
             ],
             []
         ),
@@ -589,12 +602,13 @@ breakAt(units, i, used, budget, found) = if(
             now > budget,
             found,
             {
-                safe = !(i + 1 < count(units) & units[min(i + 1, count(units) - 1)] in [" ", "\t"]).
+                safe = !(
+                    i + 1 < count(units) & units[min(i + 1, count(units) - 1)] in [" ", "\t"]
+                ).
                 next = if {
                     !safe => found;
                     units[i] == " " => (safe: i + 1, safeWidth: now, word: i + 1, wordWidth: now);
-                    else =>
-                        (safe: i + 1, safeWidth: now, word: found::word, wordWidth: found::wordWidth)
+                    else => (safe: i + 1, safeWidth: now, word: found::word, wordWidth: found::wordWidth)
                 }.
                 breakAt(units, i + 1, now, budget, next)
             }
@@ -605,9 +619,16 @@ breakAt(units, i, used, budget, found) = if(
 unitsFrom(units, low, high) = join([units[i] for i in std::nn::arange(low, high, 1)], "").
 
 pieces(s, first, column, remaining, out) = if {
-    column + remaining + s::tail <= MAX_WIDTH => concat(out, [unitsFrom(s::units, first, count(s::units))]);
+    column + remaining + s::tail <= MAX_WIDTH =>
+        concat(out, [unitsFrom(s::units, first, count(s::units))]);
     else => {
-        found = breakAt(s::units, first, 0, max(MAX_WIDTH - column - 1, 0), (safe: -1, safeWidth: 0, word: -1, wordWidth: 0)).
+        found = breakAt(
+            s::units,
+            first,
+            0,
+            max(MAX_WIDTH - column - 1, 0),
+            (safe: -1, safeWidth: 0, word: -1, wordWidth: 0)
+        ).
         next = if(found::word >= 0, found::word, found::safe).
         width = if(found::word >= 0, found::wordWidth, found::safeWidth).
         if(
@@ -618,7 +639,10 @@ pieces(s, first, column, remaining, out) = if {
                 next,
                 4 * s::indent,
                 remaining - width,
-                concat(out, [unitsFrom(s::units, first, next), "\\", s::newline, indent(s::indent)])
+                concat(
+                    out,
+                    [unitsFrom(s::units, first, next), "\\", s::newline, indent(s::indent)]
+                )
             )
         )
     }
@@ -635,7 +659,12 @@ wrapString(text, column, indentation, suffix, newline) = {
             tail = join(["\"", parts[count(parts) - 1]], "").
             body = join([parts[i] for i in std::nn::arange(1, count(parts) - 1, 1)], "\"").
             units = [m::text for m in findRegex(body, UNIT)].
-            s = (units: units, tail: width(tail) + suffix, indent: indentation, newline: newline).
+            s = (
+                units: units,
+                tail: width(tail) + suffix,
+                indent: indentation,
+                newline: newline
+            ).
             join(
                 concat(["\""], concat(pieces(s, 0, column + 1, width(body), []), [tail])),
                 ""
@@ -655,7 +684,13 @@ suffixWidth(items, expanded, breaks, i, width) = if(
         if(
             lookup(breaks, i, false) | (closing & lookup(expanded, i, false)) | (!attached & !closing),
             width,
-            suffixWidth(items, expanded, breaks, i + 1, width + items[i]::size + if(attached, 0, 1))
+            suffixWidth(
+                items,
+                expanded,
+                breaks,
+                i + 1,
+                width + items[i]::size + if(attached, 0, 1)
+            )
         )
     }
 ).
@@ -669,7 +704,9 @@ partsOf(c, items, nodes) = {
     step(s, i) = {
         k = items[i]::kind.
         comment = k == "Comment".
-        starts = s::ended & (!comment | items[i]::breaks > 0 | items[max(i - 1, 0)]::kind == "Comment").
+        starts = s::ended & (
+            !comment | items[i]::breaks > 0 | items[max(i - 1, 0)]::kind == "Comment"
+        ).
         depth = if {
             k in opener => s::depth + 1;
             k in closer => s::depth - 1;
@@ -684,9 +721,17 @@ partsOf(c, items, nodes) = {
     lows = iterate((lows: [0], depth: 0, ended: false), count(items), step)::lows.
     all = [(item: firstItem(c, n), of: n) for n in nodes].
     # The nodes are in the order of their first items.
-    until(j, high) = if(j < count(all) & all[min(j, count(all) - 1)]::item < high, until(j + 1, high), j).
+    until(j, high) = if(
+        j < count(all) & all[min(j, count(all) - 1)]::item < high,
+        until(j + 1, high),
+        j
+    ).
     part(s, i) = {
-        high = if(i + 1 < count(lows), lows[min(i + 1, count(lows) - 1)], count(items)).
+        high = if(
+            i + 1 < count(lows),
+            lows[min(i + 1, count(lows) - 1)],
+            count(items)
+        ).
         next = until(s::next, high).
         (
             next: next,
@@ -731,7 +776,9 @@ render(plan) = {
                 before = items[i - 1].
                 group = if(count(stack) > 0, last(stack), (kind: "", expanded: false)).
                 separator = !closing & group::expanded & (
-                    (before::kind == "Semi" & group::kind == "LBrace") | (before::kind == "Comma" & group::kind in ["LParen", "LBracket"])
+                    (before::kind == "Semi" & group::kind == "LBrace") | (
+                        before::kind == "Comma" & group::kind in ["LParen", "LBracket"]
+                    )
                 ).
                 opened = before::kind in opener & lookup(expanded, i - 1, false).
                 forced = lookup(plan::breaks, i, false) | lookup(plan::continues, i, false).
@@ -740,7 +787,9 @@ render(plan) = {
                     item::breaks > 0 | before::kind == "Comment",
                     before::kind in ["Comment", "Dot"] | (closing & wide) | opened | separator | wrappedBefore
                 ).
-                apart = lookup(plan::blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing).
+                apart = lookup(plan::blank, i, false) | (
+                    item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing
+                ).
                 if {
                     line => (
                         text: join([plan::newline, if(apart, plan::newline, ""), indent(margin)], ""),
@@ -828,14 +877,24 @@ fit(c, plan) = {
                 now = written::spots[j + 1].
                 before = written::spots[j].
                 if(
-                    !(now::line < count(wide) & wide[min(now::line, count(wide) - 1)] & before::end == now::line & before::after > 0 & !lookup(plan::continues, i, false) & !lookup(plan::breaks, i, false) & has(c::boundaries, i)),
+                    !(
+                        now::line < count(wide) & wide[min(now::line, count(wide) - 1)] & before::end == now::line
+                            & before::after > 0 & !lookup(plan::continues, i, false) & !lookup(plan::breaks, i, false)
+                            & has(c::boundaries, i)
+                    ),
                     best,
                     {
                         b = lookup(c::boundaries, i, (group: false, end: 0, rank: 0)).
                         fits = before::after <= MAX_WIDTH & now::column <= MAX_WIDTH + 1.
                         old = lookup(best, now::line, (item: -1, rank: 0, fits: false)).
                         if(
-                            allowed(plan::items, plan::expanded, b, i) & (old::item < 0 | (fits & (!old::fits | b::rank >= old::rank))),
+                            allowed(plan::items, plan::expanded, b, i) & (
+                                old::item < 0 | (
+                                    fits & (
+                                        !old::fits | b::rank >= old::rank
+                                    )
+                                )
+                            ),
                             put(best, now::line, (item: i, rank: b::rank, fits: fits)),
                             best
                         )
@@ -844,7 +903,8 @@ fit(c, plan) = {
             }.
             best = iterate(emptyMap(), max(part::high - part::low - 1, 0), choose).
             choices = [
-                lookup(best, l, (item: 0, rank: 0, fits: false))::item for l in std::nn::arange(0, count(lines), 1) if has(best, l)
+                lookup(best, l, (item: 0, rank: 0, fits: false))::item for l in std::nn::arange(0, count(lines), 1)
+                    if has(best, l)
             ].
             if(
                 count(choices) == 0,
@@ -921,7 +981,9 @@ continueAt(c, plan, choices) = {
 }.
 
 expandedCount(expanded, part) = count(
-    [1 for i in std::nn::arange(part::low, part::high, 1) if lookup(expanded, i, false)]
+    [
+        1 for i in std::nn::arange(part::low, part::high, 1) if lookup(expanded, i, false)
+    ]
 ).
 
 pub layout(parsed) = {
@@ -955,7 +1017,9 @@ pub layout(parsed) = {
         newline: if(state::crlf, "\r\n", "\n"),
         track: count(entries(found)) > 0
     ).
-    written = [fit(c, planned(c, items, state::expanded, part)) for part in partsOf(base, items, nodes)].
+    written = [
+        fit(c, planned(c, items, state::expanded, part)) for part in partsOf(base, items, nodes)
+    ].
     if(count(items) == 0, "", join(concat(written, [c::newline]), ""))
 }.
 
@@ -1001,4 +1065,5 @@ comments(parsed) = {
 }.
 
 # Whether formatting kept everything.
-pub same(before, after) = shape(before, before::root) == shape(after, after::root) & comments(before) == comments(after).
+pub same(before, after) = shape(before, before::root) == shape(after, after::root)
+    & comments(before) == comments(after).

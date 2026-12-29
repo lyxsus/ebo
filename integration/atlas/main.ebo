@@ -8,9 +8,11 @@ features = project::neural::features.
 kb = research::knowledge.
 q = research::submission.
 asserted = dataset(research).
+
 namedScientists = pattern(?person) {
     ?person: Researcher.
 }.
+
 assertedScientists = match(asserted, namedScientists).
 inferredScientists = match(kb, namedScientists).
 workPairs = match(kb, atlas::works(q)).
@@ -49,36 +51,44 @@ reloaded = restored::rank(reviewers)::scores.
 ranking = atlas::rank(kb, q, trained).
 winner = atlas::best(ranking).
 ui = project::ui::cards.
+
 b1Logic = graph {
     b1 topic logic.
 }.
+
 proofOnly = remove(kb, b1Logic).
 restoredView = add(proofOnly, b1Logic).
+
 b2Removed = remove(
     kb,
     graph {
         b2 topic logic.
     }
 ).
+
 b1Gone = remove(
     proofOnly,
     graph {
         b1 topic graphs.
     }
 ).
+
 free = add(
     kb,
     graph {
         eli openReviews 0.
     }
 ).
+
 tie = add(
     kb,
     graph {
         eli openReviews 1.
     }
 ).
+
 panel(v, title) = ui::screen(v, q, trained, title).
+
 initialScreen = panel(kb, "Before any edits").
 proofScreen = panel(proofOnly, "Remove b1 logic").
 restoredScreen = panel(restoredView, "Restore b1 logic").
@@ -97,6 +107,7 @@ timeline = [
 ].
 selected = selectCard(initialScreen::cards, [q, ::bo]).
 stale = recheck(selected, b2Removed).
+
 # A scoped claim about Bo cannot close Eli's workload or any inverse lookup.
 pending = {
     partial = snapshot(
@@ -153,6 +164,7 @@ pending = {
         observed: present(resolved)
     ).
 }.
+
 # Compare all completions in the stated finite domain. A tie is not a strict win.
 two = add(
     kb,
@@ -160,10 +172,15 @@ two = add(
         eli openReviews 2.
     }
 ).
+
 leadersAt(v) = atlas::best(atlas::rank(v, q, trained)).
+
 possibilities = map(leadersAt, [free, tie, two]).
+
 onlyEli(ids) = ids == [::eli].
+
 strictWins = map(onlyEli, possibilities).
+
 alternatives = {
     # Changing the optimizer is an explicit structural substitution.
     adam = training::prepareWith(
@@ -188,6 +205,7 @@ alternatives = {
         )
     ).
 }.
+
 # Independent executable controls. These members are evaluated on demand.
 controls = {
     initial = trainer::initial::params.
@@ -208,7 +226,11 @@ controls = {
         gradient: gradient(objective, stepOne::params),
         firstWeights: stepOne::params,
         firstScores: model::predict(stepOne::params, prepared),
-        packed: std::binary::toBase64(trainingCheckpoint(stepTwo)) == std::binary::toBase64(trainingCheckpoint(trained::state))
+        packed: std::binary::toBase64(trainingCheckpoint(stepTwo)) == std::binary::toBase64(
+            trainingCheckpoint(
+                trained::state
+            )
+        )
     ).
     authorTest = add(
         kb,

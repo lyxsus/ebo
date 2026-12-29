@@ -10,18 +10,23 @@ compiler = src::"./compiler.ebo".
 :: = <urn:ebo:resolved:>.
 
 Node = shape { index: Int; op: String; left: Node?; right: Node?; number: Int? }.
+
 pub sharedProducts = pattern(?product, ?parameter, ?argument) {
     ?product { ::op "mul"; ::left ?l; ::right ?r }.
     ?l { ::op "parameter"; ::binder ?parameter; ::left ?argument }.
     ?r { ::op "parameter"; ::binder ?parameter; ::left ?argument }.
 }.
+
 pub dependencies = transitive(edge(::dependsOn)).
+
 resultPort = pattern(?node) {
     ?owner ::result ?node.
 }.
+
 ports = pattern(?node) {
     ?node ::op ?operation.
 }.
+
 projectNode(data, key) = {
     n = view(Node, data[key]).
     op = unique(n::op).
@@ -37,6 +42,7 @@ projectNode(data, key) = {
 
 # Emit scalar definitions without substituting text or copying shared terms.
 reg(i) = concat("v", toJson(i)).
+
 emit(n) = if {
     n::op == "literal" => toJson(n::number);
     n::op == "add" => concat(reg(n::left), " + ", reg(n::right));
@@ -156,6 +162,7 @@ oneOf(options, op) = {
     step(found, i) = found | options[i] == op.
     iterate(false, count(options), step)
 }.
+
 validNode(data, key) = {
     n = view(Node, data[key]).
     op = unique(n::op).
@@ -174,6 +181,7 @@ validNode(data, key) = {
         else => alias & oneOf(["inline", "parameter", "reference"], op)
     }
 }.
+
 checkedNodes(input, arity) = {
     g = snapshot(input).
     keys = rowRecords(match(g, ports)).
@@ -218,4 +226,5 @@ pub rebuild(input) = {
     }.
     concat(iterate("", size, statement), reg(size - 1), ".")
 }.
+
 pub runGraph(input) = executeCode(compiler::check(rebuild(input))).

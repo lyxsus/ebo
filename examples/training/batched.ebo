@@ -4,12 +4,16 @@
 ...std::diff::{batchMean, gradient, hvp, valueAndGrad}.
 rows = (x: Float64[1, 2, 3, 4, 5], y: Float64[1, 2, 5, 6, 7]).
 initial = (w: 1, bias: 2).
+
 loss(p, d) = mean(square(p::w * d::x + p::bias - d::y)) / 2.
+
 objective(p) = batchMean(loss, p, rows, chunkSize: 2).
+
 after(p) = {
     g = gradient(objective, p).
     objective((w: p::w - g::w / 16, bias: p::bias - g::bias / 16))
 }.
+
 result = valueAndGrad(objective, initial).
 direction = hvp(objective, initial, (w: 3, bias: 5)).
 sensitivity = gradient(after, initial).

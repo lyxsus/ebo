@@ -9,6 +9,7 @@
 { fail, failed, try, ask, finish, finished, usage, follow } = src::steps.
 { guard } = src::calls.
 choices = src::choices.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 MOST = 9223372036854775807.
@@ -31,16 +32,20 @@ stopTokens(sources) = {
     unique = uniqueKeys(all).
     [unique[i] for i in sortOrder(unique)]
 }.
+
 whole(value) = jsonKind(value) == "integer".
+
 ids(value) = if {
     whole(value) => [value];
     jsonKind(value) == "array" => [v for v in value if whole(v)];
     else => []
 }.
+
 gather(lists) = {
     step(all, i) = concat(all, lists[i]).
     iterate([], count(lists), step)
 }.
+
 part(record, name) = if(get(record, name)::tag == "Some", get(record, name)::value, null()).
 
 isCount(value) = if(whole(value), value >= 0, false).
@@ -80,16 +85,18 @@ positional(s, nothing) = {
 stepsRead(s, steps) = if(
     if(isNull(steps), true, steps < 1 | steps > 4096),
     fail("expected 1 to 4096 generation steps"),
-    flags((
-        a: s::a,
-        prompt: s::prompt,
-        input: s::a[s::at],
-        steps: steps,
-        at: s::at + 3,
-        seen: [],
-        o: emptyMap(),
-        others: []
-    ))
+    flags(
+        (
+            a: s::a,
+            prompt: s::prompt,
+            input: s::a[s::at],
+            steps: steps,
+            at: s::at + 3,
+            seen: [],
+            o: emptyMap(),
+            others: []
+        )
+    )
 ).
 
 # The value of an option, or `other`.
@@ -97,18 +104,21 @@ option(o, name, other) = {
     found = get(o, name).
     if(found::tag == "Some", found::value, other)
 }.
+
 given(o, name) = get(o, name)::tag == "Some".
 
-onward(s, at, o, others) = flags((
-    a: s::a,
-    prompt: s::prompt,
-    input: s::input,
-    steps: s::steps,
-    at: at,
-    seen: concat(s::seen, [s::a[s::at]]),
-    o: o,
-    others: others
-)).
+onward(s, at, o, others) = flags(
+    (
+        a: s::a,
+        prompt: s::prompt,
+        input: s::input,
+        steps: s::steps,
+        at: at,
+        seen: concat(s::seen, [s::a[s::at]]),
+        o: o,
+        others: others
+    )
+).
 
 SWITCHES = ["--plan", "--no-fusion", "--kv-cache"].
 
@@ -159,13 +169,17 @@ chunkRead(s, n) = if(
     fail("expected --prefill-chunk between 1 and 65536"),
     keep(s, "chunk", n)
 ).
+
 temperatureRead(s, x) = if(
     isNull(x),
     fail("bad temperature"),
     sample(s, "temp", x)
 ).
+
 topPRead(s, x) = if(isNull(x), fail("bad top-p"), sample(s, "topP", x)).
+
 topKRead(s, n) = if(isNull(n), fail("bad top-k"), sample(s, "k", n)).
+
 seedRead(s, n) = if(isNull(n), fail("bad seed"), sample(s, "seed", n)).
 
 # A float option is its value and its text. One that is not finite is -1,
@@ -228,6 +242,7 @@ tokens(o, found) = ask(
     (o: o, tokens: found),
     configText
 ).
+
 configText(s, text) = ask("parse", text, s, configured).
 
 configured(s, config) = {
@@ -313,16 +328,19 @@ program(s, source) = ask(
     s,
     linked
 ).
+
 linked(s, hidden) = ask("checkpoint", s::t::o::a[1], s, loaded).
 
-loaded(s, nothing) = pass((
-    s: s,
-    number: 0,
-    tokens: s::t::tokens,
-    generated: [],
-    cursor: if(isNull(s::ch), null(), choices::start(s::ch)),
-    fed: 0
-)).
+loaded(s, nothing) = pass(
+    (
+        s: s,
+        number: 0,
+        tokens: s::t::tokens,
+        generated: [],
+        cursor: if(isNull(s::ch), null(), choices::start(s::ch)),
+        fed: 0
+    )
+).
 
 # One pass. A prefill chunk contributes to the same KV history. It does not
 # generate a token, consume a seed, or test for the end. Forced tokens are read
@@ -369,14 +387,16 @@ pass(g) = {
     )
 }.
 
-continued(g, fed, tokens, generated, cursor) = pass((
-    s: g::s,
-    number: g::number + 1,
-    tokens: tokens,
-    generated: generated,
-    cursor: cursor,
-    fed: fed
-)).
+continued(g, fed, tokens, generated, cursor) = pass(
+    (
+        s: g::s,
+        number: g::number + 1,
+        tokens: tokens,
+        generated: generated,
+        cursor: cursor,
+        fed: fed
+    )
+).
 
 passed(c, id) = {
     g = c::g.
@@ -427,7 +447,15 @@ force(c, tokens, generated, cursor) = {
 
 done(g, tokens, generated, cursor) = {
     o = g::s::t::o.
-    d = (g: g, tokens: tokens, generated: generated, cursor: cursor, plan: null(), answer: null(), text: null()).
+    d = (
+        g: g,
+        tokens: tokens,
+        generated: generated,
+        cursor: cursor,
+        plan: null(),
+        answer: null(),
+        text: null()
+    ).
     if(
         isNull(o::output),
         planned(d, null()),
@@ -450,6 +478,7 @@ planned(d, nothing) = if(
     ask("plans", null(), d, operations),
     answered(d)
 ).
+
 operations(d, plans) = answered(with(d, plans, null(), null())).
 
 # The selected answer. A record must also be what its tokens spell.
@@ -477,12 +506,15 @@ spelled(d, text) = try(
     compared,
     misspelled
 ).
+
 misspelled(s, message) = mismatch(s).
+
 compared(s, value) = if(
     value == parseJson(s::d::answer),
     worded(s::d),
     mismatch(s)
 ).
+
 mismatch(s) = fail(
     join(
         ["the generated tokens spell ", toJson(s::text), ", not ", s::d::answer],
@@ -501,7 +533,9 @@ object(members) = join(
     [
         "{",
         join(
-            [join([toJson(m[0]), ":", m[1]], "") for m in members if m[1] != ""],
+            [
+                join([toJson(m[0]), ":", m[1]], "") for m in members if m[1] != ""
+            ],
             ","
         ),
         "}"
@@ -512,12 +546,14 @@ object(members) = join(
 reported(d, text) = {
     s = d::g::s.
     o = s::t::o.
-    sampling = object([
-        ["seed", toJson(o::seed)],
-        ["temperature", o::temp::text],
-        ["top_k", toJson(o::k)],
-        ["top_p", o::p::text]
-    ]).
+    sampling = object(
+        [
+            ["seed", toJson(o::seed)],
+            ["temperature", o::temp::text],
+            ["top_k", toJson(o::k)],
+            ["top_p", o::p::text]
+        ]
+    ).
     prefill = if(
         isNull(o::chunk),
         "",
@@ -525,30 +561,35 @@ reported(d, text) = {
     ).
     plan = if(
         o::plan,
-        object([
-            ["fusion", toJson(o::fusion)],
-            ["operations", toJson(d::plan)],
-            ["prefill", prefill]
-        ]),
+        object(
+            [
+                ["fusion", toJson(o::fusion)],
+                ["operations", toJson(d::plan)],
+                ["prefill", prefill]
+            ]
+        ),
         ""
     ).
     answer = if(isNull(d::answer), "", d::answer).
     record = o::constraint::flag == "--record".
-    report = object([
-        ["choice", if(record, "", answer)],
-        ["device", toJson(if(o::metal, "metal", "cpu"))],
-        ["fallback", toJson(o::fallback)],
-        ["generated", toJson(d::generated)],
-        ["plan", plan],
-        ["precision", toJson("Float32")],
-        ["record", if(record, answer, "")],
-        ["requestedDevice", toJson(o::requested)],
-        ["sampling", if(o::sample, sampling, "")],
-        ["text", if(isNull(text), "", toJson(text))],
-        ["tokens", toJson(d::tokens)]
-    ]).
+    report = object(
+        [
+            ["choice", if(record, "", answer)],
+            ["device", toJson(if(o::metal, "metal", "cpu"))],
+            ["fallback", toJson(o::fallback)],
+            ["generated", toJson(d::generated)],
+            ["plan", plan],
+            ["precision", toJson("Float32")],
+            ["record", if(record, answer, "")],
+            ["requestedDevice", toJson(o::requested)],
+            ["sampling", if(o::sample, sampling, "")],
+            ["text", if(isNull(text), "", toJson(text))],
+            ["tokens", toJson(d::tokens)]
+        ]
+    ).
     ask("write", concat(report, "\n"), null(), wrote)
 }.
+
 wrote(s, nothing) = finish(true).
 
 # `chat ROOT [options]`: a conversation with one KV cache across the turns. The
@@ -559,13 +600,16 @@ chat(a) = ask(
     a,
     chatConfigText
 ).
+
 chatConfigText(a, text) = ask("parse", text, a, chatConfig).
+
 chatConfig(a, config) = ask(
     "exists",
     join([a[0], "generation_config.json"], "/"),
     (a: a, config: config),
     hasDefaults
 ).
+
 hasDefaults(s, found) = if(
     found,
     ask(
@@ -576,7 +620,9 @@ hasDefaults(s, found) = if(
     ),
     withDefaults(s, parseJson("{}"))
 ).
+
 defaultsText(s, text) = ask("parse", text, s, withDefaults).
+
 withDefaults(s, defaults) = ask(
     "nanos",
     null(),
@@ -601,12 +647,14 @@ clocked(s, clock) = {
         defaultTemp
     )
 }.
+
 defaultTemp(c, temp) = ask(
     "number",
     (kind: "f32", text: toJson(fallback(c::s::defaults, "top_p", 1))),
     (c: c, temp: temp),
     defaultTopP
 ).
+
 defaultTopP(d, p) = {
     s = d::c::s.
     k = fallback(s::defaults, "top_k", 0).
@@ -618,12 +666,15 @@ defaultTopP(d, p) = {
     chatFlags((s: s, at: 1, seen: [], o: o))
 }.
 
-chatNext(c, at, o) = chatFlags((
-    s: c::s,
-    at: at,
-    seen: concat(c::seen, [c::s::a[c::at]]),
-    o: o
-)).
+chatNext(c, at, o) = chatFlags(
+    (
+        s: c::s,
+        at: at,
+        seen: concat(c::seen, [c::s::a[c::at]]),
+        o: o
+    )
+).
+
 chatKeep(c, name, value) = chatNext(c, c::at + 2, put(c::o, name, value)).
 
 chatFlags(c) = {
@@ -651,14 +702,18 @@ chatValue(c, flag, value) = if {
         chatKeep(c, "device", value),
         fail("expected cpu, auto or metal")
     );
-    flag == "--max-tokens" => number("usize", value, (c: c, flag: flag, name: "maxTokens"), chatNumber);
-    flag == "--context" => number("usize", value, (c: c, flag: flag, name: "context"), chatNumber);
+    flag == "--max-tokens" =>
+        number("usize", value, (c: c, flag: flag, name: "maxTokens"), chatNumber);
+    flag == "--context" =>
+        number("usize", value, (c: c, flag: flag, name: "context"), chatNumber);
     flag == "--top-k" => number("i64", value, (c: c, flag: flag, name: "k"), chatNumber);
     flag == "--seed" => number("i64", value, (c: c, flag: flag, name: "seed"), chatNumber);
-    flag == "--temperature" => number("f32", value, (c: c, flag: flag, name: "temp"), chatNumber);
+    flag == "--temperature" =>
+        number("f32", value, (c: c, flag: flag, name: "temp"), chatNumber);
     flag == "--top-p" => number("f32", value, (c: c, flag: flag, name: "topP"), chatNumber);
     else => usage()
 }.
+
 chatNumber(s, n) = if(
     isNull(n),
     fail(concat("bad ", s::flag)),
@@ -713,6 +768,7 @@ chatChecked(c) = {
 }.
 
 chatTokenizer(o, nothing) = ask("template", o::root, o, chatTemplate).
+
 chatTemplate(o, nothing) = {
     kind = part(o::config, "model_type").
     qwen = kind == "qwen3".
@@ -738,7 +794,9 @@ chatTemplate(o, nothing) = {
         )
     }
 }.
+
 chatProgram(o, source) = chatLink(o, o::program, source).
+
 bundled(s, source) = chatLink(s::o, s::name, source).
 
 chatLink(o, file, source) = ask(
@@ -761,10 +819,12 @@ chatLink(o, file, source) = ask(
 ).
 
 chatLinked(o, hidden) = {
-    stops = stopTokens([
-        part(o::config, "eos_token_id"),
-        part(o::defaults, "eos_token_id")
-    ]).
+    stops = stopTokens(
+        [
+            part(o::config, "eos_token_id"),
+            part(o::defaults, "eos_token_id")
+        ]
+    ).
     vocab = vocabulary(o::config).
     c = (o: o, hidden: hidden, stops: stops, vocab: vocab).
     if {
@@ -851,6 +911,7 @@ announced(d, nothing) = if(
     ask("warn", concat("Loading ", d::o::root), d, chatLoad),
     chatLoad(d, null())
 ).
+
 chatLoad(d, nothing) = ask("checkpoint", d::o::root, d, chatLoaded).
 
 opening(o) = if(
@@ -887,6 +948,7 @@ prompted(s, nothing) = if(
     ask("writeError", "\n> ", s, listen),
     listen(s, null())
 ).
+
 listen(s, nothing) = ask("line", null(), s, heard).
 
 heard(s, line) = if(
@@ -953,9 +1015,7 @@ begun(b, start) = {
         {
             most = count(prompt) - 1.
             shared = [
-                i
-                for i in arange(0, if(count(s::fed) < most, count(s::fed), most), 1)
-                if s::fed[i] != prompt[i]
+                i for i in arange(0, if(count(s::fed) < most, count(s::fed), most), 1) if s::fed[i] != prompt[i]
             ].
             kept = if {
                 count(shared) > 0 => shared[0];
@@ -983,14 +1043,16 @@ begun(b, start) = {
 truncated(s, nothing) = {
     t = s::turn.
     ch = t::d::ch.
-    prefill((
-        t: t,
-        fed: s::fed,
-        draws: t::draws,
-        cursor: if(isNull(ch), null(), choices::start(ch)),
-        unread: [],
-        turn: null()
-    ))
+    prefill(
+        (
+            t: t,
+            fed: s::fed,
+            draws: t::draws,
+            cursor: if(isNull(ch), null(), choices::start(ch)),
+            unread: [],
+            turn: null()
+        )
+    )
 }.
 
 # Prompt tokens per pass. This bounds activations, not the context.
@@ -1073,24 +1135,29 @@ ran(p, value) = {
 }.
 
 firstToken(r, id) = ask("micros", null(), (r: r, id: id), firstTimed).
+
 firstTimed(s, now) = ask(
     "micros",
     null(),
     (r: s::r, id: s::id, first: now - s::r::t::start),
     replying
 ).
+
 replying(s, begin) = {
     d = s::r::t::d.
     room = d::limit - count(s::r::t::prompt).
-    reply((
-        r: s::r,
-        first: s::first,
-        begin: begin,
-        room: if(d::o::most < room, d::o::most, room),
-        reply: [],
-        shown: "",
-        steps: 0
-    ), s::id)
+    reply(
+        (
+            r: s::r,
+            first: s::first,
+            begin: begin,
+            room: if(d::o::most < room, d::o::most, room),
+            reply: [],
+            shown: "",
+            steps: 0
+        ),
+        s::id
+    )
 }.
 
 turnState(g, r, reply, shown, steps) = (
@@ -1131,6 +1198,7 @@ settledText(s, text) = {
         )
     )
 }.
+
 unshown(s, rest) = {
     h = turnState(s::h, s::h::r, s::h::reply, s::text, s::h::steps).
     if(
@@ -1139,6 +1207,7 @@ unshown(s, rest) = {
         ask("write", rest, (h: h, id: s::id), written)
     )
 }.
+
 written(s, nothing) = advanceReply(s::h, s::id).
 
 # The token after `last`. One without an alternative needs no pass.
@@ -1183,6 +1252,7 @@ waiting(r, turn) = (
     unread: [],
     turn: turn
 ).
+
 catchUp(g, unread) = {
     n = count(unread).
     h = turnState(g, g::r, g::reply, g::shown, g::steps).
@@ -1193,7 +1263,9 @@ catchUp(g, unread) = {
         run(r, [unread[0]], true, predicted)
     )
 }.
+
 caughtUp(r) = run(r, [r::turn::last], true, predicted).
+
 predicted(r, id) = reply(
     turnState(
         r::turn::h,
@@ -1206,6 +1278,7 @@ predicted(r, id) = reply(
 ).
 
 ended(g) = ask("write", "\n", g, newline).
+
 newline(g, nothing) = {
     d = g::r::t::d.
     ch = d::ch.
@@ -1217,6 +1290,7 @@ newline(g, nothing) = {
         else => ask("decodeText", (ids: g::reply, skip: false), g, chatSpelled)
     }
 }.
+
 chatSpelled(g, text) = try(
     "parse",
     text,
@@ -1224,12 +1298,15 @@ chatSpelled(g, text) = try(
     chatCompared,
     chatMisspelled
 ).
+
 chatMisspelled(s, message) = chatMismatch(s).
+
 chatCompared(s, value) = if(
     value == parseJson(choices::selected(s::g::r::t::d::ch, s::g::r::cursor)),
     counted(s::g),
     chatMismatch(s)
 ).
+
 chatMismatch(s) = fail(
     join(
         [
@@ -1250,6 +1327,7 @@ counted(g) = {
         remembered(g, null())
     )
 }.
+
 timed(g, now) = ask(
     "statistics",
     (

@@ -1,6 +1,8 @@
 # A forward-only equality cannot license every training rewrite.
 f(x) = x - stopGradient(x).
+
 g(x) = x - x.
+
 xs = [-3.0, 0.0, 5.0].
 forwardAnswers = [map(f, xs), map(g, xs)].
 backwardAnswers = [map(gradient(f), xs), map(gradient(g), xs)].

@@ -7,9 +7,11 @@ dbo:: = <http://dbpedia.org/ontology/>.
 :: = <urn:delivery:>.
 
 dbpedia = <https://dbpedia.org/sparql>.
+
 lookup = pattern(?country) {
     dbr::Berlin dbo::country ?country.
 }.
+
 observed = match(dbpedia, lookup).
 
 # Our company's local delivery policy, not facts from DBpedia.
@@ -23,6 +25,7 @@ local = snapshot(
         tokyoHub status Active.
     }
 ).
+
 policy = theory(
     [
         rule(
@@ -34,15 +37,19 @@ policy = theory(
         )
     ]
 ).
+
 run = derive(local, policy).
 eligible = snapshot(conclusions(run)).
+
 routes(c) = pattern(?hub) {
     $c dispatchVia ?hub.
 }.
+
 known(c) = pattern(?hub, ?status) {
     $c warehouse ?hub.
     ?hub status ?status.
 }.
+
 explain(row) = {
     country = row::fields::country.
     found = rowRecords(match(eligible, routes(country))).
@@ -66,6 +73,7 @@ explain(row) = {
         routes: options
     )
 }.
+
 assessments = map(explain, rowRecords(observed)).
 # Missing and ambiguous remote countries are never treated as approval.
 authority = if(

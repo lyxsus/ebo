@@ -4,6 +4,8 @@ people = src::people.
 pub Researcher = people::Researcher.
 local = ::Researcher.
 viaAlias = Researcher.
+
 member(Researcher) = [Researcher, ::Researcher, people::Researcher].
+
 triple = member("temporary").
 # Expect a string, the review IRI and the people IRI. Re-exporting retains identity.

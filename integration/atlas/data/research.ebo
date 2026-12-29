@@ -36,6 +36,7 @@ e2: Paper { author eli; topic graphs }.
 hypothesis = graph {
     eli openReviews 1.
 }.
+
 pub closed = [
     rdf::type,
     author,

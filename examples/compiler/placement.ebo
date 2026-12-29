@@ -2,12 +2,16 @@
 { solve } = std::math.
 { Int } = std::types.
 { applyMany, columnKeys, keyed } = std::tensor.
+
 perVector(n) = n * (7 * 2 + 4 * 7).
+
 cached(n) = 4 * 7 * 2 + n * 4 * 2.
+
 uses = solve((?n in Int) & (?n >= 1) & (cached(?n) < perVector(?n))).
 
 # Choose the cheaper of the two legal exact plans. On equal costs keep the direct plan.
 plan(n) = std::prelude::if(cached(n) < perVector(n), "cached", "direct").
+
 # Expect n >= 2 under dense multiplication counts. Device transfers, sparse
 # storage or floating-point ordering can invalidate this cost model or rewrite.
 

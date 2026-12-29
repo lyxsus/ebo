@@ -1,6 +1,8 @@
 # Each entry identifies a token, its positive weight after exp, and its value.
 :: = <https://example.org/tokens/>.
+
 meanOf(scores, values) = dot(map(exp, scores), values) / sum(map(exp, scores)).
+
 pooled = compilePool(meanOf).
 limited = compilePool(meanOf, depth: 0).
 chunks = [[[a, 1, 2], [b, 2, 2]], [[c, 1, 8]]].

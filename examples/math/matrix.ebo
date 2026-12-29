@@ -3,7 +3,9 @@
 people = [bo, cy, di, eli].
 topics = [graphs, logic].
 M: Matrix(Rational, people, topics) = matrix([[1, 2], [1, 1], [1, 1], [1, 1]]).
+
 scores(w) = M @ w.
+
 forward = scores(vec([1, 2])).
 unique = solve(scores(?w) == vec([5, 3, 3, 3])).
 family = solve((dropRows(M, 1) @ ?w) == vec([3, 3, 3])).

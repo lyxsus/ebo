@@ -1,20 +1,120 @@
 :: = <ebo:lock/>.
-lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
-pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae: Package { name "ebo-json-schema"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-json-schema@0.1.0"; revision ""; manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848" }.
-ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb: Package { name "ebo-http"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-http@0.1.0"; revision ""; manifest "2ab0018b81e1abcc12dc7d09b30ad0baa08e849112a1c652c13463ee40fd9415" }.
-project: Package { name "ebo-llm"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "workspace"; revision ""; manifest "2881fa0270a5da2b23872e966faf096900d7c9d2246760ffd438f1673ed3c12b" }.
-binding0: Binding { owner project; alias "http"; requirement "^0.1"; target ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb }.
-binding1: Binding { owner project; alias "schema"; requirement "^0.1"; target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae }.
-resource0: Resource { location "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; sha256 "32aab1e46f6383e7640fc31943e1fa26558394c18f13c1b1b564edfc2729e793" }.
-resource1: Resource { location "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; sha256 "ac825454fdb9889f579abd4d4616c57baa7063cd3fb60c6c082e518f1a1f7ce9" }.
-link0: Link { origin "project/contracts.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link1: Link { origin "project/lib.ebo"; request "src::contracts"; destination "project/contracts.ebo"; components "1" }.
-link2: Link { origin "project/lib.ebo"; request "src::local"; destination "project/local.ebo"; components "1" }.
-link3: Link { origin "project/lib.ebo"; request "src::responses"; destination "project/responses.ebo"; components "1" }.
-link4: Link { origin "project/lib.ebo"; request "src::tools"; destination "project/tools.ebo"; components "1" }.
-link5: Link { origin "project/local.ebo"; request "src::contracts"; destination "project/contracts.ebo"; components "1" }.
-link6: Link { origin "project/responses.ebo"; request "packages::http"; destination "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; components "0" }.
-link7: Link { origin "project/responses.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link8: Link { origin "project/responses.ebo"; request "src::contracts"; destination "project/contracts.ebo"; components "1" }.
-link9: Link { origin "project/tools.ebo"; request "packages::schema"; destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo"; components "0" }.
-link10: Link { origin "project/tools.ebo"; request "src::contracts"; destination "project/contracts.ebo"; components "1" }.
+lock: Lock {
+    format "ebo-lock/1";
+    stdlib "ebo-std/1";
+    resolver "semver-highest-compatible/1";
+    root project
+}.
+pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae: Package {
+    name "ebo-json-schema";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "pkg:ebo-json-schema@0.1.0";
+    revision "";
+    manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848"
+}.
+ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb: Package {
+    name "ebo-http";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "pkg:ebo-http@0.1.0";
+    revision "";
+    manifest "2ab0018b81e1abcc12dc7d09b30ad0baa08e849112a1c652c13463ee40fd9415"
+}.
+project: Package {
+    name "ebo-llm";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    source "workspace";
+    revision "";
+    manifest "2881fa0270a5da2b23872e966faf096900d7c9d2246760ffd438f1673ed3c12b"
+}.
+binding0: Binding {
+    owner project;
+    alias "http";
+    requirement "^0.1";
+    target ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb
+}.
+binding1: Binding {
+    owner project;
+    alias "schema";
+    requirement "^0.1";
+    target pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae
+}.
+resource0: Resource {
+    location "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    sha256 "32aab1e46f6383e7640fc31943e1fa26558394c18f13c1b1b564edfc2729e793"
+}.
+resource1: Resource {
+    location "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo";
+    sha256 "ac825454fdb9889f579abd4d4616c57baa7063cd3fb60c6c082e518f1a1f7ce9"
+}.
+link0: Link {
+    origin "project/contracts.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link1: Link {
+    origin "project/lib.ebo";
+    request "src::contracts";
+    destination "project/contracts.ebo";
+    components "1"
+}.
+link2: Link {
+    origin "project/lib.ebo";
+    request "src::local";
+    destination "project/local.ebo";
+    components "1"
+}.
+link3: Link {
+    origin "project/lib.ebo";
+    request "src::responses";
+    destination "project/responses.ebo";
+    components "1"
+}.
+link4: Link {
+    origin "project/lib.ebo";
+    request "src::tools";
+    destination "project/tools.ebo";
+    components "1"
+}.
+link5: Link {
+    origin "project/local.ebo";
+    request "src::contracts";
+    destination "project/contracts.ebo";
+    components "1"
+}.
+link6: Link {
+    origin "project/responses.ebo";
+    request "packages::http";
+    destination "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo";
+    components "0"
+}.
+link7: Link {
+    origin "project/responses.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link8: Link {
+    origin "project/responses.ebo";
+    request "src::contracts";
+    destination "project/contracts.ebo";
+    components "1"
+}.
+link9: Link {
+    origin "project/tools.ebo";
+    request "packages::schema";
+    destination "pd5292ef4d18fda7ef906b8638cfc51ac58b8b9a76514b60e176e2813e5def3ae/lib.ebo";
+    components "0"
+}.
+link10: Link {
+    origin "project/tools.ebo";
+    request "src::contracts";
+    destination "project/contracts.ebo";
+    components "1"
+}.

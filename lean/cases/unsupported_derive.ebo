@@ -5,4 +5,14 @@
 :: = <urn:x:>.
 t = theory([rule([[?x, ::p, ?y], [?y, ::p, ?z]], [?x, ::p, ?z])]).
 # --- A budget near what the search costs.
-derive(snapshot(graph { a p b. b p c. c p d. }), t, budget: 2).
+derive(
+    snapshot(
+        graph {
+            a p b.
+            b p c.
+            c p d.
+        }
+    ),
+    t,
+    budget: 2
+).

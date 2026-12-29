@@ -4,16 +4,21 @@
 ...std::prelude.
 ...std::text.
 { try, failed } = src::steps.
+
 pub guard(s, done, fault) = (s: s, done: done, fault: fault).
+
 pub then(s, done) = guard(s, done, failed).
 
 # One primitive. Its failure goes to the `k` of the state.
 pub act(does, value, s, next) = try(does, value, s, next, passOn).
+
 pub passOn(s, message) = refuse(s::k, message).
+
 pub refuse(k, message) = {
     fault = k::fault.
     fault(k::s, message)
 }.
+
 pub deliver(k, value) = {
     done = k::done.
     done(k::s, value)

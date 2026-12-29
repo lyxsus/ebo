@@ -8,13 +8,16 @@
 compiler = src::"./compiler.ebo".
 
 TokenInfo = shape { start: Int; text: String }.
+
 tokens = pattern(?id) {
     ?id ::text ?body.
 }.
+
 tokenInfo(g, id) = {
     t = view(TokenInfo, g[id]).
     (offset: unique(t::start), spelling: unique(t::text))
 }.
+
 pub reconstruct(g) = {
     rows = rowRecords(match(snapshot(g), tokens)).
     parts = map(row => tokenInfo(g, row::fields::id), rows).
@@ -30,6 +33,7 @@ pub reconstruct(g) = {
 
 # Only the independently verified, closed scalar fragment can run here.
 pub scalar(g) = concat(syntaxText(reconstruct(g)), "\n.").
+
 pub execute(g) = {
     code = compiler::check(scalar(g)).
     executeCode(code)

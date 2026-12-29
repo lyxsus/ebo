@@ -1,5 +1,6 @@
 # Cancellation is safe only away from the pole.
 ratio(x) = (x * x - 1) / (x - 1).
+
 unsafe = forall(Rational, x => ratio(x) == x + 1).
 safe = forall(Rational, x => (x != 1) implies (ratio(x) == x + 1)).
 inconsistent = forall(Int, x => (x > 1 & x < 2) implies (x == 0)).

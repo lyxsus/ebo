@@ -11,7 +11,8 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:xml#parseXml>: ebo::Function {
     rdfs::label "parseXml";
-    rdfs::comment "Read a UTF-8 element into name, attributes and ordered children. External entities and DTDs are rejected.";
+    rdfs::comment
+        "Read a UTF-8 element into name, attributes and ordered children. External entities and DTDs are rejected.";
     dcterms::isPartOf <urn:ebo:std:xml>;
     dcterms::subject <urn:ebo:topic:text-and-portable-data>;
     ebo::signature "parseXml(text) → Record";

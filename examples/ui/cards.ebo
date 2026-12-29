@@ -1,6 +1,7 @@
 # A row key survives a rerank. Each action still names its original snapshot.
 :: = <https://example.org/review/>.
 ui:: = <https://example.org/ui/>.
+
 graph first {
     card7: ui::Card {
         key [q, bo];
@@ -11,6 +12,7 @@ graph first {
         action { intent select; key [q, bo]; base s7 }
     }.
 }.
+
 graph second {
     card8: ui::Card {
         key [q, bo];

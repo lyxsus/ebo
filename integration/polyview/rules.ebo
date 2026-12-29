@@ -12,6 +12,7 @@ subClassOf = "http://www.w3.org/2000/01/rdf-schema#subClassOf".
 subPropertyOf = "http://www.w3.org/2000/01/rdf-schema#subPropertyOf".
 domain = "http://www.w3.org/2000/01/rdf-schema#domain".
 range = "http://www.w3.org/2000/01/rdf-schema#range".
+
 t(s, p, o) = (s: s, p: p, o: o).
 
 pub rdfs = [
@@ -51,6 +52,7 @@ fill(db, row, term) = {
     found = get(row, term).
     if(found::tag == "Some", store::termAt(db::terms, found::value), term)
 }.
+
 ground(db, row, t) = (
     s: fill(db, row, t::s),
     p: fill(db, row, t::p),
@@ -88,6 +90,7 @@ close(facts, rules, round) = {
     next = store::distinct(concat(facts, found)).
     (db: db, facts: next, done: count(next) == count(facts))
 }.
+
 advance(state, rules, round) = if(
     state::done,
     (db: state::db, facts: state::facts),

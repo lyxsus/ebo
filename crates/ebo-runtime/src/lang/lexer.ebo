@@ -167,8 +167,7 @@ pub lex(source) = {
     starts = found::starts.
     ends = found::ends.
     tokens = [
-        token(kindOf(groups[i], texts[i]), texts[i], starts[i], ends[i])
-        for i in std::nn::arange(0, count(texts), 1)
+        token(kindOf(groups[i], texts[i]), texts[i], starts[i], ends[i]) for i in std::nn::arange(0, count(texts), 1)
     ].
     if(count(split(source, ")>>")) > 1, balance(tokens), tokens)
 }.

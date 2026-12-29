@@ -11,7 +11,10 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:live#subscribe>: ebo::Function {
     rdfs::label "subscribe";
-    rdfs::comment "Follow a pattern on an incremental snapshot. By default the handler receives only later changes. In the options record, set initial to true to include the starting rows. Use maxBytes to bound each batch and each output separately, and by to list grouping columns such as \"?person\".";
+    rdfs::comment
+        "Follow a pattern on an incremental snapshot. By default the handler receives only later changes. In the \
+            options record, set initial to true to include the starting rows. Use maxBytes to bound each batch and \
+            each output separately, and by to list grouping columns such as \"?person\".";
     dcterms::isPartOf <urn:ebo:std:live>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "subscribe(snapshot, pattern, options) → LiveSubscription";
@@ -20,7 +23,10 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:live#map>: ebo::Function {
     rdfs::label "map";
-    rdfs::comment "Apply a unary Ebo function once per change batch. Each stage receives the previous stage's result and returns a value bounded by the subscription's maxBytes. Only the final handler passed to live::start commits state.";
+    rdfs::comment
+        "Apply a unary Ebo function once per change batch. Each stage receives the previous stage's result and returns \
+            a value bounded by the subscription's maxBytes. Only the final handler passed to live::start commits \
+            state.";
     dcterms::isPartOf <urn:ebo:std:live>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "map(function, stream) → LiveSubscription";
@@ -29,7 +35,10 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:live#start>: ebo::Function {
     rdfs::label "start";
-    rdfs::comment "Define a process for ebo live FILE ENTRY. Supply the initial state in the limits record. The handler takes state and event and returns a record with state and output. Use maxEvents to cap the number of deliveries and maxStateBytes to bound the state.";
+    rdfs::comment
+        "Define a process for ebo live FILE ENTRY. Supply the initial state in the limits record. The handler takes \
+            state and event and returns a record with state and output. Use maxEvents to cap the number of deliveries \
+            and maxStateBytes to bound the state.";
     dcterms::isPartOf <urn:ebo:std:live>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "start(handler, subscription, limits) → LiveProcess";

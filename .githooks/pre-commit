@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Check staged Ebo blobs, or format the full working tree with --write."""
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def process(name):
+    path = Path(name)
+    if write:
+        if path.is_symlink() or not path.exists():
+            return "skipped"
+        if name.startswith(frozen) or (path.parent == Path("lean/cases") and path.stem in fragments):
+            return "protected"
+        source = path.read_bytes()
+    else:
+        if git("ls-files", "--stage", "-z", "--", ":(literal)" + name).startswith(b"120000 "):
+            return "skipped"
+        source = git("show", ":" + name)
+    for kind in ("program", "dataset", "expression"):
+        result = subprocess.run(
+            ["ebo", "fmt", "--start", kind, "-"], input=source, capture_output=True
+        )
+        if kind == "program":
+            diagnostic = result.stderr.decode(errors="replace").strip()
+        if result.returncode:
+            continue
+        if source == result.stdout:
+            return "clean"
+        if not write:
+            return "unformatted"
+        subprocess.run(
+            ["ebo", "fmt", "--start", kind, "--check", "-"],
+            input=result.stdout, check=True,
+        )
+        if path.read_bytes() != source:
+            return "changed during formatting"
+        path.write_bytes(result.stdout)
+        return "formatted"
+    return diagnostic or "formatter failed"
+
+
+if __name__ == "__main__":
+    write = sys.argv[1:] == ["--write"]
+    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
+    frozen = ("examples/invalid/",)
+    # Lean reads these as collections of independent test fragments.
+    fragments = {"answers", "answers_infer", "failures", "patterns",
+                 "patterns_rejected", "rejected", "tensors", "unsupported"}
+    args = (["ls-files", "--cached", "--others", "--exclude-standard"] if write else
+            ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT"])
+    names = sorted(set(os.fsdecode(git(*args, "-z", "--", "*.ebo")).split("\0")) - {""})
+    failures = 0
+    counts = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for name, status in zip(names, pool.map(process, names)):
+            if status not in ("clean", "formatted", "protected", "skipped"):
+                print(f"{name}: {status}", file=sys.stderr)
+                failures += 1
+            else:
+                counts[status] = counts.get(status, 0) + 1
+    if write:
+        print(counts, "failed", failures)
+    elif failures:
+        print("Run .githooks/pre-commit --write, review and re-stage your edits.", file=sys.stderr)
+    sys.exit(bool(failures))

@@ -20,10 +20,12 @@ lift = rule(
     [[?p, rdfs::subPropertyOf, ?q], [?x, ?p, ?y]],
     [?x, ?q, ?y]
 ).
+
 transitive(p: IRI): Clause = rule(
     [[?x, p, ?y], [?y, p, ?z]],
     [?x, p, ?z]
 ).
+
 pub subclass = theory([inherit]).
 pub rules = [
     inherit,
@@ -34,4 +36,5 @@ pub rules = [
     transitive(rdfs::subClassOf)
 ].
 pub closure = theory(rules).
+
 pub infer(view: Snapshot): Derivation = derive(view, closure).

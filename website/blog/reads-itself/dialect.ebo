@@ -19,7 +19,8 @@ each(op, left, right) = if(
 
 p = parse(source, "Program").
 errors = [
-    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics if p::raw[d::token] < count(p::tokens)
+    (at: p::tokens[p::raw[d::token]]::start, message: d::message) for d in p::diagnostics
+        if p::raw[d::token] < count(p::tokens)
 ].
 result = (
     count: count(p::diagnostics),

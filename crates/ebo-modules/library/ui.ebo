@@ -20,7 +20,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:ui#cards>: ebo::Function {
     rdfs::label "cards";
-    rdfs::comment "Build a keyed view from a watch or from a snapshot and a pattern. Supply an IRI to scope logical row identities.";
+    rdfs::comment
+        "Build a keyed view from a watch or from a snapshot and a pattern. Supply an IRI to scope logical row \
+            identities.";
     dcterms::isPartOf <urn:ebo:std:ui>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "cards(watch, scope) / cards(view, pattern, scope) → cards";
@@ -29,7 +31,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:ui#rankCards>: ebo::Function {
     rdfs::label "rankCards";
-    rdfs::comment "Rank eligible cards using the requested feature order and a compatible host model. Without a model the cards use key order.";
+    rdfs::comment
+        "Rank eligible cards using the requested feature order and a compatible host model. Without a model the cards \
+            use key order.";
     dcterms::isPartOf <urn:ebo:std:ui>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "rankCards(cards, features, columns) → cards";
@@ -65,7 +69,9 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:ui#recheck>: ebo::Function {
     rdfs::label "recheck";
-    rdfs::comment "Revisit a selection in a later view. A stale selection may no longer qualify. The result alone does not authorize a write.";
+    rdfs::comment
+        "Revisit a selection in a later view. A stale selection may no longer qualify. The result alone does not \
+            authorize a write.";
     dcterms::isPartOf <urn:ebo:std:ui>;
     dcterms::subject <urn:ebo:topic:live-queries-and-views>;
     ebo::signature "recheck(selection, view) → decision";

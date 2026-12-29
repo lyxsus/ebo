@@ -7,6 +7,7 @@
 { fail, try, ask, finish, finished, usage, follow } = src::steps.
 { has, isObject, isText, part, same, isNatural, natural, badNumber } = src::steps.
 { acquire } = src::grants.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(arguments) = if(
@@ -159,7 +160,12 @@ decide(s) = {
 
 PROVIDERS = ["Read", "Dataset", "Get", "Html", "Page", "Bytes", "List"].
 
-granted(request, event) = same(part(request, "tag"), "Ask") & same(part(request, "type"), "Observation") & same(part(request, "key"), event::key) & same(part(request, "kind"), event::provider) & count([p for p in PROVIDERS if p == event::provider]) == 1.
+granted(request, event) = same(part(request, "tag"), "Ask") & same(part(request, "type"), "Observation")
+    & same(part(request, "key"), event::key) & same(part(request, "kind"), event::provider) & count(
+        [
+            p for p in PROVIDERS if p == event::provider
+        ]
+    ) == 1.
 
 acquired(s, input) = {
     event = (
@@ -208,7 +214,8 @@ transition(s, event) = {
     if {
         isNull(s::old) & same(kind, "start") => call("start", [input]);
         is("Yield", "step") => call("advance", [state]);
-        is("Ask", "observation") & same(part(old, "type"), "Observation") & asked & same(part(old, "kind"), part(event, "provider")) => if(
+        is("Ask", "observation") & same(part(old, "type"), "Observation") & asked
+            & same(part(old, "kind"), part(event, "provider")) => if(
             same(part(event, "digest"), digestOf(input)),
             call("resume", [state, input]),
             refuse(s, "observation digest mismatch")

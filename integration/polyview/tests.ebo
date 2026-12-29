@@ -22,6 +22,7 @@ says(at, id, source, confidence, asserts, denies) = (
     denies: denies,
     undoes: []
 ).
+
 undo(at, id, target) = (
     id: id,
     at: at,
@@ -31,6 +32,7 @@ undo(at, id, target) = (
     denies: [],
     undoes: [target]
 ).
+
 schema = says(
     1,
     "schema",
@@ -50,33 +52,59 @@ placed = says(2, "placed", "erp", 95, [rush], []).
 erp = says(3, "shipped", "erp", 80, [shipped], []).
 warehouse = says(4, "counted", "warehouse", 90, [shelved], []).
 conflict = [schema, placed, erp, warehouse].
+
 statuses(entries) = main::ask(entries, ["?v"], [[order, status, "?v"]]).
+
 has(entries, row) = row in main::facts(entries).
+
 statusOf(entries, row) = main::explain(entries, row)[0]::status.
 
 # Both reports stay in the journal and the stronger one is current.
 pub test_conflict() = statuses(conflict) == [["\"on the shelf\""]].
+
 pub test_loser_is_explained() = statusOf(conflict, shipped) == "outranked at 80%".
+
 pub test_dispute_names_both() = map(s => s::backing, main::disputes(conflict)[0]::sides) == [
     ["urn:shop:warehouse"],
     ["urn:shop:erp"]
 ].
+
 pub test_check_asks_the_carrier() = main::checks(conflict) == [
     (ask: "urn:shop:carrier", subject: order, property: status)
 ].
 
 # The carrier confirms the shipment. 80% and 75% together outweigh 90%.
 carrier = says(5, "scanned", "carrier", 75, [shipped], []).
+
 pub test_agreement_adds_up() = statusOf(concat(conflict, [carrier]), shipped) == "claimed at 95%".
+
 pub test_no_check_after_reply() = main::checks(concat(conflict, [carrier])) == [].
-pub test_newer_wins_a_tie() = statuses([schema, erp, says(4, "b", "warehouse", 80, [shelved], [])]) == [["\"on the shelf\""]].
+
+pub test_newer_wins_a_tie() = statuses(
+    [
+        schema,
+        erp,
+        says(
+            4,
+            "b",
+            "warehouse",
+            80,
+            [shelved],
+            []
+        )
+    ]
+) == [["\"on the shelf\""]].
 
 # One denial removes the triple however many sources assert it. Other facts stay.
 cancelled = says(6, "cancelled", "erp", 60, [], [rush]).
 retracted = concat(conflict, [cancelled]).
+
 pub test_denial_wins() = !has(retracted, rush).
+
 pub test_denial_is_exact() = statuses(retracted) == [["\"on the shelf\""]].
+
 pub test_conclusions_leave_too() = [has(conflict, document), has(retracted, document)] == [true, false].
+
 pub test_denial_is_explained() = main::explain(retracted, rush) == [
     (
         fact: format(order, " ", type, " urn:shop:RushOrder"),
@@ -84,15 +112,19 @@ pub test_denial_is_explained() = main::explain(retracted, rush) == [
         because: ["urn:shop:erp in cancelled at 60%"]
     )
 ].
+
 pub test_explanation_reaches_claims() = {
     lines = main::explain(conflict, document).
     [count(lines), count([x for x in lines if matchesClaim(x::status)])] == [5, 3]
 }.
+
 matchesClaim(x) = std::text::matchesRegex(x, "^claimed").
 
 # Undoing a denial restores the fact and what followed from it.
 pub test_undo_denial() = has(concat(retracted, [undo(7, "sorry", "cancelled")]), document).
+
 pub test_undo_claim() = !has(concat(conflict, [undo(7, "oops", "placed")]), rush).
+
 pub test_later_denial_still_counts() = !has(
     concat(
         retracted,
@@ -111,7 +143,9 @@ pub test_time_travel() = [
 ] == [true, [["\"shipped\""]]].
 
 accepts(entries, a) = main::update(entries, a)::tag == "Ok".
+
 pub test_append() = accepts(conflict, cancelled).
+
 pub test_refusals() = [
     accepts(conflict, erp),
     accepts(conflict, says(4, "late", "erp", 80, [shipped], [])),
@@ -124,4 +158,5 @@ pub test_refusals() = [
     accepts(conflict, undo(9, "missing", "nothing")),
     accepts(concat(retracted, [undo(7, "u", "cancelled")]), undo(8, "uu", "u"))
 ] == [false, false, false, false, false, false, false].
+
 pub test_empty() = main::facts([]) == [].

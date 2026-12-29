@@ -15,6 +15,7 @@ source = snapshot(
         bo wrote work.
     }
 ).
+
 inferred = schema::infer(source).
 goal = [::bo, rdf::type, ::Researcher].
 reason = evidenceFor(inferred, goal).

@@ -8,12 +8,14 @@ pub ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [::author, 
 pub works = lib::works(::q).
 pub pair = compileQuery(ctx, works, [::bo, ::b1], rounds: 8).
 pub support = compileQuery(ctx, works, [::bo, ::b1], observe: "witnesses").
+
 pub one = remove(
     ctx,
     graph {
         b1 topic logic.
     }
 ).
+
 same = answer(execute(pair, one)).
 before = answer(execute(support, ctx)).
 after = answer(execute(support, one)).
@@ -25,25 +27,30 @@ pub vary = graph {
     bo: Fellow { employer lab, west }.
     q author bo.
 }.
+
 pub decide = compileQuery(ctx, policy::eligible(::q, 2), [::bo], varying: vary, observe: "decision").
+
 pub short = remove(
     one,
     graph {
         b1 topic graphs.
     }
 ).
+
 pub conflict = add(
     ctx,
     graph {
         bo employer lab.
     }
 ).
+
 pub outside = add(
     ctx,
     graph {
         extra topic logic.
     }
 ).
+
 accepted = execute(decide, ctx).
 shortfall = execute(decide, short).
 excluded = execute(decide, conflict).

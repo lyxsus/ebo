@@ -7,20 +7,25 @@ pub pool(p) = pattern(?r) {
     $p optedIn ?r.
     ?r: Researcher.
 }.
+
 # Reviewer and work pairs before filtering by topic.
 pub authored = pattern(?r, ?w) {
     ?w author ?r.
 }.
+
 # Topics for each work.
 pub tags = pattern(?w, ?t) {
     ?w topic ?t.
 }.
+
 # Requested topics for p.
 pub interests(p) = pattern(?t) {
     $p topic ?t.
 }.
+
 # Keep the topic public while matching each opted-in reviewer to a work.
 pub evidence(p) = pool(p) & authored & tags & interests(p).
+
 # Hide the topic in the answer and retain its bindings in the proof.
 pub works(p) = project(evidence(p), ?r, ?w).
 # Expect works(q) to hide the topic but retain its witness for why().

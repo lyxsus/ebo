@@ -25,6 +25,7 @@ policy = graph {
 }.
 
 Profile = shape { name: String; age: Int; workload: Int? }.
+
 pub report = validate(facts, policy).
 pub boWork = otherwise(view(Profile, facts[::bo])::workload, 2).
 pub adaWork = otherwise(view(Profile, facts[::ada])::workload, 2).

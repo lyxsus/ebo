@@ -2,6 +2,7 @@
 ...std::collections.
 
 ix(n) = std::nn::arange(n).
+
 has(xs, x) = x in xs.
 
 result = (

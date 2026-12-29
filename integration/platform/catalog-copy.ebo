@@ -1,5 +1,7 @@
 ...std::prelude.
+
 pub request(key) = (kind: "Html", key: key, selector: "article h2", state: "read").
+
 pub resume(stage, response) = if(
     stage == "read",
     (

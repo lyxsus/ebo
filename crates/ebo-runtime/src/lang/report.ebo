@@ -401,7 +401,11 @@ body(vs, s, indent) = {
                 "  ",
                 listed(
                     [
-                        glue([bound[i]::key, " = ", written(vs, bound[i]::value)]) for i in sortOrder([b::key for b in bound])
+                        glue([bound[i]::key, " = ", written(vs, bound[i]::value)]) for i in sortOrder(
+                            [
+                                b::key for b in bound
+                            ]
+                        )
                     ]
                 ),
                 "\n",
@@ -782,7 +786,8 @@ headings(vs, keys, n) = if(
 ).
 
 cut(cells, width) = [
-    [cells[i * width + j] for j in std::nn::arange(0, width, 1)] for i in std::nn::arange(0, floor(count(cells) / width), 1)
+    [cells[i * width + j] for j in std::nn::arange(0, width, 1)]
+        for i in std::nn::arange(0, floor(count(cells) / width), 1)
 ].
 
 labeled(vs, name, dtype, shape, axes, cells) = {

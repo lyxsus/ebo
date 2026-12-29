@@ -5,9 +5,13 @@
 ...std::math.
 
 indices(n) = sortOrder([0 for _ in std::nn::arange(n)]).
+
 position(xs, x) = [i for i in indices(count(xs)) if xs[i] == x][0].
+
 contains(xs, x) = count([v for v in xs if v == x]) > 0.
+
 distinct(xs) = count([x for x in xs if count([y for y in xs if x == y]) != 1]) == 0.
+
 whole(n) = floor(n) == n.
 
 invalid() = (mass: [], total: 0, risks: [], choice: -1, valid: false).
@@ -17,61 +21,92 @@ decision(row) = {
     l = row::likelihood.
     losses = row::loss.
     size = count(p).
-    shapeOK = size > 0 & count(l) == size & count(losses) > 0 &
-        count([matrixRow for matrixRow in losses if count(matrixRow) != size]) == 0.
-    valuesOK = count([x for x in p if x <= 0 | !whole(x)]) == 0 &
-        count([x for x in l if x < 0 | !whole(x)]) == 0 &
-        count([x for matrixRow in losses for x in matrixRow if !whole(x)]) == 0.
-    if(shapeOK & valuesOK, {
-        ix = indices(size).
-        masses = [p[i] * l[i] for i in ix].
-        total = sum(masses).
-        risks = [sum([masses[i] * matrixRow[i] for i in ix]) for matrixRow in losses].
-        choice = if(total == 0, -1, position(risks, min(risks))).
-        (mass: masses, total: total, risks: risks, choice: choice, valid: total > 0)
-    }, invalid())
+    shapeOK = size > 0 & count(l) == size & count(losses) > 0 & count(
+        [
+            matrixRow for matrixRow in losses if count(matrixRow) != size
+        ]
+    ) == 0.
+    valuesOK = count([x for x in p if x <= 0 | !whole(x)]) == 0 & count([x for x in l if x < 0 | !whole(x)]) == 0
+        & count([x for matrixRow in losses for x in matrixRow if !whole(x)]) == 0.
+    if(
+        shapeOK & valuesOK,
+        {
+            ix = indices(size).
+            masses = [p[i] * l[i] for i in ix].
+            total = sum(masses).
+            risks = [sum([masses[i] * matrixRow[i] for i in ix]) for matrixRow in losses].
+            choice = if(total == 0, -1, position(risks, min(risks))).
+            (mass: masses, total: total, risks: risks, choice: choice, valid: total > 0)
+        },
+        invalid()
+    )
 }.
 
 pub decide(rows) = [decision(row) for row in rows].
 
-wellFormed(f) = distinct(f::axes) &
-    distinct([cell::key for cell in f::cells]) &
-    count([cell for cell in f::cells if
-        count(cell::key) != count(f::axes) | cell::weight < 0 | !whole(cell::weight)]) == 0.
+wellFormed(f) = distinct(f::axes) & distinct([cell::key for cell in f::cells]) & count(
+    [
+        cell for cell in f::cells if count(cell::key) != count(f::axes) | cell::weight < 0 | !whole(cell::weight)
+    ]
+) == 0.
 
 projectFactorKey(key, axes, output) = [key[position(axes, axis)] for axis in output].
 
 # Pointwise product after a natural join on shared named axes.
-pub alignProduct(left, right) = require(wellFormed(left) & wellFormed(right), {
-    shared = [axis for axis in left::axes if contains(right::axes, axis)].
-    added = [axis for axis in right::axes if !contains(left::axes, axis)].
-    axes = concat(left::axes, added).
-    cells = [
-        (key: concat(l::key, projectFactorKey(r::key, right::axes, added)), weight: l::weight * r::weight)
-        for l in left::cells for r in right::cells
-        if projectFactorKey(l::key, left::axes, shared) == projectFactorKey(r::key, right::axes, shared)
-    ].
-    (axes: axes, cells: cells)
-}, message: "invalid factor").
+pub alignProduct(left, right) = require(
+    wellFormed(left) & wellFormed(right),
+    {
+        shared = [axis for axis in left::axes if contains(right::axes, axis)].
+        added = [axis for axis in right::axes if !contains(left::axes, axis)].
+        axes = concat(left::axes, added).
+        cells = [
+            (
+                key: concat(l::key, projectFactorKey(r::key, right::axes, added)),
+                weight: l::weight * r::weight
+            ) for l in left::cells for r in right::cells
+                if projectFactorKey(l::key, left::axes, shared) == projectFactorKey(r::key, right::axes, shared)
+        ].
+        (axes: axes, cells: cells)
+    },
+    message: "invalid factor"
+).
 
 # Output axis order follows keep. An empty factor has scalar aggregate zero.
-pub marginalize(f, keep, mode) = require(wellFormed(f) & distinct(keep) &
-    count([axis for axis in keep if !contains(f::axes, axis)]) == 0 &
-    (mode == "sum" | mode == "max"), {
-    projected = [projectFactorKey(c::key, f::axes, keep) for c in f::cells].
-    keys = if(count(keep) == 0, [[]], [projected[i] for i in indices(count(projected))
-        if position(projected, projected[i]) == i]).
-    (axes: keep, cells: [
-        {
-            values = [f::cells[i]::weight for i in indices(count(projected)) if projected[i] == key].
-            weight = if(mode == "sum", sum(values), if(count(values) == 0, 0, max(values))).
-            (key: key, weight: weight)
-        } for key in keys
-    ])
-}, message: "invalid factor reduction").
+pub marginalize(f, keep, mode) = require(
+    wellFormed(f) & distinct(keep) & count([axis for axis in keep if !contains(f::axes, axis)]) == 0 & (
+        mode == "sum" | mode == "max"
+    ),
+    {
+        projected = [projectFactorKey(c::key, f::axes, keep) for c in f::cells].
+        keys = if(
+            count(keep) == 0,
+            [[]],
+            [
+                projected[i] for i in indices(count(projected)) if position(projected, projected[i]) == i
+            ]
+        ).
+        (
+            axes: keep,
+            cells: [
+                {
+                    values = [
+                        f::cells[i]::weight for i in indices(count(projected)) if projected[i] == key
+                    ].
+                    weight = if(mode == "sum", sum(values), if(count(values) == 0, 0, max(values))).
+                    (key: key, weight: weight)
+                } for key in keys
+            ]
+        )
+    },
+    message: "invalid factor reduction"
+).
 
 # Represent exact normalized weights as numerator cells with a common total.
-pub normalize(f) = require(wellFormed(f), {
-    total = sum([c::weight for c in f::cells]).
-    (axes: f::axes, cells: f::cells, total: total, valid: total > 0)
-}, message: "invalid factor").
+pub normalize(f) = require(
+    wellFormed(f),
+    {
+        total = sum([c::weight for c in f::cells]).
+        (axes: f::axes, cells: f::cells, total: total, valid: total > 0)
+    },
+    message: "invalid factor"
+).

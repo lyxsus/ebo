@@ -1,2 +1,3 @@
 :: = <urn:quickstart:>.
+
 graph empty {}.

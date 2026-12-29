@@ -7,14 +7,22 @@
 ...std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, usage, follow } = src::steps.
+
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 object(members) = join(
-    ["{", join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","), "}"],
+    [
+        "{",
+        join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","),
+        "}"
+    ],
     ""
 ).
+
 listed(texts) = join(["[", join(texts, ","), "]"], "").
+
 print(text) = ask("write", concat(text, "\n"), null(), wrote).
+
 wrote(s, nothing) = finish(true).
 
 pub start(a) = {
@@ -39,11 +47,15 @@ audit(s) = if(
     ask("contract", null(), s::rows, audited),
     ask("world", s::at, s, checked)
 ).
-checked(s, row) = audit((
-    worlds: s::worlds,
-    rows: concat(s::rows, [row]),
-    at: s::at + 1
-)).
+
+checked(s, row) = audit(
+    (
+        worlds: s::worlds,
+        rows: concat(s::rows, [row]),
+        at: s::at + 1
+    )
+).
+
 audited(rows, contract) = print(
     object([["contract", contract], ["rows", listed(rows)]])
 ).
@@ -54,6 +66,7 @@ with(o, at, reference, readable) = (
     reference: reference,
     readable: readable
 ).
+
 options(o) = if {
     o::at >= count(o::a) => ask(
         "startReplay",
@@ -72,6 +85,7 @@ options(o) = if {
     );
     else => usage()
 }.
+
 readableRead(o, n) = if(
     isNull(n),
     usage(),
@@ -124,17 +138,19 @@ step(s) = if {
     }
 }.
 
-record(s, result, pending, previous, attempts) = step(state(
-    s::events,
-    s::at + 1,
-    pending,
-    previous,
-    attempts,
-    concat(
-        s::trace,
-        [object([["event", toJson(s::events[s::at])], ["result", result]])]
+record(s, result, pending, previous, attempts) = step(
+    state(
+        s::events,
+        s::at + 1,
+        pending,
+        previous,
+        attempts,
+        concat(
+            s::trace,
+            [object([["event", toJson(s::events[s::at])], ["result", result]])]
+        )
     )
-)).
+).
 
 requested(s, found) = if {
     !isNull(found::report) => fail("no pending batch");
@@ -143,6 +159,7 @@ requested(s, found) = if {
     );
     else => ask("keep", null(), s, kept)
 }.
+
 kept(s, request) = {
     attempts = s::attempts + 1.
     record(
@@ -153,7 +170,9 @@ kept(s, request) = {
         attempts
     )
 }.
+
 responded(s, reply) = record(s, reply, false, true, s::attempts).
+
 rejected(s, message) = record(
     s,
     object([["rejected", toJson(message)]]),
@@ -161,8 +180,11 @@ rejected(s, message) = record(
     s::previous,
     s::attempts
 ).
+
 ignored(s, nothing) = record(s, toJson("ignored"), s::pending, s::previous, s::attempts).
+
 cancelled(s, nothing) = record(s, toJson("cancelled"), s::pending, s::previous, s::attempts).
+
 finishedPlan(s, report) = record(s, report, s::pending, s::previous, s::attempts).
 
 ending(s, found) = {
@@ -172,10 +194,12 @@ ending(s, found) = {
         found::report
     ).
     print(
-        object([
-            ["attempts", toJson(s::attempts)],
-            ["result", result],
-            ["trace", listed(s::trace)]
-        ])
+        object(
+            [
+                ["attempts", toJson(s::attempts)],
+                ["result", result],
+                ["trace", listed(s::trace)]
+            ]
+        )
     )
 }.

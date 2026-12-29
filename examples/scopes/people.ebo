@@ -3,13 +3,17 @@
 
 bo: Researcher.
 ada: Reviewer.
+
 hypothesis = graph {
     ada: Researcher.
 }.
+
 pub suggestion = graph {
     bo: Reviewer.
 }.
+
 pub researchers = pattern(?person) {
     ?person: Researcher.
 }.
+
 pub find() = match(self, researchers).

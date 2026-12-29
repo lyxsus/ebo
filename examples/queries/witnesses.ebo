@@ -3,9 +3,11 @@
 :: = <https://example.org/review/>.
 lib = src::"./library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
+
 onTopic(t) = pattern(?r, ?w) {
     ?w { author ?r; topic $t }.
 }.
+
 both = project(onTopic(::graphs) & onTopic(::logic), ?r).
 eitherWork = project(onTopic(::graphs), ?r) & project(onTopic(::logic), ?r).
 same = match(ctx, lib::pool(::q) & both).

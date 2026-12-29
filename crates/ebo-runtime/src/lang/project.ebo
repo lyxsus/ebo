@@ -15,6 +15,7 @@ lockfile = src::lock.
 {
     MANIFEST, LOCK, INSTANCE, WEB, COMMIT, begins, bytesOf, fileIn, textAt, manifestAt, cached, isCached, keep, store, verified, url, download, requested, openTree, originRead, find, decode, nameOf, localModule, outside
 } = src::sources.
+
 pub rootPackage(manifest, digest, entry) = (
     source: "workspace",
     revision: "",
@@ -104,6 +105,7 @@ pub load(k, c, p, importer, request) = {
         else => read(k, c, p, importer, request)
     }
 }.
+
 pub read(k, c, p, importer, request) = {
     origin = identifier(c::root, importer).
     web = readsWeb(importer, request).
@@ -331,6 +333,7 @@ pub verify(k, c, p, modules) = if {
         }
     }
 }.
+
 pub checkEntry(k, c, p, location, profile) = {
     meta = if(isNull(p::lock), null(), known(p::lock::packages, ROOT)).
     path = relative(c::root, location).
@@ -459,6 +462,7 @@ sourceVerified(u, bytes) = if(
 ).
 
 sourceKept(t, pin) = sources(t::s, t::i + 1).
+
 pub admits(requirement, version) = {
     found = choose(requirement, [version]).
     if(
@@ -654,6 +658,7 @@ allCached(s, bytes) = if(
 # ---- The source of a package ----
 
 pub isPath(source) = !matchesRegex(source, "^/|[:\\x00\\\\]").
+
 pub isGit(dep) = !isNull(dep::revision) | matchesRegex(dep::source, "\\.git$").
 
 # The last part of the path of a URL, and the URL of its folder.
@@ -661,6 +666,7 @@ pub leafOf(address) = {
     parts = split(split(address, "?")[0], "/").
     parts[count(parts) - 1]
 }.
+
 pub folderOf(address) = replaceRegex(split(address, "?")[0], "[^/]*$", "").
 
 # The name of a package commits to its bytes. Check on its own that it comes
@@ -1054,6 +1060,7 @@ recoverLinked(s, program) = verify(
     s::p,
     program::modules
 ).
+
 pub places(seen, modules) = {
     each(done, i) = put(done, modules[i]::location, true).
     iterate(seen, count(modules), each)

@@ -11,6 +11,7 @@
 ...std::encoding.
 
 ints(xs) = tensor("Int64", xs).
+
 pub ANY = -1.
 MISSING = -2.
 
@@ -19,6 +20,7 @@ pub positions(xs) = sortOrder([0 for x in xs]).
 
 # Exclusive prefix sums with the total at the end.
 addSize(sizes)(sums, i) = concat(sums, [sums[i] + sizes[i]]).
+
 offsets(sizes) = ints(iterate([0], count(sizes), addSize(sizes))).
 
 pub textOf(t) = format(t::s, " ", t::p, " ", t::o).
@@ -35,6 +37,7 @@ before(a, b) = a != b & sortOrder([a, b])[0] == 0.
 
 # 1, 2, 4, ... 2^31
 doubled(xs, i) = concat(xs, ints([xs[i] * 2])).
+
 powers = iterate(ints([1]), 31, doubled).
 
 depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
@@ -43,15 +46,20 @@ depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
 # of the positions. The result is the length of that prefix. These functions
 # take arguments in stages because each evaluated { } block stays in memory.
 stride(size, below, lo, next) = if(next <= size & below(next - 1), next, lo).
+
 halve(size, depth, below)(lo, k) = stride(size, below, lo, lo + powers[depth - 1 - k]).
+
 search(size, depth, below) = iterate(0, depth, halve(size, depth, below)).
 
 termBelow(terms, x)(i) = before(termAt(terms, i), x).
+
 exact(terms, x, at) = if(at < terms::size & termAt(terms, at) == x, at, MISSING).
+
 # The identifier of a term, or a value that matches nothing.
 pub idOf(terms, x) = exact(terms, x, search(terms::size, terms::depth, termBelow(terms, x))).
 
 keyBelow(keys, x)(i) = keys[i] < x.
+
 lowerBound(index, x) = search(index::size, index::depth, keyBelow(index::keys, x)).
 
 indexBy(a, b, c, base, rows) = {
@@ -112,11 +120,13 @@ pub build(facts) = {
 }.
 
 between(index, first, end) = (size: end - first, rows: slice(index::rows, first, end)).
+
 range(index, low, width) = between(index, lowerBound(index, low), lowerBound(index, low + width)).
 
 # Bound columns come first, so the matching keys start at the packed key with
 # zeros for the unbound columns and fill a block of base ^ unbound keys.
 digit(x) = max(x, 0).
+
 prefix(index, a, b, c, base) = range(
     index,
     (digit(a) * base + digit(b)) * base + digit(c),
