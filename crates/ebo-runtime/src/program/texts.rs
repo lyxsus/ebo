@@ -567,9 +567,10 @@ impl Store {
     }
 
     fn build_slots(&self) -> Option<SearchSlots> {
-        let mut index = SearchSlots::allocate((2 * self.size).next_power_of_two())?;
+        // Keep at least one empty slot for termination. Rounding 2*n up to
+        // a power of two wastes most of the shared budget on large heaps.
+        let mut index = SearchSlots::allocate(self.size + self.size.div_ceil(2))?;
         let slots = &mut index.0;
-        let mask = slots.len() - 1;
         let order = self.sorted.as_ref().map(|(order, _)| order.view());
         let mut previous = None;
         for position in 0..self.size {
@@ -585,9 +586,9 @@ impl Store {
             let h = Self::search_hash(&text);
             previous = Some(text);
             let tag = h as u32 & !ROW_MASK;
-            let mut i = h & mask;
+            let mut i = h % slots.len();
             while slots[i] != 0 {
-                i = (i + 1) & mask;
+                i = if i + 1 == slots.len() { 0 } else { i + 1 };
             }
             slots[i] = tag | (row as u32 + 1);
         }
@@ -608,8 +609,7 @@ impl Store {
         {
             let slots = &slots.0;
             let h = Self::search_hash(wanted);
-            let mask = slots.len() - 1;
-            let mut i = h & mask;
+            let mut i = h % slots.len();
             while slots[i] != 0 {
                 let row = (slots[i] as usize & ROW_MASK as usize) - 1;
                 if (slots[i] ^ h as u32) & !ROW_MASK == 0
@@ -617,7 +617,7 @@ impl Store {
                 {
                     return Ok(Some(row));
                 }
-                i = (i + 1) & mask;
+                i = if i + 1 == slots.len() { 0 } else { i + 1 };
             }
             return Ok(None);
         }

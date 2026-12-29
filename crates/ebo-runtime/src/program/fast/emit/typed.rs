@@ -602,7 +602,7 @@ impl Unit {
         for (outside, seen) in self.parts.outside.iter().zip(&self.parts.seen) {
             // SAFETY: nothing changes a place while the code runs.
             let places = unsafe { &*outward(home?, outside.level)?.places.as_ptr() };
-            seen.set(match &places[outside.at] {
+            seen.set(match places.get(outside.at)? {
                 Place::Full(v) => self.parts.known.word(outside.sort, v)?,
                 _ if outside.sort.held() => 0,
                 _ => return None,
@@ -758,7 +758,7 @@ impl Known {
             let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
             // SAFETY: nothing changes a place while the code runs.
             let places = unsafe { &*frame.places.as_ptr() };
-            let Place::Full(v) = &places[capture.at] else {
+            let Place::Full(v) = places.get(capture.at)? else {
                 return None;
             };
             *to = self.word(sort, v)?;
@@ -1288,7 +1288,9 @@ impl Plan<'_, '_, '_> {
         if let Some(i) = self.outside.iter().position(known) {
             return Some(i);
         }
-        let sort = match &outward(self.home?, level)?.places.borrow()[at] {
+        // A specialized closure may encounter a different enclosing frame.
+        // Decline this specialization if its captured slot is absent.
+        let sort = match outward(self.home?, level)?.places.borrow().get(at)? {
             Place::Full(v) => self.found(v)?,
             _ => Sort::Shared,
         };
@@ -1341,7 +1343,8 @@ impl Plan<'_, '_, '_> {
         let mut sorts = vec![];
         for capture in &*captures.names {
             let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
-            let Place::Full(v) = &frame.places.borrow()[capture.at] else {
+            let places = frame.places.borrow();
+            let Place::Full(v) = places.get(capture.at)? else {
                 return None;
             };
             sorts.push(self.found(v)?);

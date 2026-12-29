@@ -19,25 +19,26 @@ use std::{
 };
 
 // Ebo makes and frees many small blocks, which mimalloc does much faster than
-// the allocators of the operating systems.
-#[cfg(not(target_family = "wasm"))]
+// the allocators of the operating systems. For long-running services the
+// system allocator can be selected without bypassing Counted or its limits.
+#[cfg(not(any(target_family = "wasm", feature = "system-allocator")))]
 static HEAP: Small = Small;
-#[cfg(target_family = "wasm")]
+#[cfg(any(target_family = "wasm", feature = "system-allocator"))]
 static HEAP: std::alloc::System = std::alloc::System;
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", feature = "system-allocator")))]
 struct Small;
 
 /// Whether mimalloc aligns such a block without being asked, which is faster.
 /// It aligns blocks of 16 bytes and more to 16, and smaller ones to 8.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", feature = "system-allocator")))]
 #[inline]
 fn natural(size: usize, align: usize) -> bool {
     align <= 8 || align == 16 && size >= 16
 }
 
 // SAFETY: mimalloc gives blocks of the size and alignment that it is asked for.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", feature = "system-allocator")))]
 unsafe impl GlobalAlloc for Small {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

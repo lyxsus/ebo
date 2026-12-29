@@ -45,6 +45,8 @@ name = "ebo"
 path = "src/main.rs"
 
 [features]
+# cargo build --locked -p ebo-cli --bin ebo --features system-allocator
+system-allocator = ["ebo-runtime/system-allocator"]
 decoder-profile = ["ebo-runtime/decoder-profile"]
 
 [[example]]

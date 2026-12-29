@@ -72,3 +72,4 @@ jit = ["dep:cranelift", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranel
 metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 webgpu = ["dep:wgpu", "dep:pollster", "dep:naga"]
 decoder-profile = []
+system-allocator = ["ebo-memory/system-allocator"]

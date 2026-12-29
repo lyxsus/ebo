@@ -1,4 +1,6 @@
 use super::*;
+#[path = "journal.rs"]
+mod journal;
 #[path = "ports.rs"]
 mod ports;
 use std::{
@@ -75,8 +77,9 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
         ("base.css", "text/css"),
         ("target.js", "text/javascript"),
         ("renderer.js", "text/javascript"),
+        ("reactive.js", "text/javascript"),
     ] {
-        if name == "renderer.js" && !Path::new(dir).join(name).exists() {
+        if matches!(name, "renderer.js" | "reactive.js") && !Path::new(dir).join(name).exists() {
             continue;
         }
         assets.insert(
@@ -91,16 +94,46 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
     let server = Server::http(("127.0.0.1", port)).map_err(err)?;
     let addr = server.server_addr().to_string();
     let origin = format!("http://{addr}");
-    let rev = Arc::new(AtomicUsize::new(1));
     let listeners = Arc::new(AtomicUsize::new(0));
     let mut sessions = HashMap::<String, Session>::new();
     let files = matches!(&data,Value::Record(r) if matches!(r.get("acceptUploads"),Some(Value::Bool(true))))
         && std::env::var("EBO_SURFACE_FILES").as_deref() != Ok("0");
+    let mut journal = journal::Journal::start(call, &mut data, files)?;
+    let rev = Arc::new(AtomicUsize::new(
+        journal.as_ref().map_or(1, journal::Journal::revision),
+    ));
     let vault = artifacts::Vault::default();
     let active = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
     println!("{origin}/");
-    for mut req in server.incoming_requests() {
+    let poll = Duration::from_millis(250);
+    let mut checked = Instant::now();
+    loop {
+        // No polling or storage dependency in the ordinary memory-only mode.
+        let request = if journal.is_some() {
+            server
+                .recv_timeout(poll.saturating_sub(checked.elapsed()))
+                .map_err(err)?
+        } else {
+            Some(server.recv().map_err(err)?)
+        };
+        if let Some(log) = &mut journal
+            && (checked.elapsed() >= poll
+                || request.as_ref().is_some_and(|r| {
+                    matches!(r.url(), "/revision" | "/step" | "/keys" | "/source")
+                }))
+        {
+            checked = Instant::now();
+            if let Err(e) = log.refresh(call, &mut data) {
+                eprintln!("surface refresh refused: {e}");
+                if let Some(req) = request {
+                    send(req, 503, "text/plain", vec![]);
+                }
+                continue;
+            }
+            rev.store(log.revision(), Ordering::Release);
+        }
+        let Some(mut req) = request else { continue };
         if header(&req, "Host") != Some(&addr) {
             send(req, 403, "text/plain", vec![]);
             continue;
@@ -145,9 +178,13 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
             }
             continue;
         }
+        let external = req.url() == "/source"
+            && header(&req, "Origin").is_none()
+            && journal.as_ref().is_some_and(|j| j.authorized(&req));
         if req.method() != &Method::Post
-            || header(&req, "Origin") != Some(&origin)
-            || !matches!(req.url(), "/keys" | "/step")
+            || !(external
+                || (header(&req, "Origin") == Some(&origin)
+                    && matches!(req.url(), "/keys" | "/step")))
         {
             send(req, 403, "text/plain", vec![]);
             continue;
@@ -169,6 +206,30 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
             let body: Json = serde_json::from_slice(&input).map_err(err)?;
             let mut event = body["event"].clone();
             let current = rev.load(Ordering::Acquire);
+            if !event.is_object() {
+                return Err("invalid event".into());
+            }
+            event["revision"] = json!(current);
+            if external {
+                if body["base"] != current || event["kind"] != "source" {
+                    return Err("expected current source revision".into());
+                }
+                event["base"] = json!(current);
+                let (next, _, mut frame) = invoke(call, "external", &data, &Value::Null, event)?;
+                if app::encode(next.clone())? == app::encode(data.clone())? {
+                    return Err("no source change".into());
+                }
+                frame["revision"] = json!(current + 1);
+                frame["channel"] = json!("live");
+                let bytes = serde_json::to_vec(&frame).map_err(err)?;
+                journal.as_mut().ok_or("no journal")?.commit(call, &next)?;
+                data = next;
+                rev.store(current + 1, Ordering::Release);
+                return Ok(bytes);
+            }
+            if journal.is_some() && event["kind"] == "source" {
+                return Err("source grant required".into());
+            }
             let mut id = body["session"].as_str().unwrap_or("").to_owned();
             let (local, prior, serial) = if id.is_empty() {
                 if event["kind"] != "start" {
@@ -187,10 +248,6 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
                 }
                 (s.local.clone(), s.revision, s.serial)
             };
-            if !event.is_object() {
-                return Err("invalid event".into());
-            }
-            event["revision"] = json!(current);
             event["base"] = json!(prior);
             if files && entry == "browser" {
                 event["illustrator"] = json!(illustration::configured());
@@ -227,14 +284,21 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
             if sessions.len() >= 128 && !sessions.contains_key(&id) {
                 return Err("session limit".into());
             }
-            if files && entry == "browser" {
-                let mut store = vault.lock().unwrap();
-                if changed && let Some(key) = frame["retain"].as_str().filter(|s| !s.is_empty()) {
-                    store
-                        .get_mut(key)
-                        .filter(|b| b.owner == id)
-                        .ok_or("file expired")?
-                        .shared = true;
+            let mut store = (files && entry == "browser").then(|| vault.lock().unwrap());
+            let retain = frame["retain"]
+                .as_str()
+                .filter(|s| changed && !s.is_empty());
+            if let (Some(vault), Some(key)) = (&store, retain)
+                && !vault.get(key).is_some_and(|b| b.owner == id)
+            {
+                return Err("file expired".into());
+            }
+            if changed && let Some(log) = &mut journal {
+                log.commit(call, &next)?;
+            }
+            if let Some(store) = &mut store {
+                if let Some(key) = retain {
+                    store.get_mut(key).unwrap().shared = true;
                 }
                 if let Some(key) = frame["release"].as_str()
                     && store.get(key).is_some_and(|b| b.owner == id && !b.shared)
@@ -263,5 +327,4 @@ pub(super) fn serve(call: &mut Caller<'_>, mut data: Value, port: u16, dir: &str
             }
         }
     }
-    Ok(true)
 }
