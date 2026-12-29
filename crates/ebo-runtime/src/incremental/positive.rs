@@ -7,8 +7,8 @@ use ebo_core::Port;
 #[derive(Default, Clone)]
 pub(super) struct Index {
     pub keys: Assignments,
-    uses: HashMap<Row, BTreeSet<Rc<Key>>>,
-    pub counts: BTreeMap<Key, usize>,
+    uses: rpds::HashTrieMap<Row, Witnesses>,
+    counts: rpds::RedBlackTreeMap<Key, usize>,
     pub size: usize,
 }
 
@@ -18,6 +18,7 @@ pub(super) struct Positive {
     pub query: Rc<Query>,
     pub index: Rc<Index>,
     pub changes: Changes,
+    dense_counts: std::cell::OnceCell<BTreeMap<Key, usize>>,
     /// The bodies of the query in this view, once a proof is needed.
     shapes: std::cell::OnceCell<Vec<Rc<Shape>>>,
 }
@@ -31,6 +32,7 @@ impl Positive {
             query,
             index: Rc::default(),
             changes: Changes::default(),
+            dense_counts: Default::default(),
             shapes: Default::default(),
         };
         watch.search(None)?;
@@ -44,18 +46,32 @@ impl Positive {
         self.query.group.iter().map(|&i| key[i].clone()).collect()
     }
 
+    pub fn counts(&self) -> &BTreeMap<Key, usize> {
+        self.dense_counts.get_or_init(|| {
+            self.index
+                .counts
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect()
+        })
+    }
     fn insert(&mut self, a: Key) -> Result<()> {
         let key = self.key(&a);
         let group = self.group(&key);
         let index = Rc::make_mut(&mut self.index);
-        let witnesses = index.keys.entry(key.clone()).or_default();
+        if !index.keys.contains_key(&key) {
+            index.keys.insert_mut(key.clone(), Witnesses::default());
+        }
+        let witnesses = index.keys.get_mut(&key).unwrap();
         let a = Rc::new(a);
-        if !witnesses.insert(a.clone()) {
+        if witnesses.contains(&a) {
             return Ok(());
         }
+        witnesses.insert_mut(a.clone());
         self.changes.evidence.insert(key);
-        if witnesses.len() == 1 {
-            *index.counts.entry(group).or_default() += 1;
+        if witnesses.size() == 1 {
+            let n = index.counts.get(&group).copied().unwrap_or_default();
+            index.counts.insert_mut(group, n + 1);
         }
         index.size += 1;
         self.changes.inserted_witnesses += 1;
@@ -67,11 +83,14 @@ impl Positive {
             return Err(err(PROOF_LIMIT));
         }
         for atom in &self.query.atoms {
-            index
-                .uses
-                .entry(atom.ground(&a))
-                .or_default()
-                .insert(a.clone());
+            let row = atom.ground(&a);
+            if let Some(users) = index.uses.get_mut(&row) {
+                users.insert_mut(a.clone())
+            } else {
+                index
+                    .uses
+                    .insert_mut(row, Witnesses::new().insert(a.clone()));
+            }
         }
         Ok(())
     }
@@ -80,13 +99,13 @@ impl Positive {
         let group = self.group(&key);
         let index = Rc::make_mut(&mut self.index);
         let witnesses = index.keys.get_mut(&key).unwrap();
-        witnesses.remove(a);
+        witnesses.remove_mut(a);
         if witnesses.is_empty() {
-            index.keys.remove(&key);
+            index.keys.remove_mut(&key);
             let count = index.counts.get_mut(&group).unwrap();
             *count -= 1;
             if *count == 0 {
-                index.counts.remove(&group);
+                index.counts.remove_mut(&group);
             }
         }
         self.changes.evidence.insert(key);
@@ -95,9 +114,9 @@ impl Positive {
         for atom in &self.query.atoms {
             let row = atom.ground(a);
             if let Some(users) = index.uses.get_mut(&row) {
-                users.remove(a);
+                users.remove_mut(a);
                 if users.is_empty() {
-                    index.uses.remove(&row);
+                    index.uses.remove_mut(&row);
                 }
             }
         }
@@ -154,14 +173,15 @@ impl Positive {
             query: self.query.clone(),
             index: self.index.clone(),
             changes: Changes::default(),
+            dense_counts: Default::default(),
             shapes: Default::default(),
         };
         for row in &delta.deleted {
-            // Clone the reverse index only on the first affected assignment.
-            if next.index.uses.contains_key(row) {
-                let users = Rc::make_mut(&mut next.index).uses.remove(row).unwrap();
-                for a in users {
-                    next.delete(&a);
+            // Share the old bucket while removing its assignments.
+            if let Some(users) = next.index.uses.get(row).cloned() {
+                Rc::make_mut(&mut next.index).uses.remove_mut(row);
+                for a in &users {
+                    next.delete(a);
                 }
             }
         }
@@ -258,7 +278,7 @@ impl Positive {
         let mut rows = Rows::new(self.plan.columns.clone());
         rows.predicates = self.predicates();
         let mut found = BTreeMap::new();
-        let mut insert = |key: &Key, witnesses: &BTreeSet<Rc<Key>>| {
+        let mut insert = |key: &Key, witnesses: &Witnesses| {
             let proofs = witnesses
                 .iter()
                 .map(|a| {

@@ -71,7 +71,7 @@ impl Relation {
         for (i, reviewer) in rows.keys().iter().enumerate() {
             for (j, topic) in cols.keys().iter().enumerate() {
                 if let Some(proofs) = index.get([reviewer.clone(), topic.clone()].as_slice()) {
-                    entries.push(((i, j), proofs.len() as u64));
+                    entries.push(((i, j), proofs.size() as u64));
                 }
             }
         }

@@ -23,12 +23,13 @@ use positive::Positive;
 pub use delta::Delta;
 pub(crate) use delta::SharedDelta;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 pub type Row = [Ground; 3];
-type Assignments = BTreeMap<Key, BTreeSet<Rc<Key>>>;
+type Witnesses = rpds::RedBlackTreeSet<Rc<Key>>;
+type Assignments = rpds::RedBlackTreeMap<Key, Witnesses>;
 type Result<T> = std::result::Result<T, Fault>;
 fn err(s: impl Into<String>) -> Fault {
     Fault::new("J001", s)
@@ -245,7 +246,7 @@ impl Watch {
     }
     pub fn counts(&self) -> &BTreeMap<Key, usize> {
         match &self.state {
-            State::Positive(p) => &p.index.counts,
+            State::Positive(p) => p.counts(),
             State::Policy(p) => p.counts(),
             State::Reference { counts, .. } => counts,
         }

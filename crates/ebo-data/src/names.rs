@@ -1,8 +1,8 @@
 //! A graph stores each name once. Its triples are rows of small numbers.
 use ebo_core::Iri;
 use ebo_syntax::TextRange;
-use indexmap::{Equivalent, IndexSet};
 use oxrdf::{Term, TermRef};
+use rpds::{HashTrieMapSync, VectorSync};
 use std::{
     hash::{Hash, Hasher},
     sync::Arc,
@@ -49,40 +49,33 @@ impl PartialEq for Name {
 }
 impl Eq for Name {}
 
-struct Lookup<'a>(TermRef<'a>);
-impl Hash for Lookup<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-    }
-}
-impl Equivalent<Name> for Lookup<'_> {
-    fn equivalent(&self, name: &Name) -> bool {
-        self.0 == name.term()
-    }
-}
-
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Names(IndexSet<Name>);
+pub(crate) struct Names {
+    ids: HashTrieMapSync<Name, u32>,
+    values: VectorSync<Name>,
+}
 
 impl Names {
     pub fn find(&self, term: TermRef<'_>) -> Option<u32> {
-        self.0.get_index_of(&Lookup(term)).map(|i| i as u32)
+        self.ids.get(&Name::from(term.into_owned())).copied()
     }
     pub fn add(&mut self, name: Name) -> u32 {
-        u32::try_from(self.0.insert_full(name).0).expect("fewer than 2^32 names")
-    }
-    /// Allocate the term only if it is new.
-    pub fn intern(&mut self, term: Term) -> u32 {
-        match self.find(term.as_ref()) {
-            Some(id) => id,
-            None => self.add(term.into()),
+        if let Some(id) = self.ids.get(&name) {
+            return *id;
         }
+        let id = u32::try_from(self.values.len()).expect("fewer than 2^32 names");
+        self.values.push_back_mut(name.clone());
+        self.ids.insert_mut(name, id);
+        id
+    }
+    pub fn intern(&mut self, term: Term) -> u32 {
+        self.add(term.into())
     }
     pub fn get(&self, id: u32) -> &Name {
-        &self.0[id as usize]
+        &self.values[id as usize]
     }
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.values.len()
     }
 }
 

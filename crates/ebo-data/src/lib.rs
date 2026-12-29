@@ -13,6 +13,8 @@ use ebo_syntax::{Diagnostic, Entry, Parse, TextRange, parse};
 use indexmap::IndexMap;
 use names::{Names, Ranges};
 use oxrdf::{GraphName, TermRef, Triple, TripleRef};
+use rpds::{HashTrieMapSync, RedBlackTreeMapSync};
+use std::sync::OnceLock;
 use std::{collections::HashSet, sync::Arc};
 
 /// Exchange profile for this reader and writer. The host may pin this value
@@ -24,7 +26,11 @@ pub const DATA_PROFILE: &str = "ebo-data/0.2";
 #[derive(Clone, Default, Debug)]
 pub struct Graph {
     names: Arc<Names>,
-    rows: Arc<IndexMap<Row, Ranges>>,
+    rows: HashTrieMapSync<Row, (usize, Ranges)>,
+    order: RedBlackTreeMapSync<usize, Row>,
+    next: usize,
+    // Dense ordinals are only needed for occurrence lookups after deletions.
+    positions: Arc<OnceLock<IndexMap<Row, ()>>>,
 }
 
 impl Graph {
@@ -44,7 +50,7 @@ impl Graph {
 
     /// All triples as numbers, in the order of `triples`.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = Row> {
-        self.rows.keys().copied()
+        self.order.values().copied()
     }
 
     /// The numbers of a triple that this graph contains.
@@ -55,11 +61,19 @@ impl Graph {
 
     /// The place of a row in the order of `triples`.
     pub fn position(&self, row: Row) -> Option<usize> {
-        self.rows.get_index_of(&row)
+        let ordinal = self.rows.get(&row)?.0;
+        if self.next == self.rows.size() {
+            return Some(ordinal);
+        }
+        self.positions
+            .get_or_init(|| self.rows().map(|r| (r, ())).collect())
+            .get_index_of(&row)
     }
 
     pub fn ranges(&self, row: Row) -> &[TextRange] {
-        self.rows.get(&row).map_or(&[], Ranges::as_slice)
+        self.rows
+            .get(&row)
+            .map_or(&[], |(_, ranges)| ranges.as_slice())
     }
 
     /// The term behind a number in a row of this graph.
@@ -104,10 +118,23 @@ impl Graph {
             names.intern(triple.predicate.into()),
             names.intern(triple.object),
         ];
-        let entry = Arc::make_mut(&mut self.rows).entry(row);
-        let position = entry.index();
-        entry.or_default().extend(ranges);
-        position
+        self.append(row, ranges);
+        self.position(row).unwrap()
+    }
+
+    fn append(&mut self, row: Row, ranges: &[TextRange]) {
+        if let Some((_, old)) = self.rows.get_mut(&row) {
+            old.extend(ranges);
+            return;
+        }
+        let mut stored = Ranges::default();
+        stored.extend(ranges);
+        self.rows.insert_mut(row, (self.next, stored));
+        self.order.insert_mut(self.next, row);
+        self.next += 1;
+        if self.positions.get().is_some() {
+            self.positions = Arc::default();
+        }
     }
 
     /// The numbers that this graph uses for the names of `other`.
@@ -129,26 +156,33 @@ impl Graph {
             return;
         }
         let numbers = (!Arc::ptr_eq(&self.names, &other.names)).then(|| self.adopt(other));
-        let rows = Arc::make_mut(&mut self.rows);
-        for (&row, ranges) in &*other.rows {
+        for row in other.rows() {
+            let ranges = other.ranges(row);
             let row = match &numbers {
                 Some(numbers) => row.map(|id| numbers[id as usize]),
                 None => row,
             };
-            rows.entry(row).or_default().extend(ranges.as_slice());
+            self.append(row, ranges);
         }
     }
 
     fn subtract(&mut self, other: &Self) {
-        let gone: HashSet<Row> = other.triples().filter_map(|t| self.row(t)).collect();
-        if !gone.is_empty() {
-            Arc::make_mut(&mut self.rows).retain(|row, _| !gone.contains(row));
+        for triple in other.triples() {
+            if let Some(row) = self.find(triple) {
+                if let Some(&(ordinal, _)) = self.rows.get(&row) {
+                    self.order.remove_mut(&ordinal);
+                    self.rows.remove_mut(&row);
+                    if self.positions.get().is_some() {
+                        self.positions = Arc::default();
+                    }
+                }
+            }
         }
     }
 
     /// Whether most names belong to triples that were removed.
     pub fn is_sparse(&self) -> bool {
-        self.names.len() > 1024 + 8 * self.rows.len()
+        self.names.len() > 1024 + 8 * self.rows.size()
     }
 }
 
@@ -157,14 +191,14 @@ impl Graph {
 #[derive(Clone, Debug)]
 pub struct Dataset {
     graphs: IndexMap<GraphName, Graph>,
-    blank_count: usize,
+    blank_count: OnceLock<usize>,
 }
 
 impl Default for Dataset {
     fn default() -> Self {
         Self {
             graphs: IndexMap::from([(GraphName::DefaultGraph, Graph::default())]),
-            blank_count: 0,
+            blank_count: OnceLock::new(),
         }
     }
 }
@@ -212,12 +246,12 @@ impl Dataset {
 
     /// Count distinct graph/triple pairs. Quoted triples add no assertions.
     pub fn triple_count(&self) -> usize {
-        self.graphs.values().map(|g| g.rows.len()).sum()
+        self.graphs.values().map(|g| g.rows.size()).sum()
     }
 
     /// Includes blank graph names, list cells and blanks inside triple terms.
     pub fn blank_count(&self) -> usize {
-        self.blank_count
+        *self.blank_count.get_or_init(|| self.count_blanks())
     }
 }
 
@@ -229,7 +263,7 @@ impl Dataset {
         for (name, graph) in &other.graphs {
             out.graphs.entry(name.clone()).or_default().extend(graph);
         }
-        out.recount_blanks();
+        out.blank_count = OnceLock::new();
         out
     }
 
@@ -237,7 +271,7 @@ impl Dataset {
         let mut out = Self::default();
         out.graphs
             .insert(GraphName::DefaultGraph, self.graph(name)?.clone());
-        out.recount_blanks();
+        out.blank_count = OnceLock::new();
         Some(out)
     }
 
@@ -258,7 +292,7 @@ impl Dataset {
         }
         let mut out = self.clone();
         out.graphs.get_mut(name)?.subtract(other.default_graph());
-        out.recount_blanks();
+        out.blank_count = OnceLock::new();
         Some(out)
     }
 
@@ -271,7 +305,7 @@ impl Dataset {
         let mut out = self.clone();
         let graph = out.graphs.entry(name.clone()).or_default();
         graph.extend(other.default_graph());
-        out.recount_blanks();
+        out.blank_count = OnceLock::new();
         Some(out)
     }
 
@@ -290,7 +324,6 @@ impl Dataset {
                 .or_default()
                 .insert(Triple::new(q.subject, q.predicate, q.object), &[]);
         }
-        data.recount_blanks();
         data
     }
     /// Construct one default graph from already scoped RDF terms. No source
@@ -305,7 +338,6 @@ impl Dataset {
         let graph = &mut data.graphs[&GraphName::DefaultGraph];
         let places = triples.into_iter().map(|t| graph.insert(t, &[]) as u32);
         let places = places.collect();
-        data.recount_blanks();
         (data, places)
     }
 
@@ -314,16 +346,14 @@ impl Dataset {
         if let Some(graph) = self.graphs.get_mut(name) {
             let mut fresh = Graph::default();
             let numbers = fresh.adopt(graph);
-            let rows = graph.rows.iter();
-            fresh.rows = Arc::new(
-                rows.map(|(row, ranges)| (row.map(|id| numbers[id as usize]), ranges.clone()))
-                    .collect(),
-            );
+            for row in graph.rows() {
+                fresh.append(row.map(|id| numbers[id as usize]), graph.ranges(row));
+            }
             *graph = fresh;
         }
     }
 
-    fn recount_blanks(&mut self) {
+    fn count_blanks(&self) -> usize {
         use oxrdf::NamedOrBlankNodeRef;
         let mut blanks = HashSet::new();
         for (name, graph) in &self.graphs {
@@ -347,6 +377,46 @@ impl Dataset {
                 }
             }
         }
-        self.blank_count = blanks.len();
+        blanks.len()
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use oxrdf::{BlankNode, NamedNode};
+
+    #[test]
+    fn edits_share_untouched_rows_and_preserve_dense_positions() {
+        let iri = |i| NamedNode::new(format!("urn:edit:{i}")).unwrap();
+        let row = |i| Triple::new(iri(i), iri(0), iri(1));
+        let base = Dataset::from_triples((0..2048).map(row));
+        let delta = Dataset::from_triples([row(3)]);
+        let shorter = base.default_difference(&delta).unwrap();
+        let extra =
+            Dataset::from_triples([row(3), Triple::new(BlankNode::default(), iri(0), iri(2048))]);
+        let longer = shorter.union_at(&GraphName::DefaultGraph, &extra).unwrap();
+        assert_eq!(longer.blank_count(), 1);
+        assert_eq!(shorter.blank_count(), 0);
+        let old = base.default_graph();
+        let removed = old.row(row(3).as_ref()).unwrap();
+        assert_eq!(old.position(removed), Some(3));
+        assert_eq!(shorter.default_graph().position(removed), None);
+        assert_eq!(longer.default_graph().position(removed), Some(2047));
+        for graph in [shorter.default_graph(), longer.default_graph()] {
+            let shared = old
+                .rows()
+                .filter(|r| {
+                    graph
+                        .rows
+                        .get(r)
+                        .is_some_and(|v| std::ptr::eq(v, &old.rows[r]))
+                })
+                .count();
+            assert!(shared > 2000, "only {shared} rows shared");
+            for (i, r) in graph.rows().enumerate() {
+                assert_eq!(graph.position(r), Some(i));
+            }
+        }
     }
 }

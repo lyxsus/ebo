@@ -632,6 +632,7 @@ dependencies = [
  "indexmap",
  "oxrdf",
  "oxttl",
+ "rpds",
  "serde_json",
 ]
 

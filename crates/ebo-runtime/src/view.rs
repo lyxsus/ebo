@@ -24,7 +24,19 @@ use std::{
 };
 
 /// Per graph, by the numbers of a triple in that graph.
-type Origins = HashMap<GraphName, HashMap<Row, Vec<Rc<Origin>>>>;
+type RowOrigins = rpds::HashTrieMap<Row, Vec<Rc<Origin>>>;
+type Origins = HashMap<GraphName, RowOrigins>;
+
+fn row_origins(
+    rows: &mut RowOrigins,
+    row: Row,
+    init: impl FnOnce() -> Vec<Rc<Origin>>,
+) -> &mut Vec<Rc<Origin>> {
+    if !rows.contains_key(&row) {
+        rows.insert_mut(row, init());
+    }
+    rows.get_mut(&row).unwrap()
+}
 
 /// The one-based event numbers of each triple in a Turtle file.
 struct Events {
@@ -225,7 +237,7 @@ impl Data {
                 let target = origins.entry(name.clone()).or_default();
                 for row in graph.rows() {
                     let place = merged.row(graph.triple(row)).expect("merged triple");
-                    let all = target.entry(place).or_default();
+                    let all = row_origins(target, place, Vec::new);
                     for origin in data.origins(name, graph, row, &source) {
                         if !all.iter().any(|old| {
                             old.source == origin.source
@@ -316,13 +328,13 @@ impl Data {
         }
         let dataset = self.dataset.merge(&other.dataset);
         let merged = dataset.default_graph();
-        let mut origins = HashMap::<Row, Vec<Rc<Origin>>>::new();
+        let mut origins = RowOrigins::new();
         for data in [self, other] {
             let source = Rc::from(data.source.as_str());
             let g = data.dataset.default_graph();
             for row in g.rows() {
                 let place = merged.row(g.triple(row)).expect("merged triple");
-                let all = origins.entry(place).or_default();
+                let all = row_origins(&mut origins, place, Vec::new);
                 for origin in data.origins(&GraphName::DefaultGraph, g, row, &source) {
                     if !all.iter().any(|old| old.source == origin.source) {
                         all.push(origin)
@@ -363,8 +375,8 @@ impl Data {
         for row in added.rows() {
             // An edit keeps the numbers of all triples that were there before.
             let place = new.row(added.triple(row)).expect("added triple");
-            let all = bucket.entry(place).or_insert_with(|| {
-                old.filter(|g| g.position(place).is_some())
+            let all = row_origins(bucket, place, || {
+                old.filter(|g| g.contains(added.triple(row)))
                     .map(|g| self.origins(name, g, place, &source))
                     .unwrap_or_default()
             });
@@ -392,14 +404,23 @@ impl Data {
         let mut origins = self.origins.clone();
         let left = dataset.graph(name).expect("edited graph").clone();
         if let Some(known) = Rc::make_mut(&mut origins).get_mut(name) {
-            known.retain(|&row, _| left.position(row).is_some());
+            let old = self.dataset.graph(name).expect("existing graph");
+            for triple in other.dataset.default_graph().triples() {
+                if let Some(row) = old.row(triple) {
+                    known.remove_mut(&row);
+                }
+            }
         }
         if left.is_sparse() {
             dataset.compact(name);
             let new = dataset.graph(name).expect("edited graph");
             if let Some(known) = Rc::make_mut(&mut origins).get_mut(name) {
                 let moved = |(row, all)| (new.row(left.triple(row)).expect("kept triple"), all);
-                *known = std::mem::take(known).into_iter().map(moved).collect();
+                *known = known
+                    .iter()
+                    .map(|(k, v)| (*k, v.clone()))
+                    .map(moved)
+                    .collect();
             }
         }
         Ok(Self {
