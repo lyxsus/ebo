@@ -1,0 +1,154 @@
+# Checked remote Ebo execution
+
+`ebo-remote` is an opt-in CPU placement host for trusted, preinstalled Ebo
+programs. Normal `ebo apply` and `ebo-parallel` invocations stay local. To
+trace a distributed read over local pipes, see [the cluster CLI](distributed.md).
+A remote job never supplies source, imports, a path, a callback or a read
+capability. Use a restricted account and an OS resource limit on each host.
+A child process provides supervised lifetime management. It is not a sandbox
+for arbitrary untrusted programs.
+
+## Start with a reproducible loopback check
+
+With Rust, Python 3.11+ and OpenSSL 3 installed, run from the repository root.
+
+```sh
+cargo build --locked --release -p ebo-cli --bin ebo-remote
+python3 -m conformance.compare_remote target/release/ebo-remote
+```
+
+This starts real worker processes, provisions ephemeral test certificates and
+verifies independent answers over mutually authenticated TLS on loopback. The
+test uses `walk(12)` returning 42 and a strict diamond returning 1808. Its
+temporary key material must never be deployed. It does not qualify a network
+between separate machines.
+
+## Deploy a single approved entry
+
+Use the same executable bytes on every peer. Install the same source on both
+sides. Distribute the reviewed SHA-256 of the file independently. Give the
+controller, each worker and each observer separate certificates and private
+keys. Use a dedicated trusted CA, certificates suitable for their respective
+TLS roles, and a worker certificate with a matching subject alternative name.
+Use absolute paths in the JSON files. Protect all private keys and argument
+files. Replace the example paths, endpoints and digest with provisioned values.
+
+For a simple function the entire source can be
+
+```ebo
+...std::prelude.
+pub walk(n) = if(n == 0, 42, walk(n - 1)).
+```
+
+A worker grant in `worker.json` binds one program, function and controller.
+The optional observer list contains leaf certificate files. The example binds
+to loopback. On a private network bind to the explicitly approved interface.
+
+```json
+{
+  "listen": "127.0.0.1:8443",
+  "worker_id": 1,
+  "capacity": 2,
+  "tls": {"ca": "/srv/ebo/ca.pem", "certificate": "/srv/ebo/worker.pem", "key": "/srv/ebo/worker.key"},
+  "controller": "/srv/ebo/coordinator.pem",
+  "observers": ["/srv/ebo/observer.pem"],
+  "program": {"source": "/srv/ebo/walk.ebo", "sha256": "REVIEWED_LOWERCASE_FILE_SHA256", "entry": "function", "target": "walk"},
+  "budget": {"milliseconds": 15000, "bytes": 134217728},
+  "diagnostic": false,
+  "allow_terminate": false
+}
+```
+
+The controller's `client.json` must pin the specific server leaf, verify its
+name and request a budget no greater than the worker grant.
+
+```json
+{
+  "workers": [{"address": "127.0.0.1:8443", "server_name": "localhost", "certificate": "/srv/ebo/worker.pem"}],
+  "tls": {"ca": "/srv/ebo/ca.pem", "certificate": "/srv/ebo/coordinator.pem", "key": "/srv/ebo/coordinator.key"},
+  "program": {"source": "/srv/ebo/walk.ebo", "sha256": "REVIEWED_LOWERCASE_FILE_SHA256", "entry": "function", "target": "walk"},
+  "budget": {"milliseconds": 15000, "bytes": 134217728},
+  "mode": "progress",
+  "retries": 1
+}
+```
+
+Start a worker in one shell. The process prints its bound address.
+
+```sh
+target/release/ebo-remote serve worker.json
+```
+
+Use a fresh private directory name and an argument file in another shell.
+The result goes to stdout. The observer can follow complete lines of
+`run-01/events.ndjson` while the run is active.
+
+```sh
+umask 077
+printf '%s\n' '[12]' > args.json
+target/release/ebo-remote run client.json args.json run-01
+target/release/ebo-remote replay run-01/events.ndjson
+target/release/ebo-remote canonical run-01/events.ndjson > replay.ndjson
+```
+
+`function` executes a single pinned call per attempt, including its ordinary
+nested lazy calls. Entered compact bodies carry a `compact` backend. A
+`transferred` body has handed off a tail call. Its enclosing invocation can
+still fail. Compiled kernel internals stay opaque. More workers allow failover. `plan` uses the existing
+parallel planner to distribute independent strict bindings across lanes. For
+example, pin the source below, set both entries to `plan`, target `result`,
+pass `[]` and add a second worker with a different ID and certificate. Exactly
+four verified logical bindings are required. The shared input is computed once
+by the worker tier. The coordinator separately checks each value before
+unblocking dependents and checks the final result with sequential evaluation.
+
+```ebo
+shared = 42.
+left = shared + 2.
+right = shared * shared.
+result = left + right.
+```
+
+The qualification policy always checks function results with the local offline
+evaluator. It reproduces an evaluation failure locally for the authorized
+caller. Refused grants never trigger that fallback. CPU verification adds work.
+There is no claim of speedup over local evaluation.
+
+## Protocol and authority
+
+Each bounded request and response uses TLS 1.3, ALPN `ebo-remote/1`, a
+four-byte big-endian length and a JSON envelope with `version` set to
+`ebo/remote/1` and an operation in `message`. The limit is 2 MiB. The
+controller checks the worker boot, runtime digest, artifact identity, entry,
+mode and budget. A new evaluator epoch identifies each isolated child.
+The controller alone can submit, poll results, cancel and release. A retried
+identical submission returns the same ticket. A conflicting one is rejected.
+Only loss and capacity errors are eligible for retries.
+
+An observer uses a configuration with `tls` and one `worker` endpoint and a
+ticket returned by the controller's authenticated submit operation. It can
+use `ebo-remote events observer.json ticket.json 0` to read up to 16 frames
+after a cursor and `ebo-remote snapshot observer.json ticket.json` to get
+recent span states. The CLI collector manages its own tickets and releases
+receipts when drained. Prefer a redacted copy of its NDJSON stream for durable
+subscribers. Never distribute a run directory or controller credentials.
+
+| Limit | Behavior |
+| --- | --- |
+| Source and values | 64 KiB of source, up to 256 inputs and 1 MiB of values. Null, bool, signed 64-bit integer, string, list and record recursively. No floats, callbacks, opaque device values or resource reads. |
+| Host | Up to eight active attempts, 12 held receipts, 32 simultaneous connections and 512 distinct attempt IDs per boot. Release receipts promptly. Abandoned terminal receipts expire on the next request after 60 seconds. Restart a drained host to rotate the boot and tombstones. |
+| Budget | 1 to 300,000 ms and 8 MiB to 1 GiB of evaluator allowance. Cooperative checks cannot interrupt every native instruction. Only explicit host policy permits terminating the isolated process after a 250 ms grace period. |
+| Placement | One to eight peers. At most four attempts per binding. Closed plans are at most 256 definitions and 64 levels deep. |
+| Trace | Per worker attempt, up to 4,096 frames or 4 MiB of prefix, plus up to 256 recent span states within 1 MiB. Per collector file, at most 32,768 records or 32 MiB. Queue overflow and missing terminals mean incomplete coverage. Snapshots never advance a missing contiguous cursor. |
+
+The default mode `off` skips journals and event files. `lifecycle` omits
+intermediate map updates. `progress` includes counters for instrumented work.
+`diagnostic` requires the worker's explicit grant. Events expose structural
+metadata, source ranges, opaque run/input identifiers and artifact/runtime
+pins. Arguments, returned values, tokens, documents, tensors and raw diagnostic
+messages stay outside telemetry. Protect the events as operational metadata.
+
+`canonical` validates, orders and deduplicates typed frames. `replay` reduces
+them to a task snapshot and reports incomplete coverage. Both work offline
+without loading any program. Replay establishes internal consistency of
+supplied history. A file from an untrusted writer is not proof of execution.
