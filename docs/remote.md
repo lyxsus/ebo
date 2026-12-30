@@ -181,3 +181,68 @@ by a producer. There is no inferred percentage or ETA for unknown work.
 Missing pages, an incomplete worker journal or a failed final drain produce a
 coverage marker when the coordinator output remains available. Its count is
 unknown. Failure categories come from the protocol's closed enumeration.
+
+## Cancellation, shared work and recovery
+
+These commands use the same controller configuration on the host that owns
+the private run directory. A new run creates `owner` as the first consumer.
+To keep a shared run alive, retain it before revoking the original consumer.
+Treat each returned consumer ID as private.
+
+```sh
+ebo-remote retain client.json run-01
+ebo-remote cancel client.json run-01 owner
+ebo-remote result client.json run-01 "$CONSUMER"
+```
+
+While a second consumer remains, cancellation returns `retained`. The worker
+continues and the original invocation no longer returns its value. A retained
+consumer can read the result once the check succeeds. An already published
+result wins a late cancellation. To revoke the last consumer, run
+`ebo-remote cancel client.json run-01 "$CONSUMER"`. For an unshared run use
+`ebo-remote cancel client.json run-01`.
+
+The last revocation is serialized with result publication and persisted before
+the controller asks a worker to stop. The worker can acknowledge while an
+evaluator is still running. Only a terminal supervisor result or a tombstone
+from the same host boot confirms termination. An unreachable worker or a
+changed boot returns `unconfirmed`. Reissue the cancellation to check again.
+Native code may run to the next safe point. A worker with `allow_terminate`
+may kill its isolated evaluator after 250 ms. An observer has no such grant.
+Cancellation revokes future acceptance. It cannot undo any effect.
+
+After a controller failure, use the original configuration and inputs.
+
+```sh
+ebo-remote resume client.json args.json run-01
+ebo-remote replay run-01/events-01.ndjson
+```
+
+`resume` takes the coordinator lock and verifies the runtime, program,
+inputs, controller certificate, ordered worker certificates and current
+worker grants. It asks the hosts to stop outstanding attempts and never
+accepts a superseded reply. An unconfirmed attempt may still consume CPU.
+Retries are restricted to the approved deterministic functions. Previously
+verified values are checked again locally. They have `replayed` receipts
+and cause no new dispatch or new accepted count. A cancelled run cannot
+resume. A fresh invocation requires a new directory.
+
+The original event stream and the next 15 intervals have separate files and
+coordinator epochs. To inspect a combined history, join the complete lines in
+interval order within the trace size limit, then use `replay`. It reads only
+the supplied events and contacts no workers. A partial final line is reported
+as incomplete. `canonical` refuses a truncated record. Keep the original
+history when a gap is present.
+
+Keep the run directory on a trusted private local filesystem with working
+file locks, atomic rename and sync. The owner-only checkpoint may include
+actual values and input digests. Never share it with viewers. Its 40 MiB
+limit is separate from the event limits. The checksum detects damage and
+does not authenticate a writer who controls the private directory.
+
+On Linux, exercise live delivery, crashes, retries, signal handling and
+a delayed loopback partition with synthetic inputs.
+
+```sh
+python3 -m conformance.compare_remote_recovery target/release/ebo-remote
+```

@@ -21,17 +21,19 @@ pub struct Trace {
     pub mode: Mode,
     start: Instant,
     sequence: Mutex<usize>,
+    interval: u64,
     output: Option<Output>,
     pub incomplete: AtomicBool,
 }
 
 impl Trace {
-    pub fn new(identity: RunIdentity, mode: Mode, output: Option<Output>) -> Self {
+    pub fn new(identity: RunIdentity, mode: Mode, output: Option<Output>, interval: u64) -> Self {
         Self {
             identity,
             mode,
             start: Instant::now(),
             sequence: Mutex::new(0),
+            interval,
             output,
             incomplete: AtomicBool::new(false),
         }
@@ -42,6 +44,7 @@ impl Trace {
             let mut sequence = self.sequence.lock().unwrap();
             *sequence += 1;
             frame.sequence = *sequence;
+            frame.producer.worker_epoch = self.interval;
             output.emit(frame);
         }
     }
@@ -80,7 +83,7 @@ impl Trace {
         );
         frame.parent = parent;
         frame.reason = reason;
-        if key.attempt_id > 1 {
+        if kind == Kind::Remote && key.attempt_id > 1 {
             frame
                 .retry_of
                 .push(Key::task(key.task_id, key.attempt_id - 1));
@@ -317,6 +320,12 @@ pub fn replay(path: &Path) -> Result<Json> {
     let (archive, omitted, gaps) = read_trace(path)?;
     let tasks = archive.snapshot().collect::<Vec<_>>();
     let open = tasks.iter().any(|f| {
+        if matches!(
+            f.phase,
+            Phase::CancelRequested | Phase::Acknowledged | Phase::Unconfirmed
+        ) {
+            return true;
+        }
         matches!(
             f.phase,
             Phase::Started | Phase::Running | Phase::Queued | Phase::Discovered | Phase::Waiting

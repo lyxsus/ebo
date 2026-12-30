@@ -319,7 +319,7 @@ impl Frame {
             }
         }
         match (self.producer.worker_id, self.key.span) {
-            (None, None) if self.producer == Producer::COORDINATOR => {}
+            (None, None) => {}
             (Some(_), Some((owner, _))) if owner == self.producer && owner.worker_epoch != 0 => {
                 if self.parent.is_none()
                     || self.phase == Phase::Accepted
@@ -473,7 +473,7 @@ impl Replay {
         }
         self.bytes += size;
         let latest = self.latest.entry(frame.key).or_insert(id);
-        if latest.1 < frame.sequence {
+        if (latest.0.worker_epoch, latest.1) < (frame.producer.worker_epoch, frame.sequence) {
             *latest = id;
         }
         self.records.insert(id, frame);

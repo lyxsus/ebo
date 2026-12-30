@@ -36,12 +36,13 @@ struct Controller {
     retries: usize,
     entry: Entry,
     trace: Arc<Trace>,
-    pending: Mutex<BTreeMap<usize, Id>>,
+    ledger: ledger::Ledger,
+    pending: Mutex<BTreeMap<usize, (Id, [u8; 32])>>,
     drains: Mutex<Vec<mpsc::Receiver<()>>>,
 }
 
 impl Controller {
-    fn connect(config: &Client, artifact: &Artifact, trace: Arc<Trace>) -> Result<Self> {
+    fn connect(config: &Client, artifact: &Artifact, identity: RunIdentity) -> Result<Vec<Peer>> {
         let tls = config.tls.client()?;
         let mut peers = Vec::new();
         let mut workers = BTreeSet::new();
@@ -60,8 +61,8 @@ impl Controller {
             else {
                 return Err("worker refused negotiation".into());
             };
-            if trace.identity.runtime != runtime
-                || trace.identity.program != program
+            if identity.runtime != runtime
+                || identity.program != program
                 || entry != artifact.entry
                 || !budget.permits(config.budget)
                 || !workers.insert(worker_id)
@@ -76,15 +77,26 @@ impl Controller {
                 boot,
             });
         }
-        Ok(Self {
+        Ok(peers)
+    }
+
+    fn new(
+        config: &Client,
+        artifact: &Artifact,
+        peers: Vec<Peer>,
+        trace: Arc<Trace>,
+        ledger: ledger::Ledger,
+    ) -> Self {
+        Self {
             peers,
             budget: config.budget,
             retries: config.retries,
             entry: artifact.entry,
             trace,
+            ledger,
             pending: Mutex::new(BTreeMap::new()),
             drains: Mutex::new(Vec::new()),
-        })
+        }
     }
 
     fn event(&self, id: Id, phase: Phase) {
@@ -239,7 +251,37 @@ impl Controller {
         result
     }
 
+    fn stop(&self, route: ledger::Pending) -> cancellation::Stop {
+        let key = Key::task(MAX_TASKS + 1024 + route.id.task, route.id.attempt);
+        cancellation::confirm(&self.peers[route.index].channel, route, |phase| {
+            self.trace
+                .record(key, Some(route.id.key()), Kind::Cancellation, phase)
+        })
+    }
+
+    fn recover(&self) -> Result<()> {
+        // Revoke any outstanding attempt before retry. An old worker boot
+        // cannot attest that the earlier process was stopped.
+        for route in self.ledger.pending()? {
+            if self.stop(route) == cancellation::Stop::Stopped {
+                self.ledger.retire(route.id)?;
+            }
+            self.outcome(route.id, Phase::Lost, Some(Reason::Lost));
+        }
+        Ok(())
+    }
+
     fn finish(&self) {
+        for (id, _) in self.pending.lock().unwrap().values() {
+            self.event(
+                *id,
+                if self.cancelled() {
+                    Phase::Cancelled
+                } else {
+                    Phase::Failed
+                },
+            );
+        }
         let deadline = Instant::now() + Duration::from_secs(3);
         for receiver in self.drains.lock().unwrap().drain(..) {
             if receiver
@@ -306,7 +348,9 @@ impl Controller {
             Key::task(0, 1),
             None,
             Kind::Evaluation,
-            if result.is_ok() {
+            if self.cancelled() {
+                Phase::Cancelled
+            } else if result.is_ok() {
                 Phase::Completed
             } else {
                 Phase::Failed
@@ -342,20 +386,45 @@ impl Controller {
 impl Placement for Controller {
     fn dispatch(&self, lane: usize, task: usize, inputs: &[Json]) -> Result<Json> {
         for retry in 0..=self.retries {
-            let id = Id {
-                run: self.trace.identity.run,
-                task,
-                attempt: retry + 1,
+            let index = (lane + retry) % self.peers.len();
+            let peer = &self.peers[index];
+            let input = ledger::digest(&inputs)?;
+            let route = match self
+                .ledger
+                .begin(task, index, peer.worker_id, peer.boot, inputs)?
+            {
+                ledger::Decision::Cached(id, value) => {
+                    self.pending.lock().unwrap().insert(task, (id, input));
+                    return Ok(value);
+                }
+                ledger::Decision::Launch(route) => route,
             };
-            let peer = &self.peers[(lane + retry) % self.peers.len()];
+            let id = route.id;
             self.event(id, Phase::Started);
             match self.exchange(peer, id, inputs) {
                 Ok(value) => {
-                    self.pending.lock().unwrap().insert(task, id);
+                    self.pending.lock().unwrap().insert(task, (id, input));
                     return Ok(value);
                 }
                 Err(reason) => {
+                    if self.cancelled() || reason == Reason::Cancelled {
+                        let stop = self.stop(route);
+                        self.event(
+                            id,
+                            if stop == cancellation::Stop::Stopped {
+                                Phase::Cancelled
+                            } else {
+                                Phase::Lost
+                            },
+                        );
+                        return Err("remote execution cancelled".into());
+                    }
                     let retryable = matches!(reason, Reason::Lost | Reason::Capacity);
+                    if !matches!(reason, Reason::Lost | Reason::Budget)
+                        || self.stop(route) == cancellation::Stop::Stopped
+                    {
+                        self.ledger.retire(id)?;
+                    }
                     self.outcome(
                         id,
                         if retryable {
@@ -374,45 +443,73 @@ impl Placement for Controller {
         Err("retry limit".into())
     }
 
-    fn verified(&self, task: usize, _value: &Json) -> Result<()> {
-        let id = self
+    fn cancelled(&self) -> bool {
+        self.ledger.cancelled()
+    }
+
+    fn verified(&self, task: usize, value: &Json) -> Result<()> {
+        let (id, input) = *self
             .pending
             .lock()
             .unwrap()
-            .remove(&task)
+            .get(&task)
             .ok_or("no active attempt")?;
-        self.event(id, Phase::Accepted);
+        let accepted = self
+            .ledger
+            .accept(id, input, value, self.entry == Entry::Function)?;
+        self.pending.lock().unwrap().remove(&task);
+        self.event(
+            id,
+            if accepted {
+                Phase::Accepted
+            } else {
+                Phase::Replayed
+            },
+        );
         Ok(())
     }
 }
 
-pub fn run(config: Client, inputs: Vec<Json>, directory: &Path) -> Result<Json> {
+pub fn run(config: Client, inputs: Vec<Json>, directory: &Path, resume: bool) -> Result<Json> {
     config.check()?;
     remote::validate_values(&inputs)?;
     let artifact = config.program.load()?;
-    let identity = observe::identity(artifact.pin())?;
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+    let ledger = ledger::Ledger::open(directory, &config, &inputs, resume)?;
+    if ledger.identity.program != artifact.pin() {
+        return Err("artifact changed during admission".into());
     }
-    builder
-        .create(directory)
-        .map_err(|_| "expected a new private run directory")?;
+    let peers = Controller::connect(&config, &artifact, ledger.identity)?;
+    if resume {
+        ledger.activate()?;
+    }
     let writer = (config.mode != Mode::Off)
-        .then(|| observe::Writer::open(&directory.join("events.ndjson")))
+        .then(|| observe::Writer::open(&ledger.trace_path()))
         .transpose()?;
     let trace = Arc::new(Trace::new(
-        identity,
+        ledger.identity,
         config.mode,
         writer.as_ref().map(|w| w.output.clone()),
+        ledger.interval,
     ));
     let result = (|| {
-        let controller = Controller::connect(&config, &artifact, trace)?;
-        let result = controller.run(&artifact, inputs);
+        let controller = Controller::new(&config, &artifact, peers, trace, ledger);
+        if resume {
+            controller.recover()?;
+        }
+        let result = controller.run(&artifact, inputs).and_then(|value| {
+            if controller.entry == Entry::Plan {
+                controller.ledger.publish()?;
+            }
+            Ok(value)
+        });
+        // Draining telemetry must never decide whether a concurrent
+        // cancellation precedes logical publication.
         controller.finish();
-        result
+        let value = result?;
+        if !controller.ledger.owner_active()? {
+            return Err("original consumer cancelled".into());
+        }
+        Ok(value)
     })();
     if let Some(writer) = writer {
         writer.finish()

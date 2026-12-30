@@ -38,6 +38,7 @@ pub enum Kind {
     Verification,
     Transfer,
     Coverage,
+    Cancellation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -61,6 +62,10 @@ pub enum Phase {
     Accepted,
     Replayed,
     Paused,
+    CancelRequested,
+    Acknowledged,
+    Stopped,
+    Unconfirmed,
     /// The compact loop replaced the current frame with a tail call.
     Transferred,
 }

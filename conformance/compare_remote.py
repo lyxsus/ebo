@@ -143,6 +143,9 @@ def server(binary, root, artifact, number, **options):
     path = document(root / f"{role}.json", config)
     with subprocess.Popen(
         [binary, "serve", path],
+        # Isolate the supervisor and its own evaluators for controlled
+        # Linux signal tests, including systems without /proc/.../children.
+        start_new_session=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
