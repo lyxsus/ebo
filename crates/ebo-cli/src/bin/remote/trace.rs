@@ -55,6 +55,17 @@ impl Trace {
     }
 
     pub fn record(&self, key: Key, parent: Option<Key>, kind: Kind, phase: Phase) {
+        self.record_reason(key, parent, kind, phase, None)
+    }
+
+    pub fn record_reason(
+        &self,
+        key: Key,
+        parent: Option<Key>,
+        kind: Kind,
+        phase: Phase,
+        reason: Option<Reason>,
+    ) {
         if self.output.is_none() {
             return;
         }
@@ -68,12 +79,61 @@ impl Trace {
             self.now(),
         );
         frame.parent = parent;
+        frame.reason = reason;
         if key.attempt_id > 1 {
             frame
                 .retry_of
                 .push(Key::task(key.task_id, key.attempt_id - 1));
         }
         self.coordinator(frame)
+    }
+
+    pub fn interval(
+        &self,
+        key: Key,
+        parent: Key,
+        kind: Kind,
+        start: u64,
+        ok: bool,
+        launch: Option<u64>,
+    ) {
+        if self.output.is_none() {
+            return;
+        }
+        let mut event = Frame::new(
+            self.identity,
+            Producer::COORDINATOR,
+            1,
+            key,
+            kind,
+            Phase::Started,
+            start,
+        );
+        event.parent = Some(parent);
+        self.coordinator(event.clone());
+        event.elapsed_ns = self.now();
+        event.launch_ns = launch;
+        event.phase = if ok { Phase::Completed } else { Phase::Failed };
+        self.coordinator(event);
+    }
+
+    pub fn gap(&self) {
+        if self.output.is_none() {
+            return;
+        }
+        let mut frame = Frame::new(
+            self.identity,
+            Producer::COORDINATOR,
+            1,
+            Key::task(MAX_TASKS + 300, 1),
+            Kind::Coverage,
+            Phase::Residual,
+            self.now(),
+        );
+        frame.parent = Some(Key::task(0, 1));
+        // No fabricated count. The loss may be in a pipe or a queue, and
+        // task identities and their denominator may be unknown.
+        self.coordinator(frame);
     }
 
     pub fn plan(&self, journal: &Execution, offset: u64) {
@@ -94,9 +154,16 @@ impl Trace {
 
     /// A telemetry outage cannot veto a verified receipt. Each page has a
     /// producer-local cursor. Never skip an undelivered page on reconnect.
-    pub fn collect(&self, connection: &Connection, ticket: Ticket, done: &AtomicBool) {
+    pub fn collect(
+        &self,
+        connection: &Connection,
+        ticket: Ticket,
+        dispatched: u64,
+        done: &AtomicBool,
+    ) {
         let Some(output) = &self.output else { return };
         let mut cursor = 0;
+        let mut alignment = None;
         let mut retries = 0;
         let mut drain = None;
         loop {
@@ -126,7 +193,15 @@ impl Trace {
                     if incomplete {
                         self.incomplete.store(true, Ordering::Relaxed)
                     }
-                    for frame in frames {
+                    for mut frame in frames {
+                        if alignment.is_none() {
+                            alignment = ebo_runtime::program::execution::stream::Alignment::bracket(
+                                dispatched,
+                                self.now(),
+                            );
+                        }
+                        // Never accept a worker's assertion about a different clock.
+                        frame.alignment = alignment;
                         if frame.identity != self.identity
                             || frame.producer != ticket.worker
                             || frame.sequence != cursor + 1
@@ -172,7 +247,8 @@ impl Trace {
             && through >= cursor
             && frames.len() <= 256
         {
-            for frame in frames {
+            for mut frame in frames {
+                frame.alignment = alignment;
                 if frame.sequence > cursor
                     && frame.sequence <= through
                     && frame.identity == self.identity
@@ -214,7 +290,7 @@ fn read_trace(path: &Path) -> Result<(Replay, bool, bool)> {
             break;
         }
         let frame = Frame::parse(&bytes)?;
-        omitted |= frame.omitted_tasks > 0;
+        omitted |= frame.omitted_tasks > 0 || frame.kind == Kind::Coverage;
         archive
             .get_or_insert_with(|| Replay::new(frame.identity))
             .apply(frame)?;

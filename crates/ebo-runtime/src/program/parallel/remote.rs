@@ -103,15 +103,29 @@ pub fn call(
     inputs: Vec<Json>,
     journal: Option<&Execution>,
 ) -> Result<Json, String> {
+    let program = link_function(text)?;
+    call_linked(&program, target, inputs, journal)
+}
+
+/// Link only host-installed source. No resolver is installed.
+pub fn link_function(text: &str) -> Result<ebo_modules::Program, String> {
     if text.len() > super::SOURCE_LIMIT {
         return Err("remote source exceeds 64 KiB".into());
     }
+    plan::link("pinned.ebo", text)
+}
+
+pub fn call_linked(
+    program: &ebo_modules::Program,
+    target: &str,
+    inputs: Vec<Json>,
+    journal: Option<&Execution>,
+) -> Result<Json, String> {
     validate_values(&inputs)?;
-    let program = plan::link("pinned.ebo", text)?;
     let args = inputs.into_iter().map(decode).collect::<Result<_, _>>()?;
     let value = match journal {
-        Some(log) => offline_call_observed(&program, target, args, log),
-        None => offline_call(&program, target, args),
+        Some(log) => offline_call_observed(program, target, args, log),
+        None => offline_call(program, target, args),
     }
     .map_err(|e| e.to_string())?;
     let result = encode(value)?;

@@ -100,6 +100,7 @@ struct Slot {
     state: Mutex<State>,
     history: Mutex<History>,
     created: Instant,
+    launch_ns: Mutex<Option<u64>>,
     completed: Mutex<Option<Instant>>,
 }
 
@@ -172,6 +173,15 @@ impl Slot {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| "spawn failed")?;
+        if job.assignment.mode == Mode::Diagnostic {
+            *self.launch_ns.lock().unwrap() = Some(
+                self.created
+                    .elapsed()
+                    .as_nanos()
+                    .try_into()
+                    .unwrap_or(u64::MAX),
+            );
+        }
         let mut input = child.stdin.take().ok_or("missing input")?;
         let output = child.stdout.take().ok_or("missing result pipe")?;
         let pipe = child.stderr.take().ok_or("missing event pipe")?;
@@ -339,6 +349,7 @@ impl Host {
             state: Mutex::new(State::Running),
             history: Mutex::new(History::default()),
             created: Instant::now(),
+            launch_ns: Mutex::new(None),
             completed: Mutex::new(None),
         });
         jobs.held.insert(job.id, slot.clone());
@@ -428,6 +439,7 @@ impl Host {
                 Response::Status {
                     ticket,
                     state,
+                    launch_ns: *slot.launch_ns.lock().unwrap(),
                     last: log.frames.len(),
                     incomplete: log.incomplete,
                 }

@@ -113,6 +113,42 @@ impl From<Work> for Progress {
     }
 }
 
+/// A closed set of failure categories. Raw worker errors are never telemetry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Evaluation,
+    Budget,
+    Lost,
+    Cancelled,
+    Incompatible,
+    Unauthorized,
+    Capacity,
+    Conflict,
+    Invalid,
+    Stale,
+}
+
+/// Bounds on a producer's monotonic origin, relative to the coordinator
+/// clock. Derive these from causality, without reading a remote wall clock.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Alignment {
+    pub lower_ns: u64,
+    pub upper_ns: u64,
+}
+
+impl Alignment {
+    /// The child cannot start before dispatch, or produce its first event
+    /// after the collector receives it. Do not infer one-way transit time.
+    pub fn bracket(dispatch_ns: u64, receive_ns: u64) -> Option<Self> {
+        (dispatch_ns <= receive_ns).then_some(Self {
+            lower_ns: dispatch_ns,
+            upper_ns: receive_ns,
+        })
+    }
+}
+
 /// No free-form payloads, filenames, symbols, raw errors or network addresses.
 /// The host supplies opaque input and run IDs, never a digest of a small secret.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -127,6 +163,13 @@ pub struct Frame {
     pub kind: Kind,
     pub phase: Phase,
     pub elapsed_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alignment: Option<Alignment>,
+    /// Supervisor-local time from admitting the attempt to starting its child.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_ns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
     pub work: Progress,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<Key>,
@@ -162,6 +205,9 @@ impl Frame {
             kind,
             phase,
             elapsed_ns,
+            alignment: None,
+            launch_ns: None,
+            reason: None,
             parent: None,
             dependencies: vec![],
             retry_of: vec![],
@@ -214,6 +260,22 @@ impl Frame {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self.reason.is_some()
+            && !matches!(self.phase, Phase::Lost | Phase::Failed | Phase::Cancelled)
+        {
+            return Err("unexpected failure reason");
+        }
+        if self.launch_ns.is_some()
+            && (self.kind != Kind::Receipt || self.producer.worker_id.is_some())
+        {
+            return Err("unexpected supervisor duration");
+        }
+        if self
+            .alignment
+            .is_some_and(|w| w.lower_ns > w.upper_ns || self.producer.worker_id.is_none())
+        {
+            return Err("invalid clock interval");
+        }
         if self.sequence == 0
             || self.key.attempt_id == 0
             || self.dependencies.len() > 256

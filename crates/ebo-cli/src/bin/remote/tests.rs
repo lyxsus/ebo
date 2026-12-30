@@ -82,3 +82,64 @@ fn task_authority_has_fixed_bounds() {
         .pin()
     );
 }
+#[test]
+fn producer_time_is_local_even_after_network_reordering() {
+    use ebo_runtime::program::execution::stream::{Alignment, Replay};
+    const RUN: RunIdentity = RunIdentity {
+        run: [1; 16],
+        input: [2; 32],
+        program: [3; 32],
+        runtime: [4; 32],
+    };
+    let sample = |producer, sequence| {
+        let parent = Key::task(7, 2);
+        let mut f = Frame::new(
+            RUN,
+            producer,
+            sequence,
+            parent.child(producer, 0),
+            Kind::Evaluation,
+            Phase::Started,
+            25,
+        );
+        f.parent = Some(parent);
+        f
+    };
+
+    let window = Alignment::bracket(10_000_000, 99_000_000).unwrap();
+    assert!(Alignment::bracket(90, 10).is_none());
+    let mut records = Replay::new(RUN);
+    let a = Producer::worker(1, 101);
+    let b = Producer::worker(2, 202);
+    let mut first = sample(a, 1);
+    first.elapsed_ns = 4_000_000;
+    first.alignment = Some(window);
+    let mut next = first.clone();
+    next.sequence = 2;
+    next.elapsed_ns = 17_000_000;
+    next.phase = Phase::Completed;
+    let mut other = sample(b, 1);
+    other.elapsed_ns = 1;
+    other.alignment = Alignment::bracket(100_000_000, 150_000_000);
+    assert!(records.apply(next.clone()).unwrap());
+    assert!(records.has_gaps());
+    assert!(records.apply(other.clone()).unwrap());
+    assert!(!records.apply(other).unwrap());
+    assert!(records.apply(first.clone()).unwrap());
+    assert!(!records.has_gaps());
+    assert_eq!(records.after(a, 1).next(), Some(&next));
+    assert_eq!(records.cursor(a), 2);
+    assert_eq!(records.cursor(b), 1);
+    first.alignment = Some(Alignment {
+        lower_ns: 1,
+        upper_ns: 0,
+    });
+    assert!(first.line().is_err());
+    first.alignment = None;
+    first.reason = Some(Reason::Evaluation);
+    assert!(first.line().is_err());
+    first.phase = Phase::Failed;
+    assert!(first.line().is_ok());
+    first.launch_ns = Some(10);
+    assert!(first.line().is_err());
+}

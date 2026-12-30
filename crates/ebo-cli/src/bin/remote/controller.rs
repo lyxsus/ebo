@@ -88,13 +88,22 @@ impl Controller {
     }
 
     fn event(&self, id: Id, phase: Phase) {
+        self.outcome(id, phase, None);
+    }
+
+    fn outcome(&self, id: Id, phase: Phase, reason: Option<Reason>) {
         let parent = if self.entry == Entry::Plan {
             id.task
         } else {
             0
         };
-        self.trace
-            .record(id.key(), Some(Key::task(parent, 1)), Kind::Remote, phase);
+        self.trace.record_reason(
+            id.key(),
+            Some(Key::task(parent, 1)),
+            Kind::Remote,
+            phase,
+            reason,
+        );
     }
 
     fn issue(&self, peer: &Peer, id: Id, inputs: &[Json]) -> std::result::Result<Ticket, Reason> {
@@ -138,15 +147,29 @@ impl Controller {
             if self.cancelled() {
                 return Err(Reason::Cancelled);
             }
+            let sent = self.trace.now();
             let heartbeat = peer.channel.request(&Request::Poll { ticket });
             match heartbeat {
                 Ok(Response::Status {
                     ticket: echo,
                     state,
                     incomplete,
+                    launch_ns,
                     ..
                 }) if echo == ticket => {
                     failures = 0;
+                    if state.terminal() && self.trace.mode == Mode::Diagnostic {
+                        // Round trip of the terminal poll, not one-way network delay.
+                        let id = ticket.id;
+                        self.trace.interval(
+                            Key::task(MAX_TASKS + 768 + id.task, id.attempt),
+                            id.key(),
+                            Kind::Receipt,
+                            sent,
+                            true,
+                            launch_ns,
+                        );
+                    }
                     if incomplete {
                         self.trace.incomplete.store(true, Ordering::Relaxed)
                     }
@@ -170,7 +193,21 @@ impl Controller {
     }
 
     fn exchange(&self, peer: &Peer, id: Id, inputs: &[Json]) -> std::result::Result<Json, Reason> {
-        let ticket = self.issue(peer, id, inputs)?;
+        let dispatched = self.trace.now();
+        let admission = Key::task(MAX_TASKS + 512 + id.task, id.attempt);
+        let receipt = self.issue(peer, id, inputs);
+        if self.trace.mode == Mode::Diagnostic {
+            // Emit the queue boundary on the coordinator clock.
+            self.trace.interval(
+                admission,
+                id.key(),
+                Kind::Admission,
+                dispatched,
+                receipt.is_ok(),
+                None,
+            );
+        }
+        let ticket = receipt?;
         self.event(id, Phase::Waiting);
         let done = Arc::new(AtomicBool::new(false));
         let mut subscribed = false;
@@ -183,7 +220,7 @@ impl Controller {
             let drain = thread::Builder::new()
                 .name("ebo-remote-observer".into())
                 .spawn(move || {
-                    trace.collect(&channel, ticket, &complete);
+                    trace.collect(&channel, ticket, dispatched, &complete);
                     if complete.load(Ordering::Acquire) {
                         let _ = channel.request(&Request::Release { ticket });
                     }
@@ -213,6 +250,7 @@ impl Controller {
             }
         }
         if self.trace.incomplete.load(Ordering::Relaxed) {
+            self.trace.gap();
             eprintln!("warning: incomplete worker observation")
         }
     }
@@ -318,13 +356,14 @@ impl Placement for Controller {
                 }
                 Err(reason) => {
                     let retryable = matches!(reason, Reason::Lost | Reason::Capacity);
-                    self.event(
+                    self.outcome(
                         id,
                         if retryable {
                             Phase::Lost
                         } else {
                             Phase::Failed
                         },
+                        Some(reason),
                     );
                     if !retryable || retry == self.retries {
                         return Err(format!("remote {reason:?}"));

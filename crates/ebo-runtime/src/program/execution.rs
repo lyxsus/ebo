@@ -31,6 +31,13 @@ pub enum Kind {
     ShardRequest,
     ShardWorker,
     Remote,
+    Admission,
+    Receipt,
+    Reconstruction,
+    Compilation,
+    Verification,
+    Transfer,
+    Coverage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

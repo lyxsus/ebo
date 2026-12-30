@@ -110,20 +110,7 @@ pub enum Request {
     Release { ticket: Ticket },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    Evaluation,
-    Budget,
-    Lost,
-    Cancelled,
-    Incompatible,
-    Unauthorized,
-    Capacity,
-    Conflict,
-    Invalid,
-    Stale,
-}
+pub use ebo_runtime::program::execution::stream::Reason;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
@@ -159,6 +146,8 @@ pub enum Response {
     Status {
         ticket: Ticket,
         state: State,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        launch_ns: Option<u64>,
         last: usize,
         incomplete: bool,
     },

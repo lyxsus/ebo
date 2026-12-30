@@ -25,28 +25,110 @@ pub struct Input {
     pub worker: Producer,
 }
 
-fn compute(input: &Input, journal: Option<&Execution>) -> Result<Json> {
-    let artifact = &input.artifact;
-    let job = &input.assignment;
-    if job.identity.program != artifact.pin() || job.id.run != job.identity.run {
-        return Err("inconsistent job identity".into());
+use std::sync::Mutex;
+use std::time::Instant;
+
+struct Timeline<'a> {
+    input: &'a Input,
+    start: Instant,
+    sequence: Mutex<usize>,
+}
+
+impl Timeline<'_> {
+    fn now(&self) -> u64 {
+        self.start
+            .elapsed()
+            .as_nanos()
+            .try_into()
+            .unwrap_or(u64::MAX)
     }
-    job.id.check()?;
-    job.budget.check()?;
-    match artifact.entry {
-        Entry::Plan => Plan::compile("pinned.ebo", &artifact.source, &artifact.target)?
-            .evaluate_remote(job.id.task, job.args.clone(), journal),
-        Entry::Function if job.id.task == 1 => remote::call(
-            &artifact.source,
-            &artifact.target,
-            job.args.clone(),
-            journal,
-        ),
-        Entry::Function => Err("invalid function task".into()),
+
+    fn push(&self, mut frame: Frame) -> bool {
+        let mut sequence = self.sequence.lock().unwrap();
+        *sequence += 1;
+        frame.sequence = *sequence;
+        frame
+            .line()
+            .is_ok_and(|line| io::stderr().lock().write_all(&line).is_ok())
+    }
+
+    fn mark(&self, slot: usize, kind: Kind, phase: Phase, elapsed: u64) {
+        if self.input.assignment.mode != Mode::Diagnostic {
+            return;
+        }
+        let worker = self.input.worker;
+        let parent = self.input.assignment.id.key();
+        let mut frame = Frame::new(
+            self.input.assignment.identity,
+            worker,
+            1,
+            parent.child(worker, MAX_TASKS + slot),
+            kind,
+            phase,
+            elapsed,
+        );
+        frame.parent = Some(parent);
+        self.push(frame);
     }
 }
 
-fn execute(input: &Input, log: Option<&Execution>) -> State {
+fn measure<T>(
+    clock: Option<&Timeline>,
+    slot: usize,
+    kind: Kind,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if let Some(clock) = clock {
+        clock.mark(slot, kind, Phase::Started, clock.now())
+    }
+    let result = work();
+    if let Some(clock) = clock {
+        clock.mark(
+            slot,
+            kind,
+            if result.is_ok() {
+                Phase::Completed
+            } else {
+                Phase::Failed
+            },
+            clock.now(),
+        )
+    }
+    result
+}
+
+fn compute(input: &Input, journal: Option<&Execution>, clock: Option<&Timeline>) -> Result<Json> {
+    let artifact = &input.artifact;
+    let job = &input.assignment;
+    measure(clock, 0, Kind::Reconstruction, || {
+        if job.identity.program != artifact.pin() || job.id.run != job.identity.run {
+            return Err("inconsistent job identity".into());
+        }
+        job.id.check()?;
+        job.budget.check()?;
+        remote::validate_values(&job.args)
+    })?;
+    let value = match artifact.entry {
+        Entry::Plan => {
+            let plan = measure(clock, 1, Kind::Compilation, || {
+                Plan::compile("pinned.ebo", &artifact.source, &artifact.target)
+            })?;
+            plan.evaluate_remote(job.id.task, job.args.clone(), journal)?
+        }
+        Entry::Function if job.id.task == 1 => {
+            let program = measure(clock, 1, Kind::Compilation, || {
+                remote::link_function(&artifact.source)
+            })?;
+            remote::call_linked(&program, &artifact.target, job.args.clone(), journal)?
+        }
+        Entry::Function => return Err("invalid function task".into()),
+    };
+    measure(clock, 2, Kind::Verification, || {
+        remote::validate_values(std::slice::from_ref(&value))
+    })?;
+    Ok(value)
+}
+fn execute(input: &Input, log: Option<&Execution>, clock: Option<&Timeline>) -> State {
     let budget = input.assignment.budget;
     let allowance = Allowance {
         bytes: Some(budget.bytes),
@@ -60,7 +142,8 @@ fn execute(input: &Input, log: Option<&Execution>) -> State {
         let _ = io::stdin().read_exact(&mut signal);
         stop.cancel();
     });
-    let (result, exhausted) = memory::within(allowance, || scope.run(|| compute(input, log)));
+    let (result, exhausted) =
+        memory::within(allowance, || scope.run(|| compute(input, log, clock)));
     if exhausted.is_some() {
         return State::Failed {
             reason: Reason::Budget,
@@ -77,10 +160,10 @@ fn execute(input: &Input, log: Option<&Execution>) -> State {
     }
 }
 
-fn emit(input: &Input, log: &Execution, finished: &AtomicBool) {
+fn emit(input: &Input, log: &Execution, finished: &AtomicBool, clock: &Timeline, offset: u64) {
     let assignment = &input.assignment;
     let mut cursor = 0;
-    let mut sequence = 0;
+
     loop {
         let ending = finished.load(Ordering::Acquire);
         let batch = log.read(
@@ -101,10 +184,8 @@ fn emit(input: &Input, log: &Execution, finished: &AtomicBool) {
                 &event,
                 Some((input.worker, assignment.id.key())),
             );
-            sequence += 1;
-            frame.sequence = sequence;
-            let Ok(line) = frame.line() else { continue };
-            if io::stderr().lock().write_all(&line).is_err() {
+            frame.elapsed_ns = frame.elapsed_ns.saturating_add(offset);
+            if !clock.push(frame) {
                 return;
             }
         }
@@ -116,14 +197,19 @@ fn emit(input: &Input, log: &Execution, finished: &AtomicBool) {
 
 pub fn run() -> Result<()> {
     memory::configure(None)?;
+    let start = Instant::now();
     let input: Input = receive(io::stdin().lock())?;
-    let result = if input.assignment.mode == Mode::Off {
-        execute(&input, None)
-    } else {
+    let clock = (input.assignment.mode != Mode::Off).then(|| Timeline {
+        input: &input,
+        start,
+        sequence: Mutex::new(0),
+    });
+    let result = if let Some(clock) = clock.as_ref() {
+        let offset = clock.now();
         let log = Execution::with_lowered_calls(Some(input.assignment.identity));
         let finished = AtomicBool::new(false);
         thread::scope(|scope| {
-            scope.spawn(|| emit(&input, &log, &finished));
+            scope.spawn(|| emit(&input, &log, &finished, clock, offset));
             struct Finish<'a>(&'a AtomicBool);
             impl Drop for Finish<'_> {
                 fn drop(&mut self) {
@@ -131,8 +217,12 @@ pub fn run() -> Result<()> {
                 }
             }
             let _finish = Finish(&finished);
-            execute(&input, Some(&log))
+            execute(&input, Some(&log), Some(clock))
         })
+    } else {
+        execute(&input, None, None)
     };
-    send(io::stdout().lock(), &result)
+    measure(clock.as_ref(), 3, Kind::Transfer, || {
+        send(io::stdout().lock(), &result)
+    })
 }

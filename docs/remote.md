@@ -152,3 +152,32 @@ messages stay outside telemetry. Protect the events as operational metadata.
 them to a task snapshot and reports incomplete coverage. Both work offline
 without loading any program. Replay establishes internal consistency of
 supplied history. A file from an untrusted writer is not proof of execution.
+
+## Clocks, work and failures
+
+The coordinator records a bracket for each worker's local clock origin. The
+child cannot start before dispatch or after its first event is received.
+`alignment.lower_ns` and `alignment.upper_ns` are those bounds relative to
+the coordinator's monotonic clock. Without a useful bracket, compare only
+causal edges and producer-local durations. No synchronized wall clock or
+one-way transfer time is assumed.
+
+Diagnostic observation adds these local measurements.
+
+| Span | What the duration includes |
+| --- | --- |
+| Admission | Controller submit through the admission reply, including a repeated request if its acknowledgement was lost. |
+| Reconstruction | Worker-side artifact, identity, budget and argument checks. |
+| Compilation | Linking the pinned program or compiling its strict plan. |
+| Evaluation | Ordinary observed Ebo execution. Compiled instructions stay opaque. |
+| Verification | Worker-side result validation. The controller separately verifies the answer in its reference path. |
+| Transfer | Writing the worker result to the supervisor's private pipe. |
+| Receipt | Round trip of the final status request. Its optional `launch_ns` measures supervisor admission to child launch on the supervisor's clock. |
+
+An exact map count measures accepted elements of that map. An exact scheduled
+count measures checked definitions. Neither supplies a total for an enclosing
+invocation of unknown size. Estimated bounds are displayed only when supplied
+by a producer. There is no inferred percentage or ETA for unknown work.
+Missing pages, an incomplete worker journal or a failed final drain produce a
+coverage marker when the coordinator output remains available. Its count is
+unknown. Failure categories come from the protocol's closed enumeration.

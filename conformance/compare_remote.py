@@ -368,8 +368,65 @@ def permissions(binary, root, endpoint):
     print("TLS, roles, grants, identity, epoch, duplicate submit and cursor replay passed.")
 
 
+def timing(binary, root):
+    source = root / "map.ebo"
+    source.write_text("...std::prelude. pub double(xs) = map(x => x * 2, xs).")
+    artifact = program(source, "function", "double")
+    data = list(range(64))
+    with server(binary, root, artifact, 1) as (endpoint, _):
+        for mode in ("lifecycle", "progress", "diagnostic"):
+            answer, events = run(
+                binary, root, configuration(root, artifact, [endpoint], mode), "map-" + mode, [data]
+            )
+            assert answer == [2 * n for n in data]
+            maps = [e for e in events if e["kind"] == "native_map"]
+            assert maps[-1]["work"] == {
+                "certainty": "exact",
+                "unit": "map_items",
+                "accepted": 64,
+                "total": 64,
+            }
+            assert maps[-1]["phase"] == "completed"
+            assert sum(e["phase"] == "accepted" for e in events) == 1
+            partial = [e["work"]["accepted"] for e in maps if e["phase"] == "running"]
+            assert partial == ([] if mode == "lifecycle" else [8, 16, 24, 32, 40, 48, 56])
+            measured = {
+                "admission",
+                "receipt",
+                "reconstruction",
+                "compilation",
+                "verification",
+                "transfer",
+            }
+            stages = {e["kind"] for e in events if e["kind"] in measured}
+            assert stages == (measured if mode == "diagnostic" else set())
+            worker = [e for e in events if e["producer"]["worker_id"] == 1]
+            assert worker
+            window = worker[0]["alignment"]
+            assert window["lower_ns"] <= window["upper_ns"]
+            assert all(e["alignment"] == window for e in worker)
+            assert all("alignment" not in e for e in events if e["producer"]["worker_id"] is None)
+            for stage in stages:
+                spans = [e for e in events if e["kind"] == stage]
+                assert [e["phase"] for e in spans] == ["started", "completed"]
+                assert spans[-1]["elapsed_ns"] >= spans[0]["elapsed_ns"]
+                if stage == "receipt":
+                    assert spans[-1]["launch_ns"] >= 0
+            assert all(
+                e["work"]["certainty"] == "unknown" for e in events if e["kind"] == "evaluation"
+            )
+            invalid = dict(worker[0], alignment={"lower_ns": 700, "upper_ns": 1})
+            altered = root / "wrong-window.ndjson"
+            altered.write_text(json.dumps(invalid) + "\n")
+            assert_refused(binary, "replay", altered)
+    print(
+        "Measured supervisor launch, admission, reconstruction, compilation, verification, transfer and receipt. Exact map totals and unknown invocation totals preserved."
+    )
+
+
 def compare(binary, root):
     certs(root)
+    timing(binary, root)
     source = root / "private-marker.ebo"
     source.write_text(FUNCTION)
     artifact = program(source, "function", "walk")
