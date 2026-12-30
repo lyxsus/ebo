@@ -171,6 +171,7 @@ fn serial_diagnostic_wins_even_when_a_different_task_fails_first() {
         Policy::Cpu,
         &|_| {},
         BTreeMap::new(),
+        None,
     )
     .err()
     .unwrap();

@@ -4,6 +4,7 @@ pub mod dense;
 mod device;
 mod plan;
 mod rdf;
+pub mod remote;
 mod wire;
 
 use super::{Cached, Engine, encode, vm};
@@ -61,12 +62,18 @@ pub struct Plan {
 }
 
 struct Job<'a> {
+    index: usize,
     task: &'a Task,
     inputs: Vec<Arc<Wire>>,
     observation: Option<execution::Task>,
 }
 
-fn evaluate(p: &Program, job: Job<'_>, policy: Policy) -> Result<(Wire, device::Receipt), String> {
+fn evaluate(
+    p: &Program,
+    job: Job<'_>,
+    policy: Policy,
+    journal: Option<&Execution>,
+) -> Result<(Wire, device::Receipt), String> {
     let mut deny = |_: &str, _: &str| Err("parallel evaluation cannot read resources".into());
     let mut engine = Engine::new(p, &mut deny);
     engine.strict = true;
@@ -87,7 +94,11 @@ fn evaluate(p: &Program, job: Job<'_>, policy: Policy) -> Result<(Wire, device::
         engine.vm = Some(vm);
     }
     let id = locals[&job.task.name];
-    let value = engine.force(0, id).map_err(|e| e.to_string())?;
+    let value = match journal {
+        Some(log) => engine.observe_execution(log, |engine| engine.force(0, id)),
+        None => engine.force(0, id),
+    }
+    .map_err(|e| e.to_string())?;
     // A missing edge must never be silently repaired by demand evaluation.
     for &(_, dep) in engine.cache.keys() {
         let b = p.binding(dep);
@@ -118,6 +129,7 @@ fn execute(
     policy: Policy,
     before: Hook<'_>,
     mut observations: BTreeMap<&str, execution::Task>,
+    placement: Option<&dyn remote::Placement>,
 ) -> Result<(Vec<Event>, Json), String> {
     let epoch = Instant::now();
     let (tx, rx) = mpsc::channel::<Job<'_>>();
@@ -146,7 +158,21 @@ fn execute(
                                 let name = job.task.name.clone();
                                 let start_ns = epoch.elapsed().as_nanos();
                                 before(&name);
-                                let (result, receipt) = evaluate(&p, job, policy)?;
+                                let result = match placement {
+                                    Some(remote) => remote::checked_job(&p, job, worker, remote),
+                                    None => evaluate(&p, job, policy, None),
+                                };
+                                let (result, receipt) = match result {
+                                    Ok(pair) => pair,
+                                    Err(error) => {
+                                        if let Some(task) = observation {
+                                            let cancelled = placement.is_some_and(|p| p.cancelled());
+                                            let phase = if cancelled { Phase::Cancelled } else { Phase::Failed };
+                                            task.finish(phase, None, Work::Unknown);
+                                        }
+                                        return Err(error);
+                                    }
+                                };
                                 let event = Event {
                                     name,
                                     worker,
@@ -177,7 +203,10 @@ fn execute(
         let mut values = BTreeMap::<String, Arc<Wire>>::new();
         let mut trace = BTreeMap::new();
         while values.len() < tasks.len() {
-            for task in tasks {
+            for (index, task) in tasks.iter().enumerate() {
+                if placement.is_some_and(|p| p.cancelled()) {
+                    return Err("remote execution cancelled".into());
+                }
                 if submitted.len() - values.len() >= workers {
                     break;
                 }
@@ -193,6 +222,7 @@ fn execute(
                     span.queue();
                 }
                 jobs.send(Job {
+                    index: index + 1,
                     task,
                     inputs,
                     observation,
@@ -255,15 +285,31 @@ impl Plan {
         before: Hook<'_>,
         journal: Option<&Execution>,
     ) -> Result<Run<'_>, String> {
+        self.placed(workers, policy, before, journal, None)
+    }
+
+    fn placed(
+        &self,
+        workers: usize,
+        policy: Policy,
+        before: Hook<'_>,
+        journal: Option<&Execution>,
+        placement: Option<&dyn remote::Placement>,
+    ) -> Result<Run<'_>, String> {
         let mut root = journal
             .and_then(|journal| journal.task(Kind::Parallel, None, None, vec![], Work::Unknown));
         if let Some(root) = root.as_mut() {
             root.start(None);
         }
         let parent = root.as_ref().map(execution::Task::id);
-        let result = self.run_plan(workers, policy, before, journal.zip(parent));
+        let result = self.run_plan(workers, policy, before, journal.zip(parent), placement);
         if let Some(root) = root {
-            root.finish(execution::outcome(&result), None, Work::Unknown);
+            let phase = if placement.is_some_and(|p| p.cancelled()) {
+                Phase::Cancelled
+            } else {
+                execution::outcome(&result)
+            };
+            root.finish(phase, None, Work::Unknown);
         }
         result
     }
@@ -274,6 +320,7 @@ impl Plan {
         policy: Policy,
         before: Hook<'_>,
         observation: Option<(&Execution, usize)>,
+        placement: Option<&dyn remote::Placement>,
     ) -> Result<Run<'_>, String> {
         if !(1..=MAX_WORKERS).contains(&workers) {
             return Err("expected 1..8 workers".into());
@@ -317,7 +364,11 @@ impl Plan {
             policy,
             before,
             tasks,
+            placement,
         );
+        if placement.is_some_and(|p| p.cancelled()) {
+            return Err("remote execution cancelled".into());
+        }
         // Independent evaluation starts with an empty cache. Its diagnostic
         // wins over any competing worker failures regardless of finish order.
         let mut deny = |_: &str, _: &str| Err("reference cannot read resources".into());

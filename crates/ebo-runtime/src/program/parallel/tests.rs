@@ -164,6 +164,7 @@ fn shared_snapshot_axes_survive_transfer_but_two_calls_cannot_align() {
         Policy::Cpu,
         &|_| {},
         BTreeMap::new(),
+        None,
     )
     .err()
     .unwrap();
