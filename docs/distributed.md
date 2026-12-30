@@ -118,3 +118,61 @@ costs. It compares the winning assignment, recomputes the eligible decision,
 replays all within-batch permutations and checks restart at each of the four
 cuts of the three-receipt example. The tests also cover stale replies,
 revoked grants, changed content and failed or corrupt checkpoints.
+
+## Watch actual worker processes
+
+Use a new private file for each observation interval. Place `--observe` last.
+The regular JSON answer stays on stdout. Start a file follower while the
+command runs, or read each newline-terminated JSON object as it arrives.
+
+```sh
+bin=target/debug/ebo
+dir=$(mktemp -d)
+file=examples/compiler/distributed.ebo
+host=examples/compiler/workers.json
+"$bin" app cluster run "$file" deployment currentView "$host" "$dir/read" \
+  --pause-after 2 --observe "$dir/start.ndjson"
+"$bin" app cluster resume "$file" deployment currentView "$host" "$dir/read" \
+  --verify --observe "$dir/resume.ndjson"
+"$bin" app cluster resume "$file" deployment currentView "$host" "$dir/read" \
+  --verify --observe "$dir/replay.ndjson"
+"$bin" app cluster run "$file" deployment currentView "$host" "$dir/lost" \
+  --drop https://example.org/review/east --reverse --verify --observe "$dir/lost.ndjson"
+```
+
+`ebo/observation/1` records contain a per-interval identity, producer, sequence,
+logical key, phase and local elapsed time. A worker pulse travels on a
+separate pipe from its fragment, with the same 4 KiB frame limit. A start
+can be seen while the child still holds the result. It refers to its parent
+request by key. Receipt order can differ between pipes. Only the coordinator's
+verified `accepted` event advances work. Compare elapsed times within a
+producer. Use the parent and retry links to compare different producers.
+
+The reported read positions are one-based ordinals in one round. A split
+retry can have a new group key. Its `retry_of` links identify the lost work.
+The journal records no masks, field values, source text, grant paths, worker
+addresses or fragment payloads. An exact count belongs to its round. The
+enclosing invocation has unknown total work.
+
+A pause closes outstanding waits as `paused`. Resume rechecks the checkpoint
+under the current grant and starts a fresh observation interval. Historical
+receipts appear as `replayed`, with no fabricated worker activity. A second
+resume of a complete query sends no commands. The observer file alone cannot
+resume execution.
+
+The writer uses an independent 512-record queue. At most 32,768 frames or
+32 MiB are stored per interval. File errors and queue saturation cause a
+coverage warning. A partial last line, a sequence gap or a missing terminal
+leaves coverage incomplete. The runtime's `program::execution::stream::Replay`
+accepts duplicate and out-of-order frames, rejects conflicting records and
+advances a cursor only over a contiguous prefix per producer. A worker that
+dies before reporting a terminal may be lost even when its retry succeeds.
+Local shard processes only run the placed read projection.
+
+To check the worker stream at the CLI boundary, build the CLI and run the
+independent comparison from the repository root. The optional capture
+directory must be new. It retains only the synthetic event streams.
+
+```sh
+python3 -m conformance.compare_distributed_observed target/release/ebo --capture traces
+```

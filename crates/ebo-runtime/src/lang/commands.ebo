@@ -500,13 +500,13 @@ COMMANDS = [
     ),
     (
         path: "app cluster run",
-        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]",
+        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify] [--observe NEW_FILE]",
         about: "Run a plan on local workers",
         options: []
     ),
     (
         path: "app cluster resume",
-        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]",
+        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify] [--observe NEW_FILE]",
         about: "Continue a paused run",
         options: []
     ),

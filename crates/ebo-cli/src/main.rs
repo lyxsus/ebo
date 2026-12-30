@@ -21,6 +21,7 @@ mod model;
 mod modules;
 mod native;
 mod neural;
+mod observe;
 mod output;
 mod net;
 mod packages;

@@ -1075,6 +1075,7 @@ dependencies = [
  "ebo-runtime",
  "ebo-skill",
  "ebo-syntax",
+ "getrandom 0.4.4",
  "libc",
  "minijinja",
  "minijinja-contrib",
