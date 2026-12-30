@@ -81,6 +81,7 @@ pub(crate) use calls::builtin_signature;
 pub use checks::{CHECKS_PER_SITE, Omitted};
 pub(crate) use values::Near;
 pub use values::{Fields, Items, Map};
+pub mod execution;
 mod expr;
 mod facets;
 pub(crate) mod fast;
@@ -503,7 +504,14 @@ struct Lookups {
     sites: Sites,
 }
 
+struct ExecutionContext {
+    journal: execution::Execution,
+    parent: usize,
+    cached_work: rustc_hash::FxHashMap<(Instance, BindingId), usize>,
+}
+
 pub struct Engine<'p> {
+    execution: Option<Box<ExecutionContext>>,
     vm: Option<vm::Vm>,
     #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit: Option<native::jit::Cache>,
@@ -574,6 +582,7 @@ pub struct Engine<'p> {
 impl<'p> Engine<'p> {
     pub fn new(program: &'p Program, read: &'p mut Reader<'p>) -> Self {
         Self {
+            execution: None,
             program,
             read,
             vm: None,
@@ -718,6 +727,79 @@ impl<'p> Engine<'p> {
             value = self.member(&env, &root, value, part)?;
         }
         Ok(value)
+    }
+
+    /// Observe a regular run without enabling debugger mode or changing demand.
+    pub fn run_observed(
+        &mut self,
+        select: Option<&str>,
+        checked: bool,
+        journal: &execution::Execution,
+    ) -> Result<Report> {
+        self.observe_execution(journal, |engine| {
+            if checked {
+                engine.run_checked(select)
+            } else {
+                engine.run(select)
+            }
+        })
+    }
+
+    fn observe_execution<T>(
+        &mut self,
+        journal: &execution::Execution,
+        run: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        use execution::{Kind, Work};
+        let Some(mut root) = journal.task(Kind::Evaluation, None, None, vec![], Work::Unknown) else {
+            return run(self);
+        };
+        root.start(None);
+        let previous = self.execution.replace(Box::new(ExecutionContext {
+            journal: journal.clone(),
+            parent: root.id(),
+            cached_work: Default::default(),
+        }));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(self)));
+        self.execution = previous;
+        let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        root.finish_evaluation(&result);
+        result
+    }
+
+    fn execution_task(
+        &self,
+        kind: execution::Kind,
+        module: ModuleId,
+        node: &Node,
+    ) -> Option<execution::Task> {
+        let context = self.execution.as_ref()?;
+        let range = node.text_range();
+        context.journal.task(
+            kind,
+            Some(context.parent),
+            Some(execution::Occurrence {
+                module,
+                start: range.start().into(),
+                end: range.end().into(),
+            }),
+            vec![],
+            execution::Work::Unknown,
+        )
+    }
+
+    fn execute_task<T>(
+        &mut self,
+        mut task: execution::Task,
+        work: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        task.start(None);
+        let current = &mut self.execution.as_mut().unwrap().parent;
+        let previous = std::mem::replace(current, task.id());
+        let result = work(self);
+        self.execution.as_mut().unwrap().parent = previous;
+        task.finish_evaluation(&result);
+        result
     }
 
     /// Require every evaluated promise and explicit validation to succeed
@@ -947,7 +1029,17 @@ fn quoted(text: &str) -> String {
 /// Run one source-defined transformation with host-owned arguments. This
 /// entry point has no graph loader, network resolver or neural grants.
 pub fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
-    call_within(stack::FIXED, program, None, name, values)
+    call_within(stack::FIXED, program, None, name, values, None)
+}
+
+/// Invoke an ordinary source-defined function while a host reads its journal.
+pub fn offline_call_observed(
+    program: &Program,
+    name: &str,
+    values: Vec<Value>,
+    journal: &execution::Execution,
+) -> Result<Value> {
+    call_within(stack::FIXED, program, None, name, values, Some(journal))
 }
 
 /// `offline_call` with room for programs that ship with Ebo and bound their
@@ -958,26 +1050,34 @@ fn call_within(
     pool: Option<Rc<fast::Pool>>,
     name: &str,
     values: Vec<Value>,
+    journal: Option<&execution::Execution>,
 ) -> Result<Value> {
     let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
     let mut engine = Engine::new(program, &mut deny);
-    let env = Env::default();
-    engine.strict = true;
-    engine.unmeasured = unmeasured;
-    if !pool.as_ref().is_some_and(|p| p.checked.get()) {
-        engine.preflight(&env)?;
-    }
-    if let Some(pool) = pool {
-        pool.checked.set(true);
-        engine.pool = Some(pool);
-    }
-    let target = engine.select(name)?;
-    let site = program.module(0).parse.root();
-    let args = calls::Args {
-        positional: vec![site.clone(); values.len()],
-        named: BTreeMap::new(),
+    let run = |engine: &mut Engine<'_>| {
+        let env = Env::default();
+        engine.strict = true;
+        engine.unmeasured = unmeasured;
+        if !pool.as_ref().is_some_and(|p| p.checked.get()) {
+            engine.preflight(&env)?;
+        }
+        if let Some(pool) = pool {
+            pool.checked.set(true);
+            engine.pool = Some(pool);
+        }
+        let target = engine.select(name)?;
+        let site = program.module(0).parse.root();
+        let args = calls::Args {
+            positional: vec![site.clone(); values.len()],
+            named: BTreeMap::new(),
+        };
+        engine.invoke(&env, &site, target, &args, Some(values))
     };
-    engine.invoke(&env, &site, target, &args, Some(values))
+    if let Some(journal) = journal {
+        engine.observe_execution(journal, run)
+    } else {
+        run(&mut engine)
+    }
 }
 
 /// One exported function of a prepared program.

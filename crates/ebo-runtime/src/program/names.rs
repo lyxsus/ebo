@@ -11,6 +11,32 @@ use std::{
 
 impl Engine<'_> {
     pub(super) fn force(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
+        if self.execution.is_some() {
+            use super::execution::{Kind, Phase, Work};
+            let binding = self.program.binding(id);
+            let key = (instance, id);
+            if let Some(mut task) = self.execution_task(Kind::Binding, binding.owner, &binding.statement) {
+                if self.cache.contains_key(&key) {
+                    if let Some(&physical) = self.execution.as_ref().unwrap().cached_work.get(&key) {
+                        task.reuse(physical);
+                    }
+                    let result = self.force_inner(instance, id);
+                    let phase = if result.is_ok() { Phase::Reused } else { Phase::Failed };
+                    task.finish(phase, None, Work::Unknown);
+                    return result;
+                }
+                let physical = task.id();
+                let result = self.execute_task(task, |engine| engine.force_inner(instance, id));
+                if result.is_ok() && self.cache.contains_key(&key) {
+                    self.execution.as_mut().unwrap().cached_work.insert(key, physical);
+                }
+                return result;
+            }
+        }
+        self.force_inner(instance, id)
+    }
+
+    fn force_inner(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
         let key = (instance, id);
         if let Some(entry) = self.cache.get(&key) {
             self.evidence.include(&entry.evidence, self.strict)?;

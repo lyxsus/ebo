@@ -34,7 +34,7 @@ fn diamond_keeps_one_shared_node_and_the_two_workers_reach_a_barrier() {
                     .unwrap();
                 assert!(!timeout.timed_out());
             }
-        })
+        }, None)
         .unwrap();
     assert_eq!(run.value, 1808);
     let [shared, left, right, result] = &run.trace[..] else {
@@ -163,6 +163,7 @@ fn shared_snapshot_axes_survive_transfer_but_two_calls_cannot_align() {
         3,
         Policy::Cpu,
         &|_| {},
+        BTreeMap::new(),
     )
     .err()
     .unwrap();
@@ -204,3 +205,66 @@ fn no_graph_acquisition_spreads_or_proof_transport() {
 }
 
 mod portable;
+
+#[test]
+fn observed_workers_start_before_barrier_release_and_keep_the_plan_edges() {
+    let source = "shared = 42. left = shared + 2. right = shared * shared. result = left + right.";
+    let journal = Execution::new();
+    let subscriber = journal.clone();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let worker = thread::spawn(move || {
+        plan(source)
+            .checked(
+                2,
+                Policy::Cpu,
+                &|name| {
+                    if matches!(name, "left" | "right") {
+                        released.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+                    }
+                },
+                Some(&journal),
+            )
+            .unwrap()
+            .value
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut cursor = 0;
+    let mut lanes = BTreeSet::new();
+    while lanes.len() < 2 && Instant::now() < deadline {
+        let batch = subscriber.read(cursor, deadline.saturating_duration_since(Instant::now()));
+        for event in batch.events {
+            cursor = event.sequence;
+            if event.phase == Phase::Started && matches!(event.task, 2 | 3) {
+                lanes.insert(event.worker.unwrap());
+            }
+        }
+        assert!(!batch.closed);
+    }
+    assert_eq!(lanes.len(), 2);
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    assert_eq!(worker.join().unwrap(), 1808);
+
+    let snapshot = subscriber.snapshot();
+    assert!(snapshot.tasks[&1].dependencies.is_empty());
+    assert_eq!(snapshot.tasks[&2].dependencies, [1]);
+    assert_eq!(snapshot.tasks[&3].dependencies, [1]);
+    assert_eq!(snapshot.tasks[&4].dependencies, [2, 3]);
+    assert_eq!(snapshot.tasks[&4].work, Work::Exact { unit: WorkUnit::ScheduledTasks, accepted: 4, total: 4 });
+    assert_eq!(snapshot.tasks[&5].kind, Kind::Reference);
+    assert_eq!(snapshot.tasks[&5].phase, Phase::Completed);
+}
+
+#[test]
+fn observed_parallel_failure_keeps_dependents_unfinished() {
+    let p = plan("bad = 1 / 0. result = bad + 2.");
+    let journal = Execution::new();
+    let expected = p.run(2, Policy::Cpu).err().unwrap();
+    assert_eq!(p.run_observed(2, Policy::Cpu, &journal).err().unwrap(), expected);
+    let snapshot = journal.snapshot();
+    assert_eq!(snapshot.tasks[&0].phase, Phase::Failed);
+    assert_eq!(snapshot.tasks[&1].phase, Phase::Failed);
+    assert_eq!(snapshot.tasks[&2].phase, Phase::Skipped);
+    assert_eq!(snapshot.tasks[&3].phase, Phase::Failed);
+}

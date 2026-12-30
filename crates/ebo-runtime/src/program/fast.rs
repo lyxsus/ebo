@@ -4166,6 +4166,7 @@ impl Shipped {
             Some(self.shared.clone()),
             name,
             values,
+            None,
         )
     }
 
@@ -4191,7 +4192,7 @@ impl Shipped {
     /// The evaluator's answer, to compare with.
     #[cfg(test)]
     pub fn reference(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        super::call_within(stack::TRUSTED, self.program(), None, name, values)
+        super::call_within(stack::TRUSTED, self.program(), None, name, values, None)
     }
 }
 
