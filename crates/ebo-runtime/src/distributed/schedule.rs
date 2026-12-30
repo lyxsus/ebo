@@ -114,7 +114,7 @@ impl Observation {
         }))
     }
 
-    fn dispatch(&mut self, command: &Command, work: Work) {
+    fn dispatch(&mut self, command: &Command, batch: usize, answered: usize) {
         let mut retry_of = Vec::new();
         for (bit, lost) in self.lost.iter().enumerate() {
             if command.mask & (1 << bit) != 0
@@ -128,10 +128,14 @@ impl Observation {
             round: command.round,
             site: command.site,
             attempt: command.attempt,
+            reads: super::bits(batch)
+                .enumerate()
+                .filter_map(|(i, bit)| (command.mask & bit != 0).then_some(i + 1))
+                .collect(),
             retry_of,
             replayed: self.replaying,
         };
-        if let Some(mut task) = self.root.child(Kind::ShardRequest, detail, work) {
+        if let Some(mut task) = self.root.child(Kind::ShardRequest, detail, round_work(batch, answered)) {
             task.wait_for_reply();
             self.waiting.insert(command.site, task);
         }
@@ -275,7 +279,7 @@ impl Deployment {
             // verified prefix belongs to the historical replay.
             if let Some(batch) = &job.current {
                 for command in &job.pending {
-                    observer.dispatch(command, round_work(batch.batch, job.answered));
+                    observer.dispatch(command, batch.batch, job.answered);
                 }
             }
         }
@@ -371,6 +375,20 @@ impl Coordinator<'_> {
         })
     }
 
+    /// End this observation interval at a durable checkpoint. Retire
+    /// outstanding waits without labelling them as confirmed cancellations.
+    /// The caller is responsible for ending the worker processes.
+    pub fn pause_observation(&mut self) {
+        if let Some(mut observer) = self.observation.take() {
+            let progress = self.current.as_ref()
+                .map_or(Work::Unknown, |batch| round_work(batch.batch, self.answered));
+            for task in std::mem::take(&mut observer.waiting).into_values() {
+                task.finish(Phase::Paused, None, progress);
+            }
+            observer.close(Phase::Paused);
+        }
+    }
+
     /// Cancel at the coordinator boundary. Outstanding replies lose their
     /// authority. A retained checkpoint may be resumed in a separate run.
     pub fn cancel(&mut self) {
@@ -459,7 +477,7 @@ impl Coordinator<'_> {
             && !observer.replaying
         {
             for command in &self.pending {
-                observer.dispatch(command, round_work(req.batch, self.answered));
+                observer.dispatch(command, req.batch, self.answered);
             }
         }
         Ok(Dispatch::Send(self.pending.clone()))
@@ -490,7 +508,7 @@ impl Coordinator<'_> {
             && observer.replaying
             && let Some(batch) = &self.current
         {
-            observer.dispatch(req, round_work(batch.batch, self.answered));
+            observer.dispatch(req, batch.batch, self.answered);
         }
         if let Event::Received { reply } = &event {
             self.answered |= req.mask;

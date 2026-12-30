@@ -366,3 +366,91 @@ fn partial_replay_keeps_pending_replies_live() {
     assert_eq!(journal.snapshot().tasks[&waiting.task].phase, Phase::Accepted);
     assert_eq!(restored.answer(), Some(&plan.query().reference(&view).unwrap()));
 }
+
+#[test]
+fn stream_retries_keep_read_identity_and_replay_is_idempotent() {
+    use ebo_runtime::program::execution::{
+        Detail, Execution, Phase, RunIdentity,
+        stream::{Frame, Producer, Replay, Shards},
+    };
+    use std::time::Duration;
+
+    let (plan, view, grant) = fixture();
+    for dropped in 0..2 {
+        let id = RunIdentity {
+            run: [1; 16],
+            input: [2; 32],
+            program: [3; 32],
+            runtime: [4; 32],
+        };
+        let journal = Execution::pinned(id);
+        let mut job = plan.start_observed(&view, &grant, &journal).unwrap();
+        let mut first = true;
+        while let Dispatch::Send(commands) = job.dispatch().unwrap() {
+            for (index, request) in commands.into_iter().enumerate() {
+                if first && index == dropped {
+                    job.record(Event::Lost { request }).unwrap();
+                } else {
+                    let reply = job.shard(request.site).unwrap().respond(&request).unwrap();
+                    job.record(Event::Received { reply }).unwrap();
+                }
+            }
+            first = false;
+        }
+        assert_eq!(job.answer(), Some(&plan.query().reference(&view).unwrap()));
+        let mut projector = Shards::default();
+        let batch = journal.read(0, Duration::ZERO);
+        let frames: Vec<_> = batch
+            .events
+            .iter()
+            .map(|event| {
+                let frame = projector.project(id, event);
+                Frame::parse(&frame.line().unwrap()).unwrap()
+            })
+            .collect();
+        let mut replay = Replay::new(id);
+        for event in frames.iter().rev() {
+            assert!(replay.apply(event.clone()).unwrap());
+            assert!(!replay.apply(event.clone()).unwrap());
+        }
+        assert_eq!(replay.cursor(Producer::COORDINATOR), frames.len());
+        let lost = frames.iter().find(|f| f.phase == Phase::Lost).unwrap();
+        let reads = |frame: &Frame| match frame.detail.as_deref().unwrap() {
+            Detail::Shard { reads, .. } => reads.clone(),
+            _ => panic!("wrong task kind"),
+        };
+        let mut covered = Vec::new();
+        for retry in replay.snapshot().filter(|f| !f.retry_of.is_empty()) {
+            assert_eq!(retry.retry_of, [lost.key]);
+            assert!(retry.key.attempt_id > lost.key.attempt_id);
+            assert_eq!(retry.phase, Phase::Accepted);
+            if reads(retry) == reads(lost) {
+                assert_eq!(retry.key.task_id, lost.key.task_id);
+            }
+            covered.extend(reads(retry));
+        }
+        covered.sort_unstable();
+        assert_eq!(covered, reads(lost));
+    }
+}
+
+#[test]
+fn observation_can_pause_without_cancelling_logical_work() {
+    use ebo_runtime::program::execution::{Execution, Phase};
+    let (plan, view, grant) = fixture();
+    let log = Execution::new();
+    let mut job = plan.start_observed(&view, &grant, &log).unwrap();
+    let Dispatch::Send(commands) = job.dispatch().unwrap() else {
+        panic!()
+    };
+    let saved = job.checkpoint().clone();
+    job.pause_observation();
+    assert!(
+        log.snapshot()
+            .tasks
+            .values()
+            .all(|e| e.phase == Phase::Paused)
+    );
+    assert_eq!(job.checkpoint(), &saved);
+    assert_eq!(job.dispatch().unwrap(), Dispatch::Send(commands));
+}

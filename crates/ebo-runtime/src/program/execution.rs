@@ -1,6 +1,8 @@
 //! Bounded lifecycle observation. One journal belongs to one execution.
 //! Consumers read copies and never hold a lock during I/O or callbacks.
-use serde::Serialize;
+pub mod stream;
+
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Condvar, Mutex},
@@ -9,7 +11,7 @@ use std::{
 
 pub const MAX_TASKS: usize = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Evaluation,
@@ -27,9 +29,10 @@ pub enum Kind {
     Acknowledgement,
     Distributed,
     ShardRequest,
+    ShardWorker,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Discovered,
@@ -49,6 +52,7 @@ pub enum Phase {
     Published,
     Accepted,
     Replayed,
+    Paused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -70,7 +74,7 @@ pub enum Work {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkUnit {
     ScheduledTasks,
@@ -80,7 +84,8 @@ pub enum WorkUnit {
 }
 
 /// Module index and UTF-8 byte offsets in the linked program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Occurrence {
     pub module: usize,
     pub start: u32,
@@ -89,8 +94,8 @@ pub struct Occurrence {
 
 /// Coordinates are local to the observed owner. A retry can split a lost
 /// command across sites, or combine parts of several lost commands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "scope", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Detail {
     Reactive {
         revision: u64,
@@ -101,6 +106,8 @@ pub enum Detail {
         round: usize,
         attempt: usize,
         site: usize,
+        /// One-based positions in the round, without exposing projection masks.
+        reads: Vec<usize>,
         retry_of: Vec<usize>,
         replayed: bool,
     },
@@ -134,7 +141,8 @@ pub struct Execution(Arc<Shared>);
 
 /// Opaque host-assigned identities. Use redacted revision identifiers under
 /// the host's permission policy. The journal does not inspect input data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunIdentity {
     pub run: [u8; 16],
     pub program: [u8; 32],
