@@ -208,3 +208,161 @@ fn admission_and_budget_diagnostics_are_distinct() {
             .contains("capacity")
     );
 }
+
+#[test]
+fn observed_loss_replay_and_reordered_receipts_preserve_the_oracle() {
+    use ebo_runtime::program::execution::{Detail, Execution, Kind, Phase, Snapshot, Work, WorkUnit};
+    use std::time::Duration;
+
+    let (plan, view, grant) = fixture();
+    for world in 0..8 {
+        let source = plan.query().counterfactual(&view, world).unwrap();
+        let oracle = plan.query().reference(&source).unwrap();
+        for reverse in [true, false] {
+            let first = Execution::new();
+            let mut job = plan.start_observed(&source, &grant, &first).unwrap();
+            let Dispatch::Send(mut commands) = job.dispatch().unwrap() else { panic!() };
+            if reverse {
+                commands.reverse();
+            }
+            let pending = first.snapshot();
+            assert_eq!(pending.tasks.values().filter(|t| t.phase == Phase::Waiting).count(), 2);
+            job.dispatch().unwrap();
+            assert_eq!(pending, first.snapshot());
+            let lost = commands.pop().unwrap();
+            let stale = job.shard(lost.site).unwrap().respond(&lost).unwrap();
+            let loss = Event::Lost { request: lost.clone() };
+            assert!(job.record(loss.clone()).unwrap());
+            let prefix = first.snapshot();
+            assert!(!job.record(loss).unwrap());
+            assert!(job.record(Event::Received { reply: stale.clone() }).is_err());
+            assert_eq!(first.snapshot(), prefix);
+            let other = commands.pop().unwrap();
+            let reply = job.shard(other.site).unwrap().respond(&other).unwrap();
+            let mut tampered = reply.clone();
+            tampered.values ^= 1;
+            assert!(job.record(Event::Received { reply: tampered }).is_err());
+            assert_eq!(first.snapshot(), prefix);
+            job.record(Event::Received { reply }).unwrap();
+            let checkpoint = job.checkpoint().clone();
+            let cost = job.cost();
+            drop(job);
+            assert_eq!(first.snapshot().tasks[&0].phase, Phase::Cancelled);
+
+            let journal = Execution::new();
+            let mut restored = plan.resume_observed(&source, &grant, &checkpoint, &journal).unwrap();
+            assert_eq!(restored.checkpoint(), &checkpoint);
+            assert_eq!(restored.cost(), cost);
+            let prefix = journal.snapshot();
+            let failed = prefix.tasks.values().find(|t| t.phase == Phase::Lost).unwrap();
+            assert_eq!(prefix.tasks.values().filter(|t| t.phase == Phase::Replayed).count(), 1);
+            let Dispatch::Send(retries) = restored.dispatch().unwrap() else { panic!() };
+            let waiting = journal.snapshot();
+            assert!(restored.record(Event::Received { reply: stale }).is_err());
+            assert_eq!(waiting, journal.snapshot());
+            for task in waiting.tasks.values().filter(|t| t.phase == Phase::Waiting) {
+                let Some(Detail::Shard { retry_of, site, attempt, replayed, .. }) =
+                    task.detail.as_deref() else { panic!() };
+                assert_eq!(retry_of, &[failed.task]);
+                assert_ne!(*site, lost.site);
+                assert_eq!(*attempt, 2);
+                assert!(!replayed);
+            }
+            for req in retries.into_iter().rev() {
+                let reply = restored.shard(req.site).unwrap().respond(&req).unwrap();
+                let event = Event::Received { reply };
+                assert!(restored.record(event.clone()).unwrap());
+                assert!(!restored.record(event).unwrap());
+            }
+            let Dispatch::Done(result) = restored.dispatch().unwrap() else { panic!() };
+            assert_eq!(result["answer"], json!(oracle));
+            let batch = journal.read(0, Duration::ZERO);
+            assert!(batch.closed);
+            let mut projection = Snapshot::default();
+            projection.apply(batch.events.iter().rev().cloned());
+            projection.apply(batch.events.iter().cloned());
+            assert_eq!(projection, journal.snapshot());
+            assert_eq!(projection.tasks[&0].phase, Phase::Completed);
+            let accepted: Vec<_> = batch.events.iter()
+                .filter(|e| e.kind == Kind::ShardRequest && matches!(e.phase, Phase::Accepted | Phase::Replayed))
+                .map(|e| match e.work {
+                    Work::Exact { unit: WorkUnit::RoundReads, accepted, total: 3 } => accepted,
+                    _ => panic!("wrong round denominator"),
+                }).collect();
+            assert!(accepted.windows(2).all(|w| w[0] < w[1]));
+            assert_eq!(accepted.last(), Some(&3));
+            let wire = serde_json::to_string(&batch.events).unwrap();
+            for secret in ["urn:k:", "deployment", "values", "mask", "command"] {
+                assert!(!wire.contains(secret));
+            }
+        }
+    }
+}
+
+#[test]
+fn observed_cancel_revokes_pending_shards_and_recovery_rechecks_grants() {
+    use ebo_runtime::program::execution::{Execution, Phase};
+
+    let (plan, view, grant) = fixture();
+    let journal = Execution::new();
+    let mut job = plan.start_observed(&view, &grant, &journal).unwrap();
+    let Dispatch::Send(requests) = job.dispatch().unwrap() else { panic!() };
+    let req = &requests[0];
+    let reply = job.shard(req.site).unwrap().respond(req).unwrap();
+    job.cancel();
+    job.cancel();
+    assert!(job.shard(req.site).is_err());
+    assert!(job.record(Event::Received { reply }).is_err());
+    let Dispatch::Done(result) = job.dispatch().unwrap() else { panic!() };
+    assert_eq!(result["status"], "cancelled");
+    assert_eq!(job.cost(), 0);
+    assert!(journal.snapshot().tasks.values().all(|t| t.phase == Phase::Cancelled));
+    let denied = Execution::new();
+    assert!(plan.resume_observed(&view, &Grant::default(), job.checkpoint(), &denied).is_err());
+    assert_eq!(denied.snapshot().tasks[&0].phase, Phase::Failed);
+}
+
+#[test]
+fn unavailable_routes_finish_as_fallback_or_residual_without_fake_completion() {
+    use ebo_runtime::program::execution::{Execution, Phase};
+    let (plan, view, mut grant) = fixture();
+    for allow in [false, true] {
+        grant.allow_reference = allow;
+        let journal = Execution::new();
+        let mut job = plan.start_observed(&view, &grant, &journal).unwrap();
+        while let Dispatch::Send(requests) = job.dispatch().unwrap() {
+            for request in requests {
+                job.record(Event::Lost { request }).unwrap();
+            }
+        }
+        let snapshot = journal.snapshot();
+        assert_eq!(snapshot.tasks[&0].phase, if allow { Phase::Fallback } else { Phase::Residual });
+        assert!(snapshot.tasks.values().skip(1).all(|task| task.phase == Phase::Lost));
+        assert_eq!(job.answer().is_some(), allow);
+    }
+}
+
+#[test]
+fn partial_replay_keeps_pending_replies_live() {
+    use ebo_runtime::program::execution::{Detail, Execution, Phase};
+
+    let (plan, view, grant) = fixture();
+    let mut job = plan.start(&view, &grant).unwrap();
+    let Dispatch::Send(requests) = job.dispatch().unwrap() else { panic!() };
+    let req = &requests[0];
+    let reply = job.shard(req.site).unwrap().respond(req).unwrap();
+    job.record(Event::Received { reply }).unwrap();
+    let journal = Execution::new();
+    let mut restored = plan.resume_observed(&view, &grant, job.checkpoint(), &journal).unwrap();
+    let state = journal.snapshot();
+    let waiting = state.tasks.values().find(|t| t.phase == Phase::Waiting).unwrap();
+    assert!(matches!(waiting.detail.as_deref(), Some(Detail::Shard { replayed: false, .. })));
+    let prior = state.tasks.values().find(|t| t.phase == Phase::Replayed).unwrap();
+    assert!(matches!(prior.detail.as_deref(), Some(Detail::Shard { replayed: true, .. })));
+    let req = &requests[1];
+    let reply = restored.shard(req.site).unwrap().respond(req).unwrap();
+    restored.record(Event::Received { reply }).unwrap();
+    assert!(matches!(restored.dispatch().unwrap(), Dispatch::Done(_)));
+    assert_eq!(journal.snapshot().tasks[&waiting.task].phase, Phase::Accepted);
+    assert_eq!(restored.answer(), Some(&plan.query().reference(&view).unwrap()));
+}

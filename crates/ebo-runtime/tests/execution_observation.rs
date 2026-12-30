@@ -207,6 +207,7 @@ fn observed_run_preserves_the_existing_read_cancellation_boundary() {
     let outcome = journal.read(0, Duration::ZERO);
     assert!(outcome.closed);
     assert_eq!(outcome.events.last().unwrap().error_code, Some("M009"));
+    assert_eq!(outcome.events.last().unwrap().phase, Phase::Cancelled);
 }
 
 #[test]
@@ -282,4 +283,69 @@ fn measure_dense_lifecycle_overhead() {
         }
     }
     println!("dense_side={SIDE} runs=10 off_ns={off:?} on_ns={on:?}");
+}
+
+#[test]
+fn native_map_reports_only_validated_items_and_bounds_progress() {
+    use ebo_runtime::program::execution::WorkUnit;
+    let program = link("...std::prelude. pub twice(xs) = map(x => x * 2, xs).");
+    for count in [0usize, 1, 129, 1024] {
+        let input = Value::List((0..count).map(|n| Value::Integer(n as i64)).collect());
+        let journal = Execution::new();
+        let result = offline_call_observed(&program, "twice", vec![input], &journal).unwrap();
+        let expected: Vec<_> = (0..count).map(|n| 2 * n).collect();
+        assert_eq!(encode(result).unwrap(), serde_json::json!(expected));
+        let batch = journal.read(0, Duration::ZERO);
+        assert!(batch.closed);
+        let events: Vec<_> = batch.events.iter().filter(|e| e.kind == Kind::NativeMap).collect();
+        assert!(events.len() <= 10);
+        let terminal = events.last().unwrap();
+        assert_eq!(terminal.phase, Phase::Completed);
+        assert_eq!(terminal.work, Work::Exact {
+            unit: WorkUnit::MapItems, accepted: count, total: count,
+        });
+        if count >= 129 {
+            assert!(events.iter().any(|event| event.phase == Phase::Running));
+        }
+    }
+}
+
+#[test]
+fn prepared_read_cancellation_is_terminal_and_does_not_poison_the_cache() {
+    use ebo_runtime::{
+        memory::{Cancelled, read_scope},
+        program::vm::Prepared,
+    };
+    let program = link("...std::prelude. pub walk(n) = if(n == 0, 42, walk(n - 1)).");
+    let mut prepared = Prepared::new(&program);
+    prepared.call("walk", vec![Value::Integer(3)]).unwrap();
+    let journal = Execution::new();
+    let (scope, signal) = read_scope();
+    let disposition = scope.run(|| {
+        assert!(signal.cancel());
+        let error = prepared.call_observed("walk", vec![Value::Integer(10000)], &journal)
+            .err().unwrap();
+        assert_eq!(error.code, "M009");
+    });
+    assert_eq!(disposition, Err(Cancelled::Evaluator));
+    let batch = journal.read(0, Duration::ZERO);
+    assert!(batch.closed);
+    assert_eq!(batch.events.last().unwrap().phase, Phase::Cancelled);
+    let (answer, _) = prepared.call("walk", vec![Value::Integer(3)]).unwrap();
+    assert_eq!(encode(answer).unwrap(), 42);
+}
+
+#[test]
+fn failed_map_retains_partial_count_without_recording_inputs() {
+    use ebo_runtime::program::execution::WorkUnit;
+    let program = link("...std::prelude. pub invert(xs) = map(x => 1 / x, xs).");
+    let input = Value::List([1, 2, 0, 4].into_iter().map(Value::Integer).collect());
+    let expected = offline_call(&program, "invert", vec![input.clone()]).err().unwrap();
+    let journal = Execution::new();
+    let actual = offline_call_observed(&program, "invert", vec![input], &journal).err().unwrap();
+    assert_eq!(actual.to_string(), expected.to_string());
+    let state = journal.snapshot();
+    let map = state.tasks.values().find(|e| e.kind == Kind::NativeMap).unwrap();
+    assert_eq!(map.phase, Phase::Failed);
+    assert_eq!(map.work, Work::Exact { unit: WorkUnit::MapItems, accepted: 2, total: 4 });
 }

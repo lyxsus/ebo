@@ -198,3 +198,115 @@ fn same_revision_cannot_cross_owners_cancellation_or_restart() {
     restarted.cancel();
     assert!(matches!(restarted.acknowledge(&fresh), Err(Error::Closed)));
 }
+
+#[test]
+fn observed_attempts_distinguish_staging_publication_and_acknowledgement() {
+    use ebo_runtime::program::execution::{Detail, Execution, Kind, Phase, Snapshot, Work, WorkUnit};
+    use std::time::Duration;
+
+    let p = program();
+    let mut reader = deny;
+    let mut owner = Process::open_acknowledged(&p, "job", &mut reader).unwrap();
+    let journal = Execution::new();
+    assert!(owner.observe(&journal));
+    let Progress::Pending(edit) = owner.begin(0, FIRST, "").unwrap().step().unwrap() else {
+        panic!()
+    };
+    let live = journal.snapshot();
+    assert!(live.tasks.values().any(|e| e.kind == Kind::Stage && e.work == Work::Exact {
+        unit: WorkUnit::Stages, accepted: 1, total: 2,
+    }));
+    assert!(!live.tasks.values().any(|e| e.kind == Kind::Publication));
+    drop(edit);
+    assert!(owner.apply(0, &FIRST.replace("urn:hit", "urn:bad"), "").is_err());
+    assert_eq!(owner.revision(), 0);
+    assert_eq!(owner.apply(0, FIRST, "").unwrap(), Some(json!("urn:hit")));
+    let (id, _) = owner.pending_delivery().unwrap();
+    assert_eq!(owner.acknowledge(&id).unwrap(), Receipt::Accepted(1));
+    let after_ack = journal.snapshot();
+    assert_eq!(owner.acknowledge(&id).unwrap(), Receipt::Duplicate(1));
+    assert_eq!(journal.snapshot(), after_ack);
+    assert_eq!(owner.apply(1, IDLE, "").unwrap(), None);
+    owner.cancel();
+    let batch = journal.read(0, Duration::ZERO);
+    assert!(batch.closed);
+    let mut state = Snapshot::default();
+    state.apply(batch.events.iter().rev().cloned());
+    assert_eq!(state, journal.snapshot());
+    assert_eq!(state.tasks[&0].phase, Phase::Cancelled);
+    let edits: Vec<_> = state.tasks.values().filter(|e| e.kind == Kind::Edit)
+        .map(|e| match e.detail.as_deref() {
+            Some(Detail::Reactive { revision, attempt, .. }) => (*revision, *attempt, e.phase),
+            _ => panic!(),
+        }).collect();
+    assert_eq!(edits, [
+        (1, 1, Phase::Cancelled), (1, 2, Phase::Failed),
+        (1, 3, Phase::Accepted), (2, 1, Phase::Completed),
+    ]);
+    assert_eq!(state.tasks.values().filter(|e| e.phase == Phase::Published).count(), 2);
+    assert_eq!(state.tasks.values().filter(|e| e.kind == Kind::Acknowledgement).count(), 1);
+    let wire = serde_json::to_string(&batch.events).unwrap();
+    assert!(!wire.contains("urn:"));
+    assert!(!wire.contains("bad receipt"));
+}
+
+#[test]
+fn stopped_callback_never_publishes_and_can_retry_the_same_revision() {
+    use ebo_runtime::{
+        memory::{Cancelled, read_scope},
+        program::execution::{Execution, Kind, Phase},
+    };
+
+    let p = program();
+    let mut reader = deny;
+    let (mut owner, _) = Process::open(&p, "job", &mut reader).unwrap();
+    let journal = Execution::new();
+    assert!(owner.observe(&journal));
+    let edit = owner.begin(0, FIRST, "").unwrap();
+    let (scope, signal) = read_scope();
+    let outcome = scope.run(|| {
+        assert!(signal.cancel());
+        assert!(edit.step().is_err());
+    });
+    assert_eq!(outcome, Err(Cancelled::Evaluator));
+    let state = journal.snapshot();
+    for kind in [Kind::Stage, Kind::Edit] {
+        assert!(state.tasks.values().any(|t| t.kind == kind && t.phase == Phase::Cancelled));
+    }
+    assert!(!state.tasks.values().any(|t| t.kind == Kind::Publication));
+    assert_eq!(owner.revision(), 0);
+    assert_eq!(owner.apply(0, FIRST, "").unwrap(), Some(json!("urn:hit")));
+    owner.stop_observing();
+    assert_eq!(journal.snapshot().tasks[&0].phase, Phase::Completed);
+    assert_eq!(owner.apply(1, IDLE, "").unwrap(), None);
+}
+
+#[test]
+fn long_lived_owner_survives_a_full_journal_without_a_reader() {
+    use ebo_runtime::program::execution::{Execution, MAX_TASKS, Phase};
+    use std::time::Duration;
+
+    let p = program();
+    let mut reader = deny;
+    let (mut owner, _) = Process::open(&p, "job", &mut reader).unwrap();
+    let journal = Execution::new();
+    assert!(owner.observe(&journal));
+    for _ in 0..MAX_TASKS {
+        drop(owner.begin(0, "", "").unwrap());
+    }
+    assert_eq!(owner.revision(), 0);
+    assert_eq!(owner.apply(0, FIRST, "").unwrap(), Some(json!("urn:hit")));
+    owner.stop_observing();
+    let batch = journal.read(0, Duration::ZERO);
+    assert!(batch.closed);
+    assert_eq!(batch.events.len(), 3 * MAX_TASKS);
+    let state = journal.snapshot();
+    assert_eq!(state.tasks.len(), MAX_TASKS);
+    assert_eq!(state.omitted_tasks, 2);
+    assert_eq!(state.tasks[&0].phase, Phase::Completed);
+    let fresh = Execution::new();
+    assert!(owner.observe(&fresh));
+    assert_eq!(owner.apply(1, IDLE, "").unwrap(), None);
+    owner.stop_observing();
+    assert_eq!(fresh.snapshot().omitted_tasks, 0);
+}

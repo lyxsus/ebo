@@ -2410,7 +2410,7 @@ impl Run<'_, '_> {
             {
                 return None;
             }
-            let value = jit.call(&self.program, id, arguments, alone)?;
+            let value = jit.call(&self.program, id, arguments, alone, host.execution.as_deref())?;
             match &declared.result {
                 Some(check) if alone => self.enforce(self.owner(body)?, value, check),
                 _ => Some(value),
@@ -3282,47 +3282,68 @@ impl Run<'_, '_> {
                         kept: Cell::new(false),
                     })
                 });
-                for (i, item) in items.iter().enumerate() {
-                    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-                    if let Some(inner) = &inner {
-                        let root = emit::typed::Root::Loop(1, &[], &call.code);
-                        let more = (call.typed).items(self, root, inner, &items[i..], 0);
-                        if let Some(mut more) = more {
-                            if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
-                                return self.fail(at, "N001", "map exceeds element budget");
+                let mut task = self.host.as_ref()
+                    .and_then(|host| host.map_task(at.0, &at.1, items.len()));
+                let answer = (|| {
+                    for (i, item) in items.iter().enumerate() {
+                        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+                        if let Some(inner) = &inner {
+                            let root = emit::typed::Root::Loop(1, &[], &call.code);
+                            let more = (call.typed).items(self, root, inner, &items[i..], 0);
+                            if let Some(mut more) = more {
+                                if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
+                                    return self.fail(at, "N001", "map exceeds element budget");
+                                }
+                                out.append(&mut more);
+                                if let Some(task) = &mut task {
+                                    task.mapped(out.len(), items.len());
+                                }
+                                break;
                             }
-                            out.append(&mut more);
-                            break;
+                            if let Some(start) = start
+                                && i.is_power_of_two()
+                            {
+                                call.typed.hurry(start.elapsed(), i, items.len());
+                            }
                         }
-                        if let Some(start) = start
-                            && i.is_power_of_two()
-                        {
-                            call.typed.hurry(start.elapsed(), i, items.len());
+                        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+                        let _ = i;
+                        let step = match &target {
+                            Value::Compiled(f)
+                                if f.body.parameters == 1
+                                    && (f.home.is_none() || f.home == self.home) =>
+                            {
+                                let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
+                                self.check(&f.body, &inner, at)?;
+                                Step::Jump(f.body.clone(), inner, at.clone())
+                            }
+                            Value::Compiled(f) if f.arity() != 1 => {
+                                return self.miscounted(f, 1, at);
+                            }
+                            other => self.apply(other.clone(), vec![item.clone()], at)?,
+                        };
+                        let v = self.finish(step)?;
+                        if !super::neural::fits(&v, &mut remaining) {
+                            return self.fail(at, "N001", "map exceeds element budget");
+                        }
+                        out.push(v);
+                        if let Some(task) = &mut task {
+                            task.mapped(out.len(), items.len());
                         }
                     }
-                    #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
-                    let _ = i;
-                    let step = match &target {
-                        Value::Compiled(f)
-                            if f.body.parameters == 1
-                                && (f.home.is_none() || f.home == self.home) =>
-                        {
-                            let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
-                            self.check(&f.body, &inner, at)?;
-                            Step::Jump(f.body.clone(), inner, at.clone())
-                        }
-                        Value::Compiled(f) if f.arity() != 1 => {
-                            return self.miscounted(f, 1, at);
-                        }
-                        other => self.apply(other.clone(), vec![item.clone()], at)?,
-                    };
-                    let v = self.finish(step)?;
-                    if !super::neural::fits(&v, &mut remaining) {
-                        return self.fail(at, "N001", "map exceeds element budget");
-                    }
-                    out.push(v);
+                    Some(Value::List(out.into()))
+                })();
+                if let Some(task) = task {
+                    use super::execution::{Phase, cancelled};
+                    task.end(if answer.is_some() {
+                        Phase::Completed
+                    } else if self.problem.as_ref().is_some_and(cancelled) {
+                        Phase::Cancelled
+                    } else {
+                        Phase::Failed
+                    });
                 }
-                Value::List(out.into())
+                answer?
             }
             Code::Combine(parts, at) => {
                 let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);

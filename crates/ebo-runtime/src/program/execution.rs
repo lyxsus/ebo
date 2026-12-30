@@ -19,6 +19,14 @@ pub enum Kind {
     Binding,
     Scheduled,
     Reference,
+    NativeMap,
+    Reactive,
+    Edit,
+    Stage,
+    Publication,
+    Acknowledgement,
+    Distributed,
+    ShardRequest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -32,6 +40,15 @@ pub enum Phase {
     Reused,
     Skipped,
     Abandoned,
+    Running,
+    Waiting,
+    Cancelled,
+    Lost,
+    Fallback,
+    Residual,
+    Published,
+    Accepted,
+    Replayed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -57,6 +74,9 @@ pub enum Work {
 #[serde(rename_all = "snake_case")]
 pub enum WorkUnit {
     ScheduledTasks,
+    MapItems,
+    Stages,
+    RoundReads,
 }
 
 /// Module index and UTF-8 byte offsets in the linked program.
@@ -67,6 +87,25 @@ pub struct Occurrence {
     pub end: u32,
 }
 
+/// Coordinates are local to the observed owner. A retry can split a lost
+/// command across sites, or combine parts of several lost commands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum Detail {
+    Reactive {
+        revision: u64,
+        attempt: usize,
+        stage: Option<usize>,
+    },
+    Shard {
+        round: usize,
+        attempt: usize,
+        site: usize,
+        retry_of: Vec<usize>,
+        replayed: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Event {
     pub sequence: usize,
@@ -74,6 +113,8 @@ pub struct Event {
     pub parent: Option<usize>,
     pub kind: Kind,
     pub phase: Phase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Box<Detail>>,
     pub occurrence: Option<Occurrence>,
     pub dependencies: Vec<usize>,
     pub shared_work: Option<usize>,
@@ -198,13 +239,25 @@ impl Execution {
         }
     }
 
-    pub(super) fn task(
+    pub(crate) fn task(
         &self,
         kind: Kind,
         parent: Option<usize>,
         occurrence: Option<Occurrence>,
         dependencies: Vec<usize>,
         work: Work,
+    ) -> Option<Task> {
+        self.register(kind, parent, occurrence, dependencies, work, None)
+    }
+
+    fn register(
+        &self,
+        kind: Kind,
+        parent: Option<usize>,
+        occurrence: Option<Occurrence>,
+        dependencies: Vec<usize>,
+        work: Work,
+        detail: Option<Detail>,
     ) -> Option<Task> {
         let mut state = self.0.state.lock().unwrap();
         if state.closed || (parent.is_none() && state.tasks != 0) {
@@ -222,6 +275,7 @@ impl Execution {
             parent,
             kind,
             phase: Phase::Discovered,
+            detail: detail.map(Box::new),
             occurrence,
             dependencies,
             shared_work: None,
@@ -256,27 +310,60 @@ impl Default for Execution {
     }
 }
 
-pub(super) struct Task {
+pub(crate) struct Task {
     execution: Execution,
     event: Event,
 }
 
 impl Task {
-    pub(super) fn id(&self) -> usize {
+    pub(crate) fn id(&self) -> usize {
         self.event.task
     }
 
-    pub(super) fn queue(&mut self) {
-        self.event.phase = Phase::Queued;
+    pub(crate) fn child(&self, kind: Kind, detail: Detail, work: Work) -> Option<Task> {
+        self.execution.register(kind, Some(self.id()), None, vec![], work, Some(detail))
+    }
+
+    fn emit(&mut self, phase: Phase) {
+        self.event.phase = phase;
         let mut state = self.execution.0.state.lock().unwrap();
         self.execution.append(&mut state, self.event.clone());
     }
 
-    pub(super) fn start(&mut self, worker: Option<usize>) {
-        self.event.phase = Phase::Started;
+    pub(crate) fn wait_for_reply(&mut self) {
+        self.emit(Phase::Waiting);
+    }
+
+    pub(super) fn journal(&self) -> Execution {
+        self.execution.clone()
+    }
+
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    pub(super) fn start_backend(&mut self, backend: &'static str) {
+        self.event.backend = Some(backend);
+        self.start(None);
+    }
+
+    /// Retain the last accepted count on errors. Emit at most seven partial
+    /// updates per map, regardless of the number of source elements.
+    pub(super) fn mapped(&mut self, accepted: usize, total: usize) {
+        self.event.work = Work::Exact { unit: WorkUnit::MapItems, accepted, total };
+        if accepted > 0 && accepted < total && accepted.is_multiple_of(total.div_ceil(8)) {
+            self.emit(Phase::Running);
+        }
+    }
+
+    pub(super) fn end(mut self, phase: Phase) {
+        self.event.phase = phase;
+    }
+
+    pub(super) fn queue(&mut self) {
+        self.emit(Phase::Queued);
+    }
+
+    pub(crate) fn start(&mut self, worker: Option<usize>) {
         self.event.worker = worker;
-        let mut state = self.execution.0.state.lock().unwrap();
-        self.execution.append(&mut state, self.event.clone());
+        self.emit(Phase::Started);
     }
 
     pub(super) fn reuse(&mut self, physical: usize) {
@@ -290,10 +377,13 @@ impl Task {
 
     pub(super) fn finish_evaluation<T>(mut self, result: &ebo_modules::Result<T>) {
         self.event.error_code = result.as_ref().err().map(|problem| problem.code);
-        self.finish(outcome(result), None, Work::Unknown);
+        self.end(match result {
+            Err(error) if cancelled(error) => Phase::Cancelled,
+            _ => outcome(result),
+        });
     }
 
-    pub(super) fn finish(mut self, phase: Phase, backend: Option<&'static str>, work: Work) {
+    pub(crate) fn finish(mut self, phase: Phase, backend: Option<&'static str>, work: Work) {
         self.event.phase = phase;
         self.event.backend = backend;
         self.event.work = work;
@@ -304,16 +394,24 @@ impl Drop for Task {
     fn drop(&mut self) {
         self.event.phase = match self.event.phase {
             Phase::Discovered | Phase::Queued => Phase::Skipped,
-            Phase::Started => Phase::Failed,
+            Phase::Started if matches!(self.event.kind, Kind::Reactive | Kind::Distributed | Kind::Edit) => Phase::Cancelled,
+            Phase::Waiting => Phase::Cancelled,
+            Phase::Started | Phase::Running => Phase::Failed,
             phase => phase,
         };
         let mut state = self.execution.0.state.lock().unwrap();
         self.execution.append(&mut state, self.event.clone());
-        if self.event.parent.is_none() && matches!(self.event.kind, Kind::Parallel | Kind::Evaluation) {
+        if self.event.parent.is_none() {
             state.closed = true;
             // The terminal append already woke readers under this same lock.
         }
     }
+}
+
+// M009 also covers time and memory limits. Only the cancellation diagnostic
+// emitted at the existing evaluator safe point denotes a cancelled read.
+pub(super) fn cancelled(error: &ebo_modules::Problem) -> bool {
+    error.code == "M009" && error.message == "read cancelled"
 }
 
 pub(super) fn outcome<T, E>(result: &Result<T, E>) -> Phase {

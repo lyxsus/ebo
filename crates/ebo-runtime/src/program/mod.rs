@@ -505,6 +505,7 @@ struct Lookups {
 }
 
 struct ExecutionContext {
+    cancelled: bool,
     journal: execution::Execution,
     parent: usize,
     cached_work: rustc_hash::FxHashMap<(Instance, BindingId), usize>,
@@ -755,16 +756,28 @@ impl<'p> Engine<'p> {
             return run(self);
         };
         root.start(None);
+        let (result, _) = self.with_execution(&root, run);
+        root.finish_evaluation(&result);
+        result
+    }
+
+    // Live callbacks also enter the ordinary evaluator. Retain the typed
+    // cancellation outcome before the live API adds its string diagnostics.
+    fn with_execution<T>(
+        &mut self,
+        parent: &execution::Task,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, bool) {
         let previous = self.execution.replace(Box::new(ExecutionContext {
-            journal: journal.clone(),
-            parent: root.id(),
+            cancelled: false,
+            journal: parent.journal(),
+            parent: parent.id(),
             cached_work: Default::default(),
         }));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(self)));
-        self.execution = previous;
+        let current = std::mem::replace(&mut self.execution, previous).unwrap();
         let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        root.finish_evaluation(&result);
-        result
+        (result, current.cancelled)
     }
 
     fn execution_task(
@@ -786,6 +799,18 @@ impl<'p> Engine<'p> {
             vec![],
             execution::Work::Unknown,
         )
+    }
+
+    fn map_task(
+        &self,
+        module: ModuleId,
+        node: &Node,
+        total: usize,
+    ) -> Option<execution::Task> {
+        let mut task = self.execution_task(execution::Kind::NativeMap, module, node)?;
+        task.mapped(0, total);
+        task.start(None);
+        Some(task)
     }
 
     fn execute_task<T>(
@@ -1136,7 +1161,7 @@ impl Engine<'_> {
                 .children()
                 .filter_map(|p| env.locals.get(p.first_token()?.text()));
             let alone = self.vm.is_none();
-            self.jit.as_mut()?.call(program, id, arguments, alone)
+            self.jit.as_mut()?.call(program, id, arguments, alone, self.execution.as_deref())
         }
         #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
         {
