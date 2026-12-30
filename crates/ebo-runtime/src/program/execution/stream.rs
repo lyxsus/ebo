@@ -73,6 +73,8 @@ pub enum Backend {
     Cpu,
     Metal,
     Cranelift,
+    RemoteCpu,
+    Compact,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -199,6 +201,8 @@ impl Frame {
         frame.work = event.work.into();
         frame.occurrence = event.occurrence;
         frame.backend = match event.backend {
+            Some("remote_cpu") => Some(Backend::RemoteCpu),
+            Some("compact") => Some(Backend::Compact),
             Some("cpu") => Some(Backend::Cpu),
             Some("metal") => Some(Backend::Metal),
             Some("cranelift") => Some(Backend::Cranelift),
@@ -361,6 +365,11 @@ impl Replay {
 
     pub fn cursor(&self, producer: Producer) -> usize {
         self.cursors.get(&producer).copied().unwrap_or_default()
+    }
+
+    /// A stable order for archiving a run. This is not wall-clock ordering.
+    pub fn frames(&self) -> impl Iterator<Item = &Frame> {
+        self.records.values()
     }
 
     pub fn snapshot(&self) -> impl Iterator<Item = &Frame> {

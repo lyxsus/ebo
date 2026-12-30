@@ -30,6 +30,7 @@ pub enum Kind {
     Distributed,
     ShardRequest,
     ShardWorker,
+    Remote,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -53,6 +54,8 @@ pub enum Phase {
     Accepted,
     Replayed,
     Paused,
+    /// The compact loop replaced the current frame with a tail call.
+    Transferred,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -151,6 +154,7 @@ pub struct RunIdentity {
 }
 
 struct Shared {
+    lowered_calls: bool,
     identity: Option<RunIdentity>,
     epoch: Instant,
     changed: Condvar,
@@ -205,15 +209,27 @@ impl Snapshot {
 impl Execution {
     /// Create an unpinned journal for local inspection.
     pub fn new() -> Self {
-        Self::create(None)
+        Self::create(None, false)
     }
 
     pub fn pinned(identity: RunIdentity) -> Self {
-        Self::create(Some(identity))
+        Self::create(Some(identity), false)
     }
 
-    fn create(identity: Option<RunIdentity>) -> Self {
+    /// Also record entered compact bodies and inlined calls. This is an
+    /// explicit cost for hosts that need worker-side call trees. Generated
+    /// machine instructions are still opaque and are never deoptimized.
+    pub fn with_lowered_calls(identity: Option<RunIdentity>) -> Self {
+        Self::create(identity, true)
+    }
+
+    pub(super) fn lowered_calls(&self) -> bool {
+        self.0.lowered_calls
+    }
+
+    fn create(identity: Option<RunIdentity>, lowered_calls: bool) -> Self {
         Self(Arc::new(Shared {
+            lowered_calls,
             identity,
             epoch: Instant::now(),
             changed: Condvar::new(),
@@ -346,7 +362,6 @@ impl Task {
         self.execution.clone()
     }
 
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn start_backend(&mut self, backend: &'static str) {
         self.event.backend = Some(backend);
         self.start(None);
