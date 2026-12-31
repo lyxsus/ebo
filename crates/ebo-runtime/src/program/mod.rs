@@ -1,6 +1,11 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
 pub mod ad;
+/// Constructors and readers shared with Rust hosts.
+pub mod host_values {
+    use super::Value;
+    ebo_host::value_helpers!(Value, String);
+}
 mod array;
 mod block;
 mod semantic_trace;
@@ -52,6 +57,8 @@ mod capabilities;
 mod cards;
 mod checks;
 mod collections;
+pub mod identity;
+mod records;
 mod columns;
 mod packed;
 mod segments;
@@ -79,6 +86,7 @@ mod stack;
 mod values;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
+
 pub use checks::{CHECKS_PER_SITE, Omitted};
 pub(crate) use values::Near;
 pub use values::{Fields, Items, Map};
@@ -89,6 +97,7 @@ pub mod fast_rp;
 pub mod features;
 pub mod graph_embedding;
 mod graph_program;
+pub use graph_program::scoped::{invoke_scoped, scope_json};
 pub mod graph_similarity;
 pub mod labeled;
 mod logic;
@@ -556,6 +565,7 @@ pub struct Engine<'p> {
     /// Nesting allowed where the stack cannot be measured.
     unmeasured: usize,
     graph_fuel: Option<usize>,
+    scope_calls: Option<Box<BTreeMap<String, usize>>>,
     differentiating: bool,
     tape: Option<ad::Tape>,
     ad_depth: usize,
@@ -617,6 +627,7 @@ impl<'p> Engine<'p> {
             loop_limit: usize::MAX,
             unmeasured: stack::FIXED,
             graph_fuel: None,
+            scope_calls: None,
             differentiating: false,
             tape: None,
             ad_depth: 0,

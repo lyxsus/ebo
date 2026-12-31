@@ -5,10 +5,15 @@ project: Package {
     version "0.1.0";
     edition "2027";
     entry "main.ebo";
-    dependencies [schema]
+    dependencies [openapi, schema]
+}.
+
+openapi: Dependency {
+    source <pkg:ebo-openapi>;
+    version "^0.3"
 }.
 
 schema: Dependency {
-    source "../../packages/json-schema";
+    source <pkg:ebo-json-schema>;
     version "^0.1"
 }.

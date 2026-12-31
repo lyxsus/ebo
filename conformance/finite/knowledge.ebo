@@ -1,0 +1,184 @@
+# Uniform prior on the legal worlds. Each read costs one unit and removes
+# the corresponding bit from the remaining authority.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::math.
+...std::nn::{arange}.
+p = src::"polynomial.ebo".
+j = src::"joins.ebo".
+d = src::"domains.ebo".
+l = src::"lineage.ebo".
+
+decide(known, goal) = {
+    yes = p::both(known, goal).
+    require(
+        known != [],
+        if(yes == [], false, if(yes == known, true, null())),
+        message: "inconsistent premises"
+    )
+}.
+
+mass(poly) = sum([x::c / (2 ^ count(x::bits)) for x in poly]).
+
+leaf(value) = (leaf: true, value: value).
+
+visit = remember(
+    input => {
+        k = input[0].
+        g = input[1].
+        available = input[2].
+        known = parseJson(k).
+        goal = parseJson(g).
+        truth = decide(known, goal).
+        if(
+            !isNull(truth),
+            (cost: 0, tree: leaf(truth)),
+            {
+                tryRead(i) = {
+                    left = p::restrict(known, i, false).
+                    right = p::restrict(known, i, true).
+                    child(branch, value) = visit(
+                        [
+                            toJson(branch),
+                            toJson(p::restrict(goal, i, value)),
+                            p::without(available, i)
+                        ]
+                    ).
+                    if(
+                        left == [] | right == [],
+                        null(),
+                        {
+                            no = child(left, false).
+                            yes = child(right, true).
+                            if(
+                                isNull(no) | isNull(yes),
+                                null(),
+                                (
+                                    cost: 1 + (mass(left) * no::cost + mass(right) * yes::cost) / (2 * mass(known)),
+                                    tree: (leaf: false, bit: i, no: no::tree, yes: yes::tree)
+                                )
+                            )
+                        }
+                    )
+                }.
+                attempts = [tryRead(i) for i in available].
+                choices = [c for c in attempts if !isNull(c)].
+                best(prev, i) = if(choices[i]::cost < prev::cost, choices[i], prev).
+                if(choices == [], null(), iterate(choices[0], count(choices), best))
+            }
+        )
+    }
+).
+
+plan(known, goal, allowed) = visit([toJson(known), toJson(goal), allowed]).
+
+replay(tree, world, available) = if(
+    tree::leaf,
+    (visits: 0, value: tree::value),
+    require(
+        tree::bit in available,
+        {
+            result = replay(
+                if(tree::bit in world, tree::yes, tree::no),
+                world,
+                p::without(available, tree::bit)
+            ).
+            (visits: result::visits + 1, value: result::value)
+        },
+        message: "unavailable read"
+    )
+).
+
+pub rejectRead() = replay((leaf: false, bit: 0, no: leaf(false), yes: leaf(true)), [0], []).
+
+pub rejectPremises() = decide(
+    p::both([p::term([0], 1)], [p::term([], 1), p::term([0], 0 - 1)]),
+    p::unit
+).
+
+# Exactly one of the two topics holds. The row is certain but neither
+# witness is known. Either authorized read should resolve the first one.
+correlated(facts, witnesses) = {
+    topic(name) = first(
+        [
+            i for i in arange(count(facts)) if facts[i] == [
+                format(j::base, "b1"),
+                format(j::base, "topic"),
+                format(j::base, name)
+            ]
+        ]
+    ).
+    a = topic("graphs").
+    b = topic("logic").
+    topics = [a, b].
+    fixed = [i for i in p::relevant(p::anyOf(witnesses)) if !(i in topics)].
+    simplify(poly) = {
+        setOne(q, i) = p::restrict(q, fixed[i], true).
+        iterate(poly, count(fixed), setOne)
+    }.
+    simple = [simplify(poly) for poly in witnesses].
+    ga = simple[0].
+    gb = simple[1].
+    row = p::either(ga, gb).
+    pair = uniqueKeys(topics).
+    exclusive = p::terms([p::term([a], 1), p::term([b], 1), p::term(pair, 0 - 2)]).
+    equal = p::terms(
+        [
+            p::term([], 1),
+            p::term([a], 0 - 1),
+            p::term([b], 0 - 1),
+            p::term(pair, 2)
+        ]
+    ).
+    permitted(i) = {
+        answer = plan(exclusive, ga, [i]).
+        answer::cost == 1 & count(
+            [
+                v for v in topics if replay(answer::tree, [v], [i]) != (visits: 1, value: p::evaluate(ga, [v]) == 1)
+            ]
+        ) == 0
+    }.
+    count(simple) == 2 & count(
+        [
+            t for t in topics if ga != [p::term([t], 1)] & gb != [p::term([t], 1)]
+        ]
+    ) == 0 & plan(exclusive, row, []) == (cost: 0, tree: leaf(true)) & isNull(plan(equal, row, []))
+        & isNull(plan(exclusive, ga, [])) & isNull(plan(exclusive, gb, [])) & p::both(exclusive, equal) == []
+        & permitted(a) & permitted(b)
+}.
+
+pub cost(row) = {
+    relevant = p::relevant(row).
+    result = plan(p::unit, row, relevant).
+    execute(world) = {
+        run = replay(result::tree, world, relevant).
+        require(
+            run::value == (p::evaluate(row, world) == 1),
+            run::visits,
+            message: "decision disagrees with predicate"
+        )
+    }.
+    visits = [execute(w) for w in d::subsets(relevant)].
+    changes(i) = count(
+        [
+            w for w in d::subsets(p::without(relevant, i)) if p::evaluate(row, w) != p::evaluate(row, concat(w, [i]))
+        ]
+    ) > 0.
+    require(
+        count([i for i in relevant if !changes(i)]) == 0 & sum(visits) / count(visits) == result::cost,
+        (
+            bits: count(relevant),
+            worlds: count(visits),
+            cost: result::cost,
+            maximum: max(visits)
+        ),
+        message: "incorrect adaptive cost"
+    )
+}.
+
+pub review(facts, q) = {
+    bo = l::bo(l::derive(facts, q)).
+    correlated(facts, bo::witnesses) & cost(bo::projected) == (bits: 8, worlds: 256, cost: 261 / 128, maximum: 8)
+}.

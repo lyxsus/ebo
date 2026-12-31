@@ -2,9 +2,8 @@
 # has events only. Access comes from the launcher, and a script can cancel but
 # never have more. The host runs the plan.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ join } = std::text.
+{ isNull, null, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, usage, follow } = src::steps.
 

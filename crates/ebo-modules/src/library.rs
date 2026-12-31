@@ -35,6 +35,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("types", include_str!("../library/types.ebo")),
     ("ui", include_str!("../library/ui.ebo")),
     ("xml", include_str!("../library/xml.ebo")),
+    ("zlib", include_str!("../library/zlib.ebo")),
 ];
 
 pub(crate) const LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";

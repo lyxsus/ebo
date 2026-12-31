@@ -1,0 +1,787 @@
+...std::prelude.
+...std::text.
+...std::json.
+{ toUtf8 } = std::encoding.
+api = src::"./lib.ebo".
+
+empty = parseJson("{}").
+
+allRefused(tags) = count(tags) > 0 & count([t for t in tags if t != "Refused"]) == 0.
+
+doc = parseJson(
+    concat(
+        "{\"openapi\":\"3.1.1\",\"servers\":[{\"url\":\"https://root.test\"}],",
+        "\"paths\":{\"/stores/{id}\":{\"servers\":[{\"url\":\"https://path.test/v1/\"}],",
+        "\"parameters\":[{\"$ref\":\"#/components/parameters/Store\"},",
+        "{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"maximum\":1}}],",
+        "\"get\":{\"operationId\":\"read\",\"parameters\":[",
+        "{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"type\":\"integer\",\"maximum\":10}},",
+        "{\"name\":\"a+b\",\"in\":\"query\",\"schema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},",
+        "{\"name\":\"ids\",\"in\":\"query\",\"explode\":false,\"schema\":{\"type\":\"array\"}}],",
+        "\"responses\":{\"200\":{\"$ref\":\"#/components/responses/Ok\"},",
+        "\"202\":{\"content\":{\"application/json\":{\"schema\":{\"type\":\"integer\"}}}}}},",
+        "\"delete\":{\"operationId\":\"erase\"}}},",
+        "\"components\":{\"parameters\":{\"Store\":{\"name\":\"id\",\"required\":true,\"in\":\"path\",\"schema\":{\"type\":\"string\"}}},",
+        "\"responses\":{\"Ok\":{\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/Name\"}}}}},",
+        "\"schemas\":{\"Name\":{\"type\":\"string\"}}}}"
+    )
+).
+op = api::operation(doc, "read").
+request = api::plan(op, (id: "a")).
+
+edited(a, b) = api::operation(parseJson(replace(toJson(doc), a, b)), "read").
+
+pub test_descriptor() = op::method == "GET" & op::id == "read" & op::path == "/stores/{id}" & count(op::parameters) == 4
+    & count(op::responses) == 2.
+
+pub test_overrides() = api::plan(op, (id: "a", limit: 9))::url == "https://path.test/v1/stores/a?limit=9"
+    & api::plan(op, (id: "a", limit: 11))::tag == "Refused".
+
+pub test_encoded_components() = api::plan(
+    op,
+    parseJson(
+        "{\"id\":\"é ?#%\",\"a+b\":[\"a b\",\"c&d\"],\"ids\":[\"a,b\",true,2.5]}"
+    )
+)::url == "https://path.test/v1/stores/%C3%A9%20%3F%23%25?a%2Bb=a%20b&a%2Bb=c%26d&ids=a%2Cb,true,2.5".
+
+pub test_bad_values() = allRefused(
+    [
+        api::plan(op, x)::tag for x in [
+            empty,
+            (id: ".."),
+            (id: "/"),
+            (id: ""),
+            (id: "a", ids: []),
+            (id: "a", ids: [null()]),
+            (id: "a", extra: true),
+            parseJson("{\"id\":\"a\",\"a+b\":[1]}")
+        ]
+    ]
+).
+
+pub test_references() = [
+    edited("#/components/parameters/Store", "#/components/parameters/Missing")::tag,
+    edited("#/components/responses/Ok", "https://remote.test/Ok")::tag,
+    edited("#/components/schemas/Name", "#/components/schemas/Missing")::tag
+] == ["Refused", "Refused", "Refused"].
+
+pub test_identity() = [
+    api::operation(doc, "erase")::tag,
+    api::operation(doc, "other")::tag,
+    edited("erase", "read")::tag,
+    edited("3.1.1", "2.0.0")::tag
+] == ["Refused", "Refused", "Refused", "Refused"].
+
+pub test_refusal_propagates() = {
+    bad = api::operation(doc, "erase").
+    api::accept(bad, api::plan(bad, empty), "{}") == bad
+}.
+
+pub test_operation_server() = {
+    selected = edited(
+        "\"operationId\":\"read\"",
+        "\"servers\":[{\"url\":\"https://op.test\"}],\"operationId\":\"read\""
+    ).
+    api::plan(selected, (id: "x"))::url == "https://op.test/stores/x"
+}.
+
+pub test_forbidden() = allRefused(
+    [
+        edited("https://path.test", "https://user@path.test")::tag,
+        edited("https://path.test", "https://path.test?x=")::tag,
+        edited("{id}", "{missing}")::tag,
+        edited("\"required\":true", "\"required\":false")::tag,
+        edited("\"limit\"", "\"id\"")::tag,
+        edited("\"explode\":false", "\"style\":\"deepObject\"")::tag,
+        api::operation((...doc, security: [(token: [])]), "read")::tag,
+        edited("\"operationId\":\"read\"", "\"requestBody\":{},\"operationId\":\"read\"")::tag
+    ]
+).
+
+pub test_status_selection() = [
+    api::accept(op, request, "\"ok\"")::value,
+    api::accept(
+        op,
+        request,
+        (status: 202, contentType: "Application/JSON; charset=utf-8", body: "3")
+    )::value,
+    api::accept(op, request, "3")::tag,
+    api::accept(op, request, (status: 201, contentType: "application/json", body: "3"))::tag,
+    api::accept(op, request, (status: 200, contentType: "text/html", body: "<html>"))::tag,
+    api::accept(op, request, (status: 404, body: "missing"))::tag
+] == ["ok", 3, "Invalid", "Invalid", "Invalid", "HttpError"].
+
+pub test_http_adapter() = {
+    header = (name: "Content-Type", value: "application/json").
+    check(headers) = api::acceptHttp(op, request, (status: 202, headers: headers, body: toUtf8("42")))::tag.
+    [check([header]), check([]), check([header, header])] == ["Valid", "Invalid", "Invalid"]
+}.
+
+pub test_foreign_plan() = {
+    other = edited("root.test", "other.test").
+    api::accept(other, request, "\"ok\"")::tag == "Refused" & api::accept(
+        op,
+        parseJson(replace(toJson(request), "path.test", "other.test")),
+        "\"ok\""
+    )::tag == "Refused"
+}.
+
+# Change only the referenced success schema.
+withShape(shape) = edited("\"Name\":{\"type\":\"string\"}", format("\"Name\":", toJson(shape))).
+
+matches(shape, body) = {
+    selected = withShape(shape).
+    api::accept(selected, api::plan(selected, (id: "a")), body)::tag
+}.
+
+pub test_all_of() = {
+    shape = (allOf: [(type: "number"), (exclusiveMinimum: 0, exclusiveMaximum: 2)]).
+    [matches(shape, b) for b in ["0", "1.25", "2", "null"]] == ["Invalid", "Valid", "Invalid", "Invalid"]
+}.
+
+pub test_any_of() = {
+    shape = (anyOf: [(type: "number"), (type: "integer")]).
+    [matches(shape, b) for b in ["2", "1.25", "null"]] == ["Valid", "Valid", "Invalid"]
+}.
+
+pub test_one_of() = {
+    shape = (oneOf: [(type: "number"), (type: "integer")]).
+    [matches(shape, b) for b in ["2", "1.25", "null"]] == ["Invalid", "Valid", "Invalid"]
+}.
+
+pub test_no_unchecked_branch() = allRefused(
+    [
+        withShape(s)::tag for s in [
+            (anyOf: [empty, (multipleOf: 0)]),
+            (allOf: []),
+            (type: 7),
+            (properties: []),
+            (required: [2]),
+            (minimum: "x"),
+            (minItems: -1),
+            parseJson("{\"oneOf\":[{\"$ref\":\"#/components/schemas/Name\"}]}")
+        ]
+    ]
+).
+
+pub test_inventory() = {
+    routes = api::operations(doc)::entries.
+    [r::method for r in routes] == ["DELETE", "GET"] & [r::id for r in routes] == ["erase", "read"]
+}.
+
+pub test_export_round_trip() = {
+    source = edited("\"Name\":", "\"Private\":{\"type\":\"integer\"},\"Name\":").
+    exported = api::exportOperation(source).
+    again = api::operation(parseJson(toJson(exported)), "read").
+    planned = api::plan(again, (id: "a")).
+    count(api::operations(exported)::entries) == 1 & !matchesRegex(toJson(exported), "Private|erase")
+        & planned::url == request::url & again::parameters == op::parameters
+        & api::accept(again, planned, "\"ok\"")::tag == "Valid" & api::accept(again, planned, "42")::tag == "Invalid"
+}.
+
+pub test_recursive_export() = {
+    source = withShape(
+        parseJson(
+            "{\"type\":\"object\",\"properties\":{\"child\":{\"$ref\":\"#/components/schemas/Name\"}}}"
+        )
+    ).
+    again = api::operation(api::exportOperation(source), "read").
+    planned = api::plan(again, (id: "a")).
+    api::accept(again, planned, "{\"child\":{}}")::tag == "Valid"
+        & api::accept(again, planned, "{\"child\":2}")::tag == "Invalid"
+}.
+
+legacy = parseJson(
+    concat(
+        "{\"openapi\":\"3.0.3\",\"security\":[{\"ApiKey\":[]}],",
+        "\"servers\":[{\"url\":\"{baseUrl}\",\"variables\":{\"baseUrl\":{\"default\":\"http://localhost:3000\"}}}],",
+        "\"paths\":{\"/health\":{\"get\":{\"security\":[],\"responses\":{\"200\":{\"content\":{\"application/json\":{",
+        "\"schema\":{\"type\":\"number\",\"nullable\":true,\"minimum\":0,\"exclusiveMinimum\":true}}}}}}}}}"
+    )
+).
+
+pub test_legacy_route() = {
+    selected = api::operationAt(legacy, "GET", "/health").
+    planned = api::plan(selected, empty).
+    planned::url == "http://localhost:3000/health" & [
+        api::accept(selected, planned, body)::tag for body in ["null", "0", "1", "false"]
+    ] == ["Valid", "Invalid", "Valid", "Invalid"]
+}.
+
+pub test_dialect_boundaries() = allRefused(
+    [
+        withShape((type: "integer", nullable: true))::tag,
+        withShape((type: "integer", minimum: 0, exclusiveMinimum: true))::tag,
+        api::operationAt(legacy, "POST", "/health")::tag,
+        api::operationAt(legacy, "GET", "/other")::tag,
+        api::operationAt(
+            parseJson(replace(toJson(legacy), "\"security\":[]", "\"security\":[null]")),
+            "GET",
+            "/health"
+        )::tag,
+        api::operationAt(
+            parseJson(replace(toJson(legacy), "http://localhost:3000", "file:///tmp")),
+            "GET",
+            "/health"
+        )::tag
+    ]
+).
+
+pub test_method_and_path() = api::operationAt(doc, "GET", "/stores/{id}") == op.
+
+pub test_bad_metadata() = [
+    api::accept(op, request, r)::tag for r in [
+        (status: 200, contentType: "application/json; charset=latin1", body: "\"ok\""),
+        (status: 200, body: "\"ok\""),
+        (status: "200"),
+        (status: 999),
+        empty
+    ]
+] == ["Invalid", "Invalid", "Invalid", "Invalid", "Invalid"].
+
+pub test_bodyless_and_malformed() = allRefused(
+    [
+        edited("\"202\"", "\"204\"")::tag,
+        api::operation(null(), "read")::tag,
+        api::operation((openapi: "3.1.0", paths: []), "read")::tag,
+        api::operation((...doc, jsonSchemaDialect: "urn:other"), "read")::tag,
+        api::plan(op, [])::tag,
+        api::accept(op, empty, "null")::tag
+    ]
+).
+
+pub test_boundaries_without_components() = {
+    minimal = parseJson(
+        "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"https://a.test\"}],\"paths\":{\"/ping\":{\"get\":{\"responses\":{\"200\":{\"content\":{\"application/json\":{\"schema\":{\"type\":\"boolean\"}}}}}}}}}"
+    ).
+    ping = api::operationAt(minimal, "GET", "/ping").
+    missing = parseJson(
+        replace(
+            toJson(minimal),
+            "\"type\":\"boolean\"",
+            "\"$ref\":\"#/components/schemas/Bool\""
+        )
+    ).
+    api::accept(ping, api::plan(ping, empty), "true")::value
+        & api::operationAt(missing, "GET", "/ping")::tag == "Refused"
+        & api::operationAt(api::exportOperation(ping), "GET", "/ping")::tag == "Operation"
+}.
+
+pub test_non_string_locations() = allRefused(
+    [
+        edited("\"in\":\"path\"", format("\"in\":", value))::tag for value in ["null", "1", "[]", "{}"]
+    ]
+).
+
+pub test_source_ontology() = {
+    first = api::describe(op, 200).
+    reply = api::accept(op, request, "\"ok\"").
+    indexData = api::ontologyGraph(first).
+    subjects = [std::rdf::termInfo(t::subject)::value for t in std::rdf::triples(indexData)].
+    first::iri in subjects & first == reply::ontology & first::iri != api::describe(op, 202)::iri
+        & first::iri != api::describe(edited("root.test", "other.test"), 200)::iri & reply::coverage == "SingleResponse"
+        & reply::semantic == "Unmapped" & api::field(reply, [])::value == "ok"
+}.
+
+# A protected write with a shared schema, directional fields and a vendor media type.
+store = parseJson(
+    concat(
+        "{\"openapi\":\"3.1.1\",\"servers\":[{\"url\":\"https://parts.test\"}],\"security\":[{\"Token\":[],\"Tenant\":[]}",
+        ",{\"OAuth\":[\"products:write\"]}],\"components\":{\"securitySchemes\":{\"Token\":{\"type\":\"http\",\"scheme\":",
+        "\"Bearer\"},\"Tenant\":{\"type\":\"apiKey\",\"name\":\"X-Tenant\",\"in\":\"header\"},\"OAuth\":{\"type\":\"oauth2\",\"f",
+        "lows\":{\"clientCredentials\":{\"tokenUrl\":\"https://parts.test/token\",\"scopes\":{\"products:write\":\"Wr",
+        "ite\"}}}},\"Private\":{\"type\":\"http\",\"scheme\":\"basic\"}},\"schemas\":{\"Product\":{\"type\":\"object\",\"prop",
+        "erties\":{\"id\":{\"type\":\"integer\",\"readOnly\":true},\"password\":{\"type\":\"string\",\"writeOnly\":true},\"",
+        "amount\":{\"type\":\"number\",\"multipleOf\":0.01},\"sku\":{\"type\":\"string\",\"pattern\":\"^[A-Z]{2}[0-9]+$\"}",
+        "},\"required\":[\"id\",\"password\",\"amount\",\"sku\"],\"additionalProperties\":false}},\"requestBodies\":{\"P",
+        "roduct\":{\"required\":true,\"content\":{\"application/vnd.parts+json\":{\"schema\":{\"$ref\":\"#/components",
+        "/schemas/Product\"}}}}}},\"paths\":{\"/items/{id}\":{\"parameters\":[{\"name\":\"id\",\"in\":\"path\",\"required",
+        "\":true,\"schema\":{\"type\":\"integer\"}}],\"put\":{\"operationId\":\"save\",\"parameters\":[{\"name\":\"If-Match",
+        "\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"X-Revision\",\"in\":\"header\",\"",
+        "schema\":{\"type\":\"integer\"}}],\"requestBody\":{\"$ref\":\"#/components/requestBodies/Product\"},\"respon",
+        "ses\":{\"201\":{\"content\":{\"application/vnd.parts+json\":{\"schema\":{\"$ref\":\"#/components/schemas/Pro",
+        "duct\"}}}},\"204\":{\"description\":\"Saved\"}}},\"delete\":{\"operationId\":\"remove\",\"security\":[],\"respon",
+        "ses\":{\"204\":{\"description\":\"Deleted\"}}}}}}"
+    )
+).
+
+save = api::operation(store, "save").
+product = (sku: "AA3", amount: 1.25, password: "example").
+options = (body: product, ifMatch: "\"v2\"", idempotencyKey: "approved-12").
+saved = api::planWrite(save, (id: 3), options).
+auth = (Token: "EBO_AUTH_ACCESS", Tenant: "EBO_AUTH_TENANT").
+savedReply = (
+    status: 201,
+    contentType: "application/vnd.parts+json",
+    body: "{\"id\":3,\"amount\":1.25,\"sku\":\"AA3\"}"
+).
+
+pub test_write_controls() = saved::tag == "Ready" & saved::method == "PUT" & saved::url == "https://parts.test/items/3"
+    & saved::retry == "Never" & [h::name for h in saved::headers] == ["if-match", "idempotency-key", "content-type"]
+    & allRefused(
+        [
+            api::plan(save, (id: 3))::tag,
+            api::planWrite(op, (id: "abc"), options)::tag,
+            api::planWrite(save, (id: 3), (body: product))::tag,
+            api::planWrite(save, (id: 3), (body: product, unconditional: true))::tag,
+            api::planWrite(save, (id: 3), (...options, unconditional: true))::tag,
+            api::planWrite(save, (id: 3), (ifMatch: "*"))::tag,
+            api::planWrite(save, (id: 3), (body: product, ifMatch: "oops"))::tag,
+            api::planWrite(save, (id: 3), (body: product, ifMatch: "*", idempotencyKey: "bad\nkey"))::tag,
+            api::planWrite(save, parseJson("{\"id\":3,\"If-Match\":\"*\"}"), options)::tag
+        ]
+    ).
+
+pub test_directional_validation() = {
+    write(item) = api::planWrite(save, (id: 3), (body: item, ifMatch: "*"))::tag.
+    accept(body) = api::accept(save, saved, (status: 201, contentType: savedReply::contentType, body: body))::tag.
+    [
+        write(product),
+        write((...product, id: 3)),
+        write((sku: "AA3", amount: 1)),
+        write((sku: "AA3", amount: 1.255, password: "test")),
+        write((sku: "aa", amount: 1, password: "test"))
+    ] == ["Ready", "Refused", "Refused", "Refused", "Refused"] & [
+        accept(savedReply::body),
+        accept(toJson(product)),
+        accept(toJson((...product, id: 3))),
+        accept("null")
+    ] == ["Valid", "Invalid", "Invalid", "Invalid"]
+}.
+
+pub test_bodyless_success() = {
+    selected = api::operation(store, "remove").
+    deletion = api::planWrite(selected, (id: 3), (unconditional: true)).
+    result = api::accept(selected, deletion, (status: 204, body: "")).
+    deletion::method == "DELETE" & result::tag == "NoContent" & result::provenance::method == "DELETE"
+        & api::accept(selected, deletion, (status: 204, body: "null"))::tag == "Invalid"
+        & api::planWrite(selected, (id: 3), (unconditional: true, body: null()))::tag == "Refused"
+        & api::accept(save, saved, savedReply)::provenance::requestId == saved::requestId
+        & api::accept(save, saved, savedReply::body)::tag == "Invalid"
+}.
+
+pub test_grant_alternatives() = {
+    binding(refs) = api::grant(save, saved, refs).
+    grant = binding(auth)::grant.
+    grant::method == "PUT" & grant::requestId == saved::requestId & grant::bodySha256 == saved::bodySha256
+        & !matchesRegex(toJson(grant), "password|example") & [
+            b::kind for b in grant::credentials
+        ] == ["header", "bearer"]
+        & binding((OAuth: (env: "EBO_AUTH_OAUTH", scopes: ["products:write"])))::tag == "Proposed"
+        & allRefused(
+            [
+                binding(x)::tag for x in [
+                    empty,
+                    (Token: "EBO_AUTH_ONLY"),
+                    (OAuth: "EBO_AUTH_OAUTH"),
+                    (OAuth: (env: "EBO_AUTH_OAUTH", scopes: ["products:read"])),
+                    (Token: "secret", Tenant: "EBO_AUTH_TENANT"),
+                    (...auth, Extra: "EBO_AUTH_EXTRA")
+                ]
+            ]
+        )
+}.
+
+pub test_grant_rechecks() = {
+    changed = parseJson(replace(toJson(saved), "approved-12", "other")).
+    allRefused(
+        [
+            api::grant(save, changed, auth)::tag,
+            api::accept(save, changed, savedReply)::tag
+        ]
+    ) & api::grant(op, request, empty)::tag == "Proposed" & api::grant(op, request, auth)::tag == "Refused"
+}.
+
+pub test_export_preserves_security() = {
+    normalized = api::exportOperation(save).
+    again = api::operation(normalized, "save").
+    next = api::planWrite(again, (id: 3), options).
+    !matchesRegex(toJson(normalized), "Private|remove|EBO_AUTH_") & again::method == "PUT"
+        & again::security == save::security & again::schemes == save::schemes
+        & api::grant(again, next, empty)::tag == "Refused" & api::accept(again, next, savedReply)::tag == "Valid"
+}.
+
+pub test_anonymous_alternative() = {
+    anonymous = api::operation((...doc, security: [empty]), "read").
+    api::grant(anonymous, api::plan(anonymous, (id: "one")), empty)::tag == "Proposed"
+}.
+
+pub test_schema_combination() = {
+    shape = parseJson(
+        "{\"type\":\"object\",\"minProperties\":1,\"maxProperties\":2,\"propertyNames\":{\"pattern\":\"^[a-z]+$\"},\"patternProperties\":{\"^x\":{\"type\":\"number\",\"multipleOf\":0.1}},\"dependentRequired\":{\"x\":[\"y\"]},\"additionalProperties\":{\"not\":{\"type\":\"string\"}}}"
+    ).
+    [
+        matches(shape, b) for b in [
+            "{}",
+            "{\"x\":1}",
+            "{\"x\":0.3,\"y\":true}",
+            "{\"x\":0.31,\"y\":0}",
+            "{\"Y\":1}",
+            "{\"y\":\"bad\"}"
+        ]
+    ] == ["Invalid", "Invalid", "Valid", "Invalid", "Invalid", "Invalid"]
+}.
+
+pub test_schema_array() = {
+    shape = (
+        type: "array",
+        prefixItems: [(type: "string")],
+        items: (type: "integer"),
+        contains: (minimum: 2, type: "integer"),
+        minContains: 1,
+        maxContains: 2,
+        uniqueItems: true
+    ).
+    [
+        matches(shape, b) for b in ["[]", "[2,3]", "[\"a\",2,2.0]", "[\"a\",1]", "[\"a\",1,2]", "[\"a\",2,3,4]"]
+    ] == ["Invalid", "Invalid", "Invalid", "Invalid", "Valid", "Invalid"]
+}.
+
+pub test_schema_applicators() = {
+    shape = parseJson(
+        "{\"if\":{\"required\":[\"x\"]},\"then\":{\"properties\":{\"x\":{\"type\":\"string\"}}},\"else\":{\"properties\":{\"y\":true}},\"dependentSchemas\":{\"x\":{\"properties\":{\"z\":{\"type\":\"integer\"}}}},\"unevaluatedProperties\":false}"
+    ).
+    [
+        matches(shape, b) for b in ["{\"x\":\"s\",\"z\":0}", "{\"x\":3}", "{\"z\":1}", "{\"y\":2}", "{\"t\":0}"]
+    ] == ["Valid", "Invalid", "Invalid", "Valid", "Invalid"]
+}.
+
+listDoc = parseJson(
+    concat(
+        "{\"openapi\":\"3.1.1\",\"servers\":[{\"url\":\"https://catalog.test\"}],\"paths\":{\"/list\":{\"get\":{\"operatio",
+        "nId\":\"list\",\"parameters\":[{\"name\":\"after\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}},{\"name\":\"star",
+        "t\",\"in\":\"query\",\"schema\":{\"type\":\"integer\",\"minimum\":0}},{\"name\":\"limit\",\"in\":\"query\",\"schema\":{",
+        "\"type\":\"integer\",\"minimum\":1}}],\"responses\":{\"200\":{\"content\":{\"application/json\":{\"schema\":{\"ty",
+        "pe\":\"object\",\"required\":[\"rows\"],\"properties\":{\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}",
+        "},\"next\":{\"type\":[\"string\",\"null\"]},\"more\":{\"type\":\"boolean\"}}}}}}}}}}}"
+    )
+).
+
+listOp = api::operation(listDoc, "list").
+cursor = (
+    kind: "cursor",
+    parameter: "after",
+    rows: ["rows"],
+    next: ["next"],
+    maxPages: 4,
+    maxRows: 10
+).
+initial = (limit: 2).
+
+readPage(request) = if(
+    request::url == "https://catalog.test/list?limit=2",
+    "{\"rows\":[1,2],\"next\":\"a?x=2&b=2\"}",
+    if(
+        request::url == "https://catalog.test/list?after=a%3Fx%3D2%26b%3D2&limit=2",
+        "{\"rows\":[3],\"next\":null}",
+        (status: 403)
+    )
+).
+
+pub test_cursor_receipts() = {
+    result = api::paginate(listOp, initial, cursor, readPage).
+    last = api::row(result, 2).
+    result::tag == "Batch" & result::rows == [1, 2, 3] & result::coverage::tag == "Complete"
+        & result::coverage::pages == 2 & result::ontology::tag == "Ontology" & last::value == 3
+        & last::sourcePath == ["rows", 0] & last::ontology::iri == result::ontology::iri
+        & result::pages[1]::provenance == last::provenance
+        & result::pages[0]::provenance::requestId != last::provenance::requestId & api::row(result, 3)::tag == "Missing"
+        & api::pageGrant(listOp, initial, cursor, empty)::grant::continuation == cursor
+}.
+
+pub test_pagination_partial() = {
+    pages(second) = api::paginate(
+        listOp,
+        initial,
+        cursor,
+        r => if(r::inputs == initial, readPage(r), second)
+    ).
+    [
+        pages(v)::coverage::reason for v in [
+            (status: 401),
+            "{\"rows\":[true]}",
+            "{\"rows\":[3]}",
+            "{\"rows\":[3],\"next\":\"a?x=2&b=2\"}"
+        ]
+    ] == ["HttpError", "Invalid", "InvalidCursor", "Cycle"] & pages((status: 403))::rows == [1, 2]
+        & pages((status: 403))::coverage::tag == "Partial"
+        & api::paginate(listOp, initial, cursor, r => (requestId: "other", status: 200, body: "{}"))::tag == "Invalid"
+}.
+
+pub test_pagination_bounds() = {
+    bounded(n, m) = api::paginate(
+        listOp,
+        initial,
+        (
+            kind: "cursor",
+            parameter: "after",
+            rows: ["rows"],
+            next: ["next"],
+            maxPages: n,
+            maxRows: m
+        ),
+        readPage
+    ).
+    bounded(1, 20)::coverage::reason == "PageLimit" & bounded(4, 1)::coverage::reason == "RowLimit"
+        & bounded(4, 1)::rows == [1] & bounded(4, 1)::pages[0]::observed == 2
+        & bounded(4, 3)::coverage::tag == "Complete" & bounded(0, 3)::tag == "Refused"
+        & api::paginate(save, initial, cursor, readPage)::tag == "Refused"
+        & api::paginate(listOp, initial, empty, readPage)::tag == "Refused"
+}.
+
+pub test_numbered_pages() = {
+    p = (
+        parameter: "start",
+        rows: ["rows"],
+        more: ["more"],
+        maxPages: 4,
+        maxRows: 10
+    ).
+    read(r) = toJson((rows: [r::inputs::start, r::inputs::start], more: r::inputs::start < 2)).
+    run(kind) = api::paginate(listOp, (start: 0), (...p, kind: kind), read).
+    run("offset")::rows == [0, 0, 2, 2] & run("page")::rows == [0, 0, 1, 1, 2, 2] & api::paginate(
+        listOp,
+        (start: 0),
+        (...p, kind: "page"),
+        r => "{\"rows\":[],\"more\":true}"
+    )::coverage::reason == "NoProgress"
+}.
+
+pub test_counted_pages() = {
+    policy = (
+        kind: "page",
+        parameter: "start",
+        rows: ["rows"],
+        maxPages: 5,
+        maxRows: 12,
+        pageInfo: (
+            current: ["meta", "page"],
+            size: ["meta", "perPage"],
+            total: ["meta", "total"]
+        )
+    ).
+    run(second) = api::paginate(
+        listOp,
+        (start: 1),
+        policy,
+        r => {
+            n = r::inputs::start.
+            toJson(
+                (
+                    rows: if(n == 1, [], [n]),
+                    meta: (page: n, perPage: 1, total: if(n == 1, 3, second))
+                )
+            )
+        }
+    ).
+    gap = run(3).
+    gap::rows == [2, 3] & gap::coverage::tag == "Partial" & gap::coverage::reason == "ProjectionGap"
+        & gap::pages[2]::pageInfo::total == 3 & run(4)::coverage::reason == "PageInfoChanged"
+        & api::paginate(listOp, (start: 0), policy, r => "null")::tag == "Refused"
+}.
+
+yamlDoc = concat(
+    "---\nopenapi: 3.1.1\ninfo:\n  title: 'Tools #1'  # comment\n  version: '1.0'\n",
+    "  description: >-\n    First line\n    continued\n\n    Next paragraph\n",
+    "servers:\n- url: https://a.test\n",
+    "paths:\n  /tools/{name}:\n    get:\n      operationId: lookup\n      parameters:\n",
+    "        - name: name\n          in: path\n          required: true\n",
+    "          schema: {type: string, minLength: 1}\n",
+    "      responses:\n        '200':\n          description: \"It's valid #2\"\n          content:\n",
+    "            application/json:\n              schema:\n                $ref: '#/components/schemas/Result'\n",
+    "components:\n  schemas:\n    Result:\n      type: object\n      required: [weight]\n",
+    "      properties:\n        weight: {type: [number, 'null'], multipleOf: 0.01}\n...\n"
+).
+
+pub test_yaml_contract() = {
+    source = api::parseDocument(yamlDoc).
+    selected = api::operation(source, "lookup").
+    planned = api::plan(selected, (name: "bits & bolts")).
+    source::info::title == "Tools #1" & source::info::description == "First line continued\nNext paragraph"
+        & selected == api::operation(api::parseDocument(toJson(source)), "lookup")
+        & planned::url == "https://a.test/tools/bits%20%26%20bolts"
+        & api::accept(selected, planned, "{\"weight\":1.5}")::value::weight == 1.5
+        & api::accept(selected, planned, "{\"weight\":1.501}")::tag == "Invalid"
+}.
+
+pub test_yaml_values() = {
+    raw = concat(
+        "a: |\n  line # one\n  line two\nb: [0, true, null, 'true', 'it''s',\n  {n: -.25, v: +0003}]\n",
+        "c: 12345678901234567890123456789.45\n  # ignored\nd:\n- - a\n  - b\n- [c, d]\ne:\nf: yes\n"
+    ).
+    result = api::parseYaml(raw).
+    result::a == "line # one\nline two\n" & result::b == [0, true, null(), "true", "it's", (n: -0.25, v: 3)]
+        & result::c == 12345678901234567890123456789.45 & result::d == [["a", "b"], ["c", "d"]] & isNull(result::e)
+        & result::f == "yes"
+}.
+
+pub test_relative_server_origin() = {
+    relative = parseJson(replace(toJson(listDoc), "https://catalog.test", "/v1")).
+    choose(origin) = api::operationAtOrigin(relative, "GET", "/list", origin).
+    selected = choose("https://catalog.test/").
+    api::operation(relative, "list")::tag == "Refused"
+        & api::operationFrom(relative, "list", "https://catalog.test") == selected
+        & api::plan(selected, initial)::url == "https://catalog.test/v1/list?limit=2" & allRefused(
+            [
+                choose(x)::tag
+                for x in ["file:///tmp", "http://user@a.test", "https://a.test/path", "https://a.test?x=1"]
+            ]
+        ) & api::operationAtOrigin(listDoc, "GET", "/list", "https://other.test")::tag == "Refused"
+}.
+
+pub test_resolvable_terms() = {
+    shape = parseJson(
+        "{\"type\":\"array\",\"prefixItems\":[{\"type\":\"object\",\"properties\":{\"a/b~z\":{\"x-iri\":\"urn:example:ab\",\"type\":[\"string\",\"null\"]}}}],\"items\":{\"additionalProperties\":{\"type\":\"integer\"}}}"
+    ).
+    selected = withShape(shape).
+    obs = api::accept(selected, api::plan(selected, (id: "a")), "[{\"a/b~z\":null},{\"\":0}]").
+    first = api::field(obs, [0, "a/b~z"]).
+    second = api::field(obs, [1, ""]).
+    term = api::resolveTerm(obs::ontology, first::iri).
+    first::tag == "Null" & term::term::declaredIri == "urn:example:ab" & term::term::nullability == "AllowedByType"
+        & term::constraints == first::constraints
+        & term::term::path == "#/components/schemas/Name/prefixItems/0/properties/a~1b~0z" & second::tag == "Present"
+        & second::value == 0 & api::resolveTerm(obs::ontology, second::iri)::constraints::type == "integer"
+        & api::resolveTerm(obs::ontology, "urn:other")::tag == "Missing"
+}.
+
+pub test_row_field_origin() = {
+    result = api::paginate(listOp, initial, cursor, readPage).
+    row = api::row(result, 2).
+    f = api::field(row, []).
+    f::value == 3 & f::path == ["rows", 0] & f::ontology == result::ontology::iri
+        & f::provenance::url == result::pages[1]::provenance::url
+        & api::resolveTerm(result::ontology, f::iri)::constraints::type == "integer"
+}.
+
+pub test_open_fields() = {
+    source = withShape((type: "array", items: (type: "object"))).
+    obs = api::accept(source, api::plan(source, (id: "a")), "[{\"note\":\"ok\"},{\"note\":null}]").
+    left = api::field(obs, [0, "note"]).
+    right = api::field(obs, [1, "note"]).
+    left::source == "Observed" & left::iri == right::iri & left::ontology == obs::ontology::iri
+        & left::declaration == "" & right::tag == "Null" & api::field(obs, [-1])::tag == "Refused"
+}.
+
+pub test_ref_sibling_and_branch() = {
+    original = edited(
+        "\"Name\":{\"type\":\"string\"}",
+        "\"Base\":{\"type\":\"integer\"},\"Name\":{\"$ref\":\"#/components/schemas/Base\",\"multipleOf\":3}"
+    ).
+    again = api::operation(api::exportOperation(original), "read").
+    planned = api::plan(again, (id: "x")).
+    [api::accept(again, planned, x)::tag for x in ["9", "7", "\"9\""]] == ["Valid", "Invalid", "Invalid"]
+}.
+
+pub test_yaml_core_numbers() = api::parseYaml(
+    "values: [0xFF, 0o10, 0.4, +002, 5e-2]\n"
+)::values == [255, 8, 0.4, 2, 0.05].
+
+pub test_source_vocabulary_export() = {
+    declared = parseJson(
+        replace(
+            toJson(listDoc),
+            "\"openapi\":",
+            "\"x-ontology\":\"urn:catalog:v1\",\"openapi\":"
+        )
+    ).
+    source = api::operation(declared, "list").
+    again = api::operation(api::exportOperation(source), "list").
+    api::describe(again, 200)::vocabulary == "urn:catalog:v1"
+}.
+
+pub test_authorization_conflicts() = {
+    altered(a, b) = api::operation(parseJson(replace(toJson(store), a, b)), "save")::tag.
+    allRefused(
+        [
+            altered("X-Tenant", "Host"),
+            altered("X-Tenant", "Authorization"),
+            altered("X-Tenant", "x-revision"),
+            altered("X-Tenant", "if-match"),
+            altered("Bearer", "digest"),
+            altered("\"Tenant\":", "\"\":")
+        ]
+    )
+}.
+
+pub test_null_body_is_not_absent() = {
+    nullable = parseJson(
+        "{\"openapi\":\"3.1.1\",\"servers\":[{\"url\":\"https://catalog.test\"}],\"paths\":{\"/item\":{\"patch\":{\"operationId\":\"change\",\"requestBody\":{\"content\":{\"application/json\":{\"schema\":{\"type\":[\"integer\",\"null\"]}}}},\"responses\":{\"204\":{\"description\":\"Changed\"}}}}}}"
+    ).
+    change = api::operation(nullable, "change").
+    missing = api::planWrite(change, empty, (unconditional: true)).
+    given = api::planWrite(change, empty, (unconditional: true, body: null())).
+    missing::bodySha256 != given::bodySha256 & count(missing::headers) == 0
+        & given::headers == [(name: "content-type", value: "application/json")]
+        & api::planWrite(change, empty, (unconditional: true, body: "null"))::tag == "Refused"
+}.
+
+# A vendor hint can be preserved without bypassing JSON validation or
+# granting the operation a second transport.
+pub test_openapi_annotations() = {
+    annotated = parseJson(
+        "{\"type\":\"string\",\"maxLength\":2,\"xml\":{\"name\":\"Title\"},\"x-model\":\"Title\",\"externalDocs\":{\"url\":\"https://docs.test\"}}"
+    ).
+    route = withShape(annotated).
+    source = parseJson(
+        replace(
+            toJson(route::document),
+            "\"operationId\":\"read\"",
+            "\"x-controller\":\"book\",\"operationId\":\"read\""
+        )
+    ).
+    again = api::operation(api::exportOperation(api::operation(source, "read")), "read").
+    again::extensions::"x-controller" == "book" & again::document::components::schemas::Name == annotated
+        & matches(annotated, "\"ok\"") == "Valid" & matches(annotated, "\"bad\"") == "Invalid"
+        & withShape((...annotated, maxLenght: 3))::tag == "Refused"
+        & api::operation(parseJson(replace(toJson(source), "x-controller", "callbacks")), "read")::tag == "Refused"
+}.
+
+uploadDoc = api::parseDocument(
+    concat(
+        "openapi: 3.0.4\nservers: [{url: 'https://files.test'}]\npaths:\n  /upload:\n    post:\n",
+        "      operationId: upload\n      requestBody:\n        required: true\n        content:\n",
+        "          application/octet-stream:\n            schema: {type: string, format: binary}\n",
+        "      responses:\n        '204': {description: Saved}\n"
+    )
+).
+upload = api::operation(uploadDoc, "upload").
+
+pub test_binary_request() = {
+    supplied = (bodyBase64: "AP+AAGE=", ifNoneMatch: "*").
+    plan = api::planWrite(upload, empty, supplied).
+    again = api::operation(api::exportOperation(upload), "upload").
+    plan::bodySha256 == std::encoding::sha256(std::binary::fromHex("00ff800061"))
+        & plan::headers[1] == (name: "content-type", value: "application/octet-stream")
+        & api::planWrite(again, empty, supplied)::bodySha256 == plan::bodySha256
+        & api::accept(upload, plan, (status: 204))::tag == "NoContent"
+        & api::grant(upload, plan, empty)::grant::bodySha256 == plan::bodySha256
+}.
+
+pub test_binary_refusals() = {
+    bad = parseJson(
+        replace(
+            toJson(uploadDoc),
+            "\"format\":\"binary\"",
+            "\"format\":\"binary\",\"pattern\":\"x\""
+        )
+    ).
+    allRefused(
+        [
+            api::planWrite(upload, empty, (...x, unconditional: true))::tag for x in [
+                empty,
+                (body: "AA=="),
+                (body: null(), bodyBase64: "AA=="),
+                (bodyBase64: 1),
+                (bodyBase64: "A"),
+                (bodyBase64: "AB=="),
+                (bodyBase64: "AAB="),
+                (bodyBase64: "AA==\n"),
+                (bodyBase64: "%%=="),
+                (bodyBase64: "AA==AA==")
+            ]
+        ]
+    ) & api::operation(bad, "upload")::tag == "Refused"
+        & api::planWrite(save, (id: 3), (...options, bodyBase64: "AA=="))::tag == "Refused"
+        & api::planWrite(upload, empty, (unconditional: true, bodyBase64: ""))::tag == "Ready"
+}.

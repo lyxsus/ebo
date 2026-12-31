@@ -38,7 +38,7 @@ Keep the raw package and the remapped build results separate.
 
 ## macOS library checks
 
-Run `python3 scripts/test_native_paths.py -v` for a small path and relocation
+Run `cargo test --locked --manifest-path scripts/native/Cargo.toml paths` for a small path and relocation
 test. It builds temporary Rust fixtures, checks the generated panic location
 and compares the CLI and library bytes across two directories. The negative
 control strips debug information while retaining absolute source locations.
@@ -81,12 +81,12 @@ in read-only data require the separate compiler remapping step.
 
 ## Verify before executing
 
-Use the verifier from a trusted checkout with Python 3.12+. Put one archive
+Use the verifier from a trusted checkout with Rust 1.97.1. Put one archive
 and its checksum in `bundle`. Set `TARGET` to a triple above and obtain
 `REVISION` and `SHA256` independently from the candidate record.
 
 ```sh
-python3 scripts/check_native_archive.py bundle --inspect-target "$TARGET" \
+sh scripts/native.sh check bundle --inspect-target "$TARGET" \
   --revision "$REVISION" --sha256 "$SHA256"
 ```
 

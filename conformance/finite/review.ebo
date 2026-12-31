@@ -1,0 +1,56 @@
+# Read the single field-and-type pattern directly from examples/review.ebo.
+# Keep the reference evaluator independent of match, why and their indexes.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::logic.
+...std::rdf::prelude.
+{ triples, termInfo } = std::rdf.
+j = src::"joins.ebo".
+syntax:: = <urn:ebo:syntax:>.
+
+one(xs) = require(count(xs) == 1, xs[0], message: "expected one review syntax node").
+
+pub read(source) = {
+    tree = triples(reflect(parseProgram(source))).
+    nodes(kind) = [t::subject for t in tree if t::predicate == syntax::kind & t::object == kind].
+    field(s, p) = one([t::object for t in tree if t::subject == s & t::predicate == p]).
+    children(s, kind) = {
+        edges = [
+            t::object for t in tree if t::subject == s & t::predicate == syntax::child
+                & field(t::object, syntax::kind) == kind
+        ].
+        [
+            edges[i] for i in sortOrder(
+                [
+                    std::json::parseJson(termInfo(field(e, syntax::index))::value) for e in edges
+                ]
+            )
+        ]
+    }.
+    text(t) = termInfo(field(t, syntax::text))::value.
+    ns = one(nodes(syntax::Namespace)).
+    base = replaceRegex(text(one(children(ns, syntax::Iri))), "^<|>$", "").
+    term(ref) = {
+        t = one(concat(children(ref, syntax::Var), children(ref, syntax::Name))).
+        if(field(t, syntax::kind) == syntax::Var, text(t), format(base, text(t)))
+    }.
+    patternNode = one(nodes(syntax::Pattern)).
+    outputs = [
+        text(one(children(o, syntax::Var))) for o in children(patternNode, syntax::Output)
+    ].
+    atoms(fact) = {
+        refs = children(fact, syntax::Reference).
+        s = term(refs[0]).
+        body = children(fact, syntax::Fields).
+        if(
+            count(children(fact, syntax::Colon)) == 1,
+            [[s, j::typeIri, term(refs[1])]],
+            [
+                concat([s], [term(ref) for ref in children(f, syntax::Reference)])
+                    for f in children(one(body), syntax::Field)
+            ]
+        )
+    }.
+    j::query(outputs, [a for f in children(patternNode, syntax::Fact) for a in atoms(f)])
+}.

@@ -1,7 +1,7 @@
 # Group, count and sort list items.
 
 ...std::prelude.
-...src::collections.
+{ distinct, filter } = src::collections.
 
 # Keep the first occurrence of each key and every occurrence inside a group.
 pub groupBy(xs, key) = {

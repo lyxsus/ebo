@@ -1,0 +1,221 @@
+...std::prelude.
+...std::collections.
+...std::text.
+...std::math.
+...std::random.
+{ arange } = std::nn.
+{ child, draw, below, chance } = src::"draw.ebo".
+edges = [
+    "0",
+    "1",
+    "-1",
+    "2",
+    "3",
+    "0.1",
+    "0.2",
+    "-0.3",
+    "1 / 3",
+    "16777217",
+    "-16777216",
+    "1e-3",
+    "1e-30",
+    "1e-45",
+    "3e-45",
+    "1.1754942e-38",
+    "7e37",
+    "-1e38",
+    "0.5",
+    "2.5",
+    "123.456"
+].
+
+number(r) = if(
+    chance(r, 0, 60),
+    draw(r, 1, edges),
+    format(
+        draw(r, 2, ["", "-"]),
+        below(r, 3, 9),
+        ".",
+        join(
+            [format(below(r, 5 + i, 10)) for i in arange(1 + below(r, 4, 9))],
+            ""
+        )
+    )
+).
+
+dims(r, maxSize) = [1 + below(r, i + 1, maxSize) for i in arange(1 + below(r, 0, 3))].
+
+indices(xs) = arange(count(xs)).
+
+nested(r, shape, cell) = if(
+    count(shape) == 0,
+    cell(r),
+    {
+        rest = [shape[i] for i in indices(shape) if i > 0].
+        format(
+            "[",
+            join(
+                [nested(child(r, i), rest, cell) for i in arange(first(shape))],
+                ", "
+            ),
+            "]"
+        )
+    }
+).
+
+broadcast(r, shape) = if(
+    chance(r, 0, 5),
+    [1 + below(r, 2 + i, 4) for i in indices(shape)],
+    {
+        skip = below(r, 1, count(shape)).
+        [
+            if(chance(r, 2 + i, 30), 1, shape[i]) for i in indices(shape) if i >= skip
+        ]
+    }
+).
+
+binary(r, a, b, ops) = {
+    flip = chance(r, 0, 50).
+    format(
+        "(",
+        if(flip, b, a),
+        " ",
+        draw(r, 1, ops),
+        " ",
+        if(flip, a, b),
+        ")"
+    )
+}.
+
+tensorExpr(r, kind, shape, d) = {
+    k = if(d == 0, 0, below(r, 0, 100)).
+    rank = count(shape).
+    e(i, xs) = tensorExpr(child(r, i), kind, xs, d - 1).
+    if {
+        k < 20 => {
+            other = if(kind == "Float32", "Float64", "Float32").
+            format(
+                if(chance(r, 1, 2), other, kind),
+                nested(child(r, 2), shape, number)
+            )
+        };
+        k < 45 => binary(
+            child(r, 1),
+            e(2, shape),
+            e(3, broadcast(child(r, 4), shape)),
+            ["+", "-", "*", "/"]
+        );
+        k < 60 => binary(
+            child(r, 1),
+            format("(", e(2, shape), ")"),
+            format("(", number(child(r, 3)), ")"),
+            ["+", "-", "*", "*", "/"]
+        );
+        k < 65 => format("(-", e(1, shape), ")");
+        k < 75 & rank >= 2 => {
+            a = below(r, 1, rank).
+            b = below(r, 2, rank).
+            inner = [shape[if(i == a, b, if(i == b, a, i))] for i in indices(shape)].
+            format("transpose(", e(3, inner), ", ", a, ", ", b, ")")
+        };
+        k < 90 & rank >= 2 => {
+            mid = 1 + below(r, 1, 9).
+            batch = [shape[i] for i in indices(shape) if i < rank - 2].
+            x = concat(batch, [shape[rank - 2], mid]).
+            y = concat(if(chance(r, 2, 60), batch, []), [mid, shape[rank - 1]]).
+            format("(", e(3, x), " @ ", e(4, y), ")")
+        };
+        k < 95 & rank == 2 => format(
+            "dequantize(quantize(",
+            e(1, shape),
+            ", \"",
+            draw(r, 2, ["Int4", "Int8"]),
+            "\"))"
+        );
+        else => {
+            mul(acc, i) = acc * shape[i].
+            size = iterate(1, rank, mul).
+            format(
+                "reshape(",
+                e(1, [size]),
+                ", [",
+                join([format(x) for x in shape], ", "),
+                "])"
+            )
+        }
+    }
+}.
+
+reduceText(r, v, shape) = {
+    k = below(r, 0, 8).
+    if {
+        k < 3 => format("reduceSum(", v, ", \"", ["left", "pairwise", "wide"][k], "\")");
+        k == 3 => format("(mean(", v, ") * ", number(child(r, 1)), " - sum(", v, "))");
+        k == 4 => format(
+            v,
+            "[",
+            join(
+                [
+                    format(below(r, i + 1, shape[i] + if(chance(r, i + 5, 10), 1, 0))) for i in indices(shape)
+                ],
+                ", "
+            ),
+            "]"
+        );
+        k == 5 => format("(", v, " == ", v, ")");
+        k == 6 => format("toList(", v, ")");
+        else => v
+    }
+}.
+
+integer(r) = {
+    unsigned = chance(r, 0, 50).
+    bits = draw(r, 1, [1, 3, 4, 8, 16, 32, 64]).
+    top = 2 ^ if(unsigned, bits, bits - 1).
+    low = if(unsigned, 0, -top).
+    cell(s) = {
+        digit(v, i) = v * 2 + below(s, i + 2, 2).
+        v = draw(
+            s,
+            0,
+            [low, top - 1, if(unsigned, 0, -1), low + iterate(0, bits, digit)]
+        ).
+        format(v + if(chance(s, 1, 2), 1, 0))
+    }.
+    format(
+        draw(r, 2, ["", "toFloat32"]),
+        "(",
+        if(unsigned, "U", ""),
+        "Int",
+        bits,
+        nested(child(r, 3), dims(child(r, 4), 3), cell),
+        ")"
+    )
+}.
+
+trial(r, i) = if(
+    chance(r, 0, 15),
+    format("r", i, " = ", integer(child(r, 1)), ".\n"),
+    {
+        shape = dims(child(r, 1), 4).
+        kind = draw(r, 2, ["Float32", "Float32", "Float64"]).
+        v = format("t", i).
+        format(
+            v,
+            " = ",
+            tensorExpr(child(r, 3), kind, shape, 3),
+            ".\nr",
+            i,
+            " = ",
+            reduceText(child(r, 4), v, shape),
+            ".\n"
+        )
+    }
+).
+
+pub program(r) = format(
+    "...std::prelude.\n...std::types.\n...std::tensor.\n...std::math.\n...std::nn.\n",
+    join([trial(child(r, i), i) for i in arange(4)], "")
+).
+
+pub test_tensor() = matchesRegex(program(random(42)), "r3 = ").

@@ -1,0 +1,21 @@
+# Every recursive branch has a stable address within the program stream.
+...std::prelude.
+...std::random.
+...std::text.
+...std::collections.
+{ arange } = std::nn.
+
+pub child(r, i) = substream(r, format(i)).
+
+pub draw(r, k, xs) = first(shuffle(child(r, k), xs)).
+
+pub below(r, k, n) = draw(r, k, [i for i in arange(n)]).
+
+pub some(r, k, xs, n) = {
+    items = shuffle(child(r, k), xs).
+    [items[i] for i in arange(n)]
+}.
+
+pub chance(r, k, n) = below(r, k, 100) < n.
+
+pub test_seed() = below(random(9), 1, 5) < 5.

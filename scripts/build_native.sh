@@ -9,7 +9,7 @@ rustc -Vv
 cargo -V
 
 # Cargo's encoded flags preserve spaces in source, cache and target paths.
-CARGO_ENCODED_RUSTFLAGS=$(python3 -B scripts/native_paths.py)
+CARGO_ENCODED_RUSTFLAGS=$(sh scripts/native.sh flags)
 export CARGO_ENCODED_RUSTFLAGS
 export EBO_NATIVE_DISTRIBUTION=1
 export CARGO_PROFILE_RELEASE_LTO=thin

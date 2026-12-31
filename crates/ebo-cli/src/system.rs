@@ -8,7 +8,9 @@ mod neural;
 mod columnar;
 pub mod packages;
 mod peers;
+mod postgres;
 mod session;
+mod table_stream;
 mod tables;
 mod team;
 pub mod values;
@@ -56,6 +58,7 @@ pub(crate) struct System {
     log: Option<Database>,
     /// Files that are read line by line, and one that is written so.
     lines: HashMap<String, BufReader<File>>,
+    table_stream: Option<Box<table_stream::Stream>>,
     record: Option<File>,
     locks: Vec<File>,
     server: Option<Server>,
@@ -370,6 +373,18 @@ fn run_self(value: &Value) -> Result<Value> {
 impl Host for System {
     fn perform(&mut self, primitive: &str, value: Value) -> Result<Value> {
         match primitive {
+            "tableBatch" => {
+                if matches!(field(&value, "first")?, Value::Bool(true)) {
+                    self.table_stream = Some(Box::new(table_stream::Stream::open(&value)?));
+                }
+                let stream = self.table_stream.as_mut().ok_or("no table stream")?;
+                let batch = stream.batch()?;
+                if matches!(field(&batch, "done")?, Value::Bool(true)) {
+                    self.table_stream = None;
+                }
+                return Ok(batch);
+            }
+            "postgresQuery" => return postgres::query(&value),
             "usage" => return Err(crate::USAGE.into()),
             "read" => return Ok(text(fs::read_to_string(word(&value)?).map_err(err)?)),
             "list" => {

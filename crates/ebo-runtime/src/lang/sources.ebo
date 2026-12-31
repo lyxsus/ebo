@@ -3,9 +3,8 @@
 # `registry` folder or null, whether the `network` is allowed, and the revision
 # of the standard `library`.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ join, matchesRegex, split, trim } = std::text.
+{ isNull, null, parseJson } = std::json.
 { sha256, toUtf8 } = std::encoding.
 { try } = src::steps.
 { guard, act, refuse, deliver, passOn, prefixed } = src::calls.

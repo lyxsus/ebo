@@ -1,0 +1,166 @@
+# Enumerate all four-state monoids with identity zero and all two-bit codes.
+...std::prelude.
+...std::collections.
+...std::math::{min, max, floor}.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+states = arange(4).
+codes = d::orders(states, 4).
+
+bit(x, i) = {
+    n = floor(x / (2 ^ i)).
+    n - 2 * floor(n / 2)
+}.
+
+# Reject a partial table only once both sides of a law are determined.
+tables() = {
+    triples = d::words([1, 2, 3], 3).
+    possible(entries) = {
+        cell(i, j) = {
+            k = 3 * (i - 1) + j - 1.
+            if(i == 0 | j == 0, i + j, if(k < count(entries), entries[k], -1))
+        }.
+        valid(t) = {
+            a = cell(t[0], t[1]).
+            b = cell(t[1], t[2]).
+            if(
+                a < 0 | b < 0,
+                true,
+                {
+                    x = cell(a, t[2]).
+                    y = cell(t[0], b).
+                    x < 0 | y < 0 | x == y
+                }
+            )
+        }.
+        count([t for t in triples if !valid(t)]) == 0
+    }.
+    extend(rows, i) = [
+        concat(r, [v]) for r in rows for v in states if possible(concat(r, [v]))
+    ].
+    table(r) = concat(
+        [states],
+        [
+            concat([i], [r[3 * (i - 1) + j] for j in arange(3)]) for i in [1, 2, 3]
+        ]
+    ).
+    [table(row) for row in iterate([[]], 9, extend)]
+}.
+
+separating(m) = {
+    signature(x, observer) = sum(
+        [
+            bit(observer, m[m[a][x]][b]) * (2 ^ (4 * a + b)) for a in states for b in states
+        ]
+    ).
+    count(
+        [
+            i for i in arange(7) if count(uniqueKeys([signature(x, i + 1) for x in states])) == 4
+        ]
+    ) > 0
+}.
+
+encoded(m, code) = [
+    sum(
+        [
+            bit(code[m[x][y]], i) * (2 ^ (4 * code[x] + code[y])) for x in states for y in states
+        ]
+    ) for i in [0, 1]
+].
+
+independent(i) = [
+    sum(
+        [
+            bit(f, 2 * bit(x, i) + bit(y, i)) * (2 ^ (4 * x + y)) for x in states for y in states
+        ]
+    ) for f in arange(16)
+].
+
+local = [independent(0), independent(1)].
+
+profiles(m, costs) = {
+    profile(code) = {
+        values = encoded(m, code).
+        (
+            cost: costs[values[0]] + costs[values[1]],
+            lanes: count([i for i in [0, 1] if values[i] in local[i]]),
+            code: code
+        )
+    }.
+    [profile(code) for code in codes]
+}.
+
+histogram(ms) = [count([m for m in ms if m::lanes == i]) for i in [0, 1, 2]].
+
+enumerate(costs) = {
+    analyze(m) = {
+        options = profiles(m, costs).
+        (
+            lanes: max([o::lanes for o in options]),
+            visible: separating(m),
+            cheaper: min([o::cost for o in options]) < options[0]::cost
+        )
+    }.
+    results = [analyze(m) for m in tables()].
+    histogram(results) == [53, 93, 10] & histogram([m for m in results if m::visible]) == [48, 93, 10] & count(
+        [
+            m for m in results if m::cheaper
+        ]
+    ) == 125
+}.
+
+counter(costs) = {
+    m = [[min(3, i + j) for j in states] for i in states].
+    options = profiles(m, costs).
+    best = options[sortOrder([o::cost for o in options])[0]].
+    max([o::lanes for o in options]) == 0 & options[0]::cost == 9 & best == (cost: 8, lanes: 0, code: [0, 1, 3, 2])
+}.
+
+# Enumerate circuits too, allowing the second output to reuse the first gate.
+oneGate(values) = {
+    gates(a, b) = {
+        both = sum([bit(a, i) * bit(b, i) * (2 ^ i) for i in arange(16)]).
+        [both, a + b - both, a + b - 2 * both]
+    }.
+    uniqueKeys([x for a in values for b in values for x in gates(a, b)])
+}.
+
+pair(a, b) = 65536 * min(a, b) + max(a, b).
+
+shared(costs) = {
+    xor(a, b) = if(a == b, 0, 1).
+    compose(f, g) = bit(g, bit(f, 0)) + 2 * bit(g, bit(f, 1)).
+    m = [[compose(f, g) for g in states] for f in states].
+    affine = [bit(f, 0) + 2 * xor(bit(f, 0), bit(f, 1)) for f in states].
+    options = profiles(m, costs).
+    affineCost = [o::cost for o in options if o::code == affine][0].
+    valid(f, g) = affine[compose(f, g)] == 2 * bit(affine[f], 1) * bit(affine[g], 1) + xor(
+        bit(affine[g], 0),
+        bit(
+            affine[f],
+            0
+        ) * bit(affine[g], 1)
+    ).
+    inputs = [0, 65535, 43690, 52428, 61680, 65280].
+    possibilities(t) = {
+        base = uniqueKeys(concat(inputs, [t])).
+        second = oneGate(base).
+        [pair(a, b) for a in base for b in second]
+    }.
+    possible = uniqueKeys([p for t in oneGate(inputs) for p in possibilities(t)]).
+    key(code) = {
+        e = encoded(m, code).
+        pair(e[0], e[1])
+    }.
+    [options[0]::cost, affineCost, min([o::cost for o in options])] == [6, 3, 3] & count(
+        [
+            f for f in states for g in states if !valid(f, g)
+        ]
+    ) == 0 & count([c for c in codes if key(c) in possible]) == 0
+}.
+
+pub verify(raw) = {
+    costs = std::binary::fromBase64(raw).
+    std::encoding::sha256(costs) == "4aeae82ed14639e780ed19a3421ad846c7d613f4243c1283626c0107f3814e53"
+        & count(codes) == 24 & counter(costs) & shared(costs) & enumerate(costs)
+}.

@@ -17,10 +17,10 @@ proof but need not change the answer.
 Run the independent qualification with an existing debug CLI:
 
 ```sh
-python3 research/incremental/qualify.py
+sh research/incremental/check.sh
 ```
 
-Six sequential revisions matched a Python full rebuild: 7 derived
+Six sequential revisions matched an independent Ebo full rebuild with 7 derived
 evaluations instead of 30, including a diamond, a no-op revision, an
 unchanged derived value, redundant witness withdrawal and final withdrawal.
 Five negative controls refuse stale evaluator version, edits to derived

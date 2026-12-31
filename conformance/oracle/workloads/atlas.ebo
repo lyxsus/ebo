@@ -1,0 +1,116 @@
+# Separate scalar policy and derivatives. No application code, tensors or AD.
+...std::prelude.
+...std::math.
+...std::collections.
+...std::text.
+{ arange } = std::nn.
+history = [[2, 0, 1], [2, 1, 1], [1, 1, -1], [1, 2, -1]].
+
+forward(w, x, y) = {
+    h = w[0] * x + w[2] * y.
+    k = w[1] * x + w[3] * y.
+    p = 1 / (1 + exp(-h)).
+    q = 1 / (1 + exp(-k)).
+    dh = w[4] * p * (1 + h * (1 - p)).
+    dk = w[5] * q * (1 + k * (1 - q)).
+    (
+        score: w[4] * p * h + w[5] * q * k,
+        partial: [dh * x, dk * x, dh * y, dk * y, p * h, q * k]
+    )
+}.
+
+batch(w) = {
+    samples = [forward(w, r[0], r[1]) for r in history].
+    error(i) = samples[i]::score - history[i][2].
+    ids = arange(count(history)).
+    (
+        weights: w,
+        loss: sum([error(i) * error(i) for i in ids]) / count(ids),
+        grad: [
+            2 * sum([error(i) * samples[i]::partial[j] for i in ids]) / count(ids) for j in arange(6)
+        ]
+    )
+}.
+
+update(s) = batch([s::weights[j] - Float64(0.25) * s::grad[j] for j in arange(6)]).
+
+initial = batch([Float64(x) for x in [1, 0, 0, 1, 0, 0]]).
+one = update(initial).
+two = update(one).
+
+score(n) = forward(two::weights, 2, n)::score.
+
+iri(key) = format("https://atlas.example/", key).
+
+people = [["bo", "west"], ["cy", "east"], ["di", "lab"], ["eli", "north"]].
+papers = [
+    ["bo", "b1", "graphs"],
+    ["bo", "b1", "logic"],
+    ["bo", "b2", "logic"],
+    ["cy", "c1", "graphs"],
+    ["cy", "c1", "logic"],
+    ["di", "d1", "graphs"],
+    ["di", "d2", "logic"],
+    ["eli", "e1", "logic"],
+    ["eli", "e2", "graphs"]
+].
+
+frame(edit) = {
+    facts = [r for r in papers if !(r[1] == edit[0] & r[2] in edit[1])].
+    pairs = [
+        [iri(first([r[0] for r in facts if r[1] == k])), iri(k)] for k in uniqueKeys([r[1] for r in facts])
+    ].
+    person(p) = {
+        rows = [r for r in facts if r[0] == p].
+        observed = p == "bo" | edit[2] >= 0.
+        load = if(p == "bo", 1, if(observed, edit[2], 2)).
+        breadth = count(uniqueKeys([r[2] for r in rows])).
+        (
+            name: iri(p),
+            observed: observed,
+            workload: load,
+            breadth: breadth,
+            score: forward(two::weights, breadth, load)::score
+        )
+    }.
+    eligible = [
+        person(p[0]) for p in people if p[1] != "lab" & count([r for r in pairs if r[0] == iri(p[0])]) >= 2
+    ].
+    ordered = [
+        eligible[i] for i in sortOrder([count([y for y in eligible if y::score > x::score]) for x in eligible])
+    ].
+    (
+        pairs: pairs,
+        witnesses: count(facts),
+        items: ordered,
+        leaders: [p::name for p in ordered if p::score == ordered[0]::score]
+    )
+}.
+
+unchanged = ["", [], -1].
+edits = [
+    unchanged,
+    ["b1", ["logic"], -1],
+    unchanged,
+    ["", [], 0],
+    ["", [], 1],
+    ["b2", ["logic"], -1],
+    ["b1", ["logic", "graphs"], -1]
+].
+
+pub oracle() = (
+    inputs: [r[i] for r in history for i in [0, 1]],
+    labels: [r[2] for r in history],
+    losses: [initial::loss, one::loss, two::loss],
+    firstWeights: one::weights,
+    grad: one::grad,
+    weights: two::weights,
+    firstScores: [forward(one::weights, 2, n)::score for n in [1, 2]],
+    scores: [score(n) for n in [1, 2]],
+    frames: [frame(e) for e in edits],
+    noLeader: [count(frame(["", [], n])::leaders) == 0 for n in arange(3)],
+    strictlyAhead: [score(n) > score(1) for n in arange(3)],
+    tied: [score(n) == score(1) for n in arange(3)]
+).
+
+pub test_policy() = oracle()::strictlyAhead == [true, false, false] & count(frame(unchanged)::items) == 2.

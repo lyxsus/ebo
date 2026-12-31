@@ -1,7 +1,7 @@
 # Exact arithmetic on lists of numbers.
 
 ...std::prelude.
-...src::collections.
+{ reduceRows } = src::collections.
 
 # Multiply two equally long lists item by item and add the products.
 pub dot(xs, ys) = {

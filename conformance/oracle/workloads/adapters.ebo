@@ -1,0 +1,28 @@
+p = [a0, b0].
+labels = Int64[0, 1, 2, 3, 4, 0].
+
+model(t, x) = lora(x, base, t[0], t[1], 0.75).
+
+loss(t) = crossEntropy(model(t, X), labels).
+
+dX = gradient(x => crossEntropy(model(p, x), labels), X).
+
+update(s, i) = adamw(s, gradient(loss, s::params)).
+
+s0 = adamw(p, rate: 0.03, model: base).
+saved = trainingCheckpoint(iterate(s0, 2, update)).
+end = iterate(restoreTraining(s0, saved), 3, update).
+
+read(t) = [toList(t[0]), toList(t[1])].
+
+merged = mergeLora(base, p[0], p[1], 0.75).
+test = [
+    toList(model(p, X)),
+    toList(linear(X, merged)),
+    loss(p),
+    read(gradient(loss, p)),
+    toList(dX),
+    read(end::params),
+    loss(end::params),
+    extra
+].

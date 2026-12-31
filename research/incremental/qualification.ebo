@@ -1,6 +1,4 @@
 ...std::prelude.
-...std::collections.
-...std::math.
 increment = src::dependencies.
 
 evaluate(node, values) = if {

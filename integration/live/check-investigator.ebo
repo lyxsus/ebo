@@ -1,0 +1,133 @@
+# The host supplies observations only after the resident investigator has
+# requested the matching action. Invalid edits preserve both graph and base.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+
+message(id, scope, action, value) = format(
+    "<",
+    id,
+    "> <urn:investigation:scope> ",
+    toJson(scope),
+    " ; <urn:investigation:action> ",
+    toJson(action),
+    " ; <urn:investigation:value> ",
+    toJson(value),
+    " ."
+).
+
+id(revision) = format("urn:message:", revision).
+
+begin(scope, n) = message(id(n), scope, "prediction-failure", "lookup-missed").
+
+cache(scope, n, value) = message(id(n), scope, "cache", value).
+
+source(n) = message(id(n), "A", "source", "present").
+
+edit(n, before, after) = (base: n, remove: before, add: after).
+
+opened = edit(0, "", begin("A", 0)).
+a = (scope: "A", answer: "cold-cache").
+b = (scope: "B", answer: "stale-index").
+
+active(out, scope, findings, last) = {
+    d = out::decision.
+    out::scope == scope & out::findings == findings & out::lastFinding == last & d::status == "experiment"
+        & d::actionId == "cache" & d::spent == 0 & d::steps == [] & d::answer == ""
+}.
+
+closed(out, scope, answer, findings, last, spent, expected) = {
+    d = out::decision.
+    ids = [s::observation::id for s in d::steps].
+    out::scope == scope & out::findings == findings & out::lastFinding == last
+        & d::status == if(answer == "", "outside-model", "consensus") & d::answer == answer & d::actionId == ""
+        & d::spent == spent & count(uniqueKeys(ids)) == count(ids) & [
+            [s::action, s::observation::value] for s in d::steps
+        ] == expected
+}.
+
+pub next(i, r) = {
+    status(s, n) = r::status == s & r::revision == n.
+    if {
+        i == 0 => require(status("ready", 0), (inspect: true), message: "not ready");
+        i == 1 => require(
+            status("running", 0) & r::stages == ["decodeMessage", "classifyMessage", "handle"],
+            opened,
+            message: "wrong mapped stages"
+        );
+        i == 2 => require(
+            status("accepted", 1) & active(r::output, "A", 0, null()),
+            opened,
+            message: "first probe"
+        );
+        i == 3 => require(
+            status("error", 1) & r::resnapshot,
+            (base: 1, add: "<urn:side> <urn:noise> \"irrelevant\" ."),
+            message: "accepted stale replay"
+        );
+        i == 4 => require(
+            status("idle", 2),
+            edit(2, begin("A", 0), message(id(2), "A", "source", "out-of-order")),
+            message: "unexpected idle response"
+        );
+        i == 5 => require(
+            status("error", 2) & matchesRegex(r::error, "receipt does not match the pending probe"),
+            edit(2, begin("A", 0), cache("A", 2, "miss")),
+            message: "wrong out-of-order response"
+        );
+        i == 6 => {
+            d = r::output::decision.
+            require(
+                status("accepted", 3) & r::output::scope == "A" & d::spent == 1 & d::tier == 1 & d::refuted == ["index"]
+                    & d::status == "experiment" & d::actionId == "source" & d::answer == "",
+                edit(
+                    3,
+                    cache("A", 2, "miss"),
+                    message(d::steps[0]::observation::id, "A", "source", "present")
+                ),
+                message: "incorrect source probe"
+            )
+        };
+        i == 7 => require(
+            status("error", 3) & matchesRegex(r::error, "\\[T001\\]")
+                & matchesRegex(r::error, "receipt does not match the issued experiment"),
+            edit(3, cache("A", 2, "miss"), source(3)),
+            message: "wrong duplicate-ID rejection"
+        );
+        i == 8 => require(
+            status("accepted", 4) & closed(
+                r::output,
+                "A",
+                a::answer,
+                1,
+                a,
+                4,
+                [["cache", "miss"], ["source", "present"]]
+            ),
+            edit(4, source(3), begin("B", 4)),
+            message: "incorrect first finding"
+        );
+        i == 9 => require(
+            status("accepted", 5) & active(r::output, "B", 1, a),
+            edit(5, begin("B", 4), cache("B", 5, "hit")),
+            message: "second probe"
+        );
+        i == 10 => require(
+            status("accepted", 6) & closed(r::output, "B", b::answer, 2, b, 1, [["cache", "hit"]]),
+            edit(6, cache("B", 5, "hit"), begin("C", 6)),
+            message: "incorrect second finding"
+        );
+        i == 11 => require(
+            status("accepted", 7) & active(r::output, "C", 2, b),
+            edit(7, begin("C", 6), cache("C", 7, "unknown")),
+            message: "third probe"
+        );
+        i == 12 => require(
+            status("accepted", 8) & closed(r::output, "C", "", 2, b, 1, [["cache", "unknown"]]),
+            (cancel: true),
+            message: "incorrect outside-model refusal"
+        );
+        else => require(i == 13 & status("cancelled", 8), true, message: "cancellation failed")
+    }
+}.

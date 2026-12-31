@@ -1,0 +1,102 @@
+# Compare right and two-sided contexts, then recover additive measurements
+# from the continuation classes of anonymous letters.
+...std::prelude.
+...std::collections.
+...std::math::{min, floor}.
+...std::nn::{arange}.
+...std::json::{toJson}.
+d = src::"domains.ebo".
+l = src::"exact.ebo".
+e = src::"expressions.ebo".
+
+pub test_contexts() = {
+    identity = [0, 1, 2].
+    letters = [[1, 1, 1], [0, 2, 0]].
+    compose(f, g) = [g[i] for i in f].
+    expand(xs, i) = {
+        next = compose(xs[floor(i / 2)], letters[i - 2 * floor(i / 2)]).
+        if(next in xs, xs, concat(xs, [next]))
+    }.
+    elements = iterate([identity], 10, expand).
+    classes(left, right) = count(
+        uniqueKeys(
+            [
+                toJson([compose(compose(a, x), b)[0] == 2 for a in left for b in right]) for x in elements
+            ]
+        )
+    ).
+    count(elements) == 5 & count([x for x in elements for g in letters if !(compose(x, g) in elements)]) == 0
+        & classes([identity], [identity]) == 2 & classes([identity], elements) == 3 & classes(elements, elements) == 5
+}.
+
+pub test_disjointness() = {
+    bits = arange(6).
+    worlds = d::subsets(bits).
+    updates = d::words([0, 1, 2], 6).
+    size(w) = min(3, count(w)).
+    accepts(x, y) = count(uniqueKeys(concat(x, y))) <= 2.
+    unionSignature(x) = toJson([accepts(x, y) for y in worlds]).
+    mutableSignature(x) = toJson(
+        [
+            count([i for i in bits if edit[i] == 1 | (edit[i] == 0 & i in x)]) <= 2 for edit in updates
+        ]
+    ).
+    errors = [
+        [x, y] for x in worlds for y in worlds if (size(x) + size(y) <= 2) != accepts(x, y)
+    ].
+    count(uniqueKeys([size(x) for x in worlds])) == 4 & count(uniqueKeys([unionSignature(x) for x in worlds])) == 23
+        & count(uniqueKeys([mutableSignature(x) for x in worlds])) == 64 & count(errors) == 75 & count(
+            [
+                p for p in errors if count([i for i in p[0] if i in p[1]]) == 0
+            ]
+        ) == 0
+}.
+
+letters = [[t, v] for t in arange(4) for v in [-1, 0, 1]].
+indices = arange(count(letters)).
+
+bags(n) = {
+    extend(previous, i) = [
+        concat(row, [j]) for row in previous for j in indices if i == 0 | j >= row[i - 1]
+    ].
+    iterate([[]], n, extend)
+}.
+
+training = concat(bags(1), bags(2), bags(3)).
+held = concat(bags(4), bags(5)).
+
+recover(weights) = {
+    mass(i) = weights[letters[i][0]].
+    total(i) = mass(i) * letters[i][1].
+    oracle(xs) = sum([total(i) for i in xs]) / sum([mass(i) for i in xs]).
+    behavior = [
+        concat([oracle(xs)], [oracle(concat(xs, [i])) for i in indices]) for xs in training
+    ].
+    signatures = e::groups(behavior).
+    multiplicities = [[count([j for j in xs if j == i]) for i in indices] for xs in training].
+    difference(a, b) = [multiplicities[a][i] - multiplicities[b][i] for i in indices].
+    equations = [difference(j, g[0]) for g in signatures for j in g if j != g[0]].
+    basis = l::nulls(equations).
+    a = [v / basis[0][1] for v in basis[0]].
+    b = [v / basis[1][2] for v in basis[1]].
+    encode(xs) = [sum([a[i] for i in xs]), sum([b[i] for i in xs])].
+    programs = e::programs(2).
+    fits = e::decoders(
+        [p for level in programs for p in level],
+        [encode(xs) for xs in training],
+        [r[0] for r in behavior]
+    ).
+    classes(j) = count(e::groups([[r[0], r[j + 1]] for r in behavior])).
+    adaptive = [[r[0], if(r[0] != -1, r[1], r[2])] for r in behavior].
+    (
+        weights != [1, 2, 4, 8] | (
+            count(e::groups([[r[0]] for r in behavior])) == 101 & count([i for i in indices if classes(i) != 213]) == 0
+                & count(signatures) == 231 & count(e::groups(adaptive)) == 231
+        )
+    ) & count(basis) == 2 & a == [mass(i) - total(i) for i in indices] & b == [total(i) for i in indices]
+        & [count(level) for level in programs] == [2, 16, 256] & fits == [["/", 1, ["+", 0, 1]], ["/", 1, ["+", 1, 0]]]
+        & count([xs for xs in held if e::run(fits[0], encode(xs)) != oracle(xs)]) == 0
+}.
+
+pub test_anonymous_letters() = count(training) == 454 & count(held) == 5733 & recover([1, 2, 4, 8])
+    & recover([1, 1, 1, 1]) & recover([1, 2, 5, 10]).

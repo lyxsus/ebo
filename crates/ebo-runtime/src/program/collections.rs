@@ -210,6 +210,12 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
             Some(v) => record([("tag", Text("Some".into())), ("value", v.clone())]),
             None => record([("tag", Text("None".into()))]),
         }),
+        ("fromEntries", [List(rows)]) => super::records::from_entries(rows).map(Record),
+        ("revise", [Record(current), Record(updates)]) => super::records::revise(
+            current,
+            updates.iter().map(|(k, v)| (k.to_string(), v.clone())),
+        )
+        .map(Record),
         ("entries", [Value::Map(m)]) => Ok(List(
             m.entries()
                 .map(|(k, v)| record([("key", k), ("value", v.clone())]))

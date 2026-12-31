@@ -1,0 +1,115 @@
+# Search finite measurements, then prove the result with a two-token
+# polynomial identity. The search never consults the target formula.
+...std::prelude.
+...std::collections.
+...std::nn::{arange}.
+...std::math::{exp, log, floor}.
+...std::tensor::{tensor, toList}.
+linear = src::"exact.ebo".
+
+attention(xs) = {
+    mass = sum([2 ^ x[0] for x in xs]).
+    sum([x[1] * ((2 ^ x[0]) / mass) for x in xs])
+}.
+
+power(x, n) = if(n == 0, 1, x ^ n).
+
+moment(key, xs) = sum(
+    [
+        power(x[0], key[0]) * power(x[1], key[1]) * (2 ^ (key[2] * x[0])) for x in xs
+    ]
+).
+
+features(n, exponential) = [
+    [i, j, k] for i in arange(n + 1) for j in arange(n + 1) for k in arange(n + 1) if i + j + k <= n & (
+        exponential | k == 0
+    )
+].
+
+propose(examples, keys) = {
+    equation(e) = {
+        row = [moment(k, e::bag) for k in keys].
+        concat(row, [-e::answer * x for x in row])
+    }.
+    solutions = linear::nulls([equation(example) for example in examples]).
+    n = count(keys).
+    form(offset) = [
+        (key: keys[i], c: solutions[0][i + offset]) for i in arange(n) if solutions[0][offset + i] != 0
+    ].
+    require(
+        count(solutions) <= 1,
+        if(solutions == [], [], [form(0), form(n)]),
+        message: "underdetermined attention proposal"
+    )
+}.
+
+odd(x) = 2 * floor(x / 2) != x.
+
+verifies(p, q) = {
+    positive = count([t for t in q if t::c < 0 | odd(t::key[0]) | odd(t::key[1])]) == 0 & count(
+        [
+            t for t in q if t::c > 0 & t::key[0] == 0 & t::key[1] == 0
+        ]
+    ) > 0.
+    expand(form, other, sign) = [
+        (key: std::json::toJson(pair), value: sign * t::c) for t in form for pair in [[t::key, other], [other, t::key]]
+    ].
+    terms = concat(expand(p, [0, 0, 1], 1), expand(q, [0, 1, 1], -1)).
+    positive & count(
+        [
+            t for t in concat(p, q) if count(t::key) != 3 | count([i for i in t::key if i < 0 | floor(i) != i]) > 0
+        ]
+    ) == 0 & count(
+        [
+            g for g in groupByKey(terms, "key") if sum([t::value for t in g::items]) != 0
+        ]
+    ) == 0
+}.
+
+heldOut(forms) = {
+    letters = [[t, v] for t in [-7, 1, 6] for v in [-4, 1, 5]].
+    ix = arange(count(letters)).
+    bags = [
+        [letters[a], letters[b], letters[c], letters[d]] for a in ix for b in ix for c in ix for d in ix if b >= a
+            & c >= b & d >= c
+    ].
+    encode(xs) = [sum([t::c * moment(t::key, xs) for t in form]) for form in forms].
+    valid(xs, i) = {
+        a = encode([xs[j] for j in arange(4) if j < i]).
+        b = encode([xs[j] for j in arange(4) if j >= i]).
+        (a[0] + b[0]) / (a[1] + b[1]) == attention(xs)
+    }.
+    count(bags) * 5 == 2475 & count([xs for xs in bags for i in arange(5) if !valid(xs, i)]) == 0
+}.
+
+pub test_propose_then_prove() = {
+    letters = [[t - 3, v] for t in arange(7) for v in [-2, 0, 3]].
+    ix = arange(count(letters)).
+    bags = concat(
+        [[x] for x in letters],
+        [[letters[i], letters[j]] for i in ix for j in ix if i < j]
+    ).
+    examples = [(bag: xs, answer: attention(xs)) for xs in bags].
+    smaller = [[0, false], [1, false], [1, true], [2, false]].
+    forms = propose(examples, features(2, true)).
+    p = forms[0].
+    q = forms[1].
+    constant = [(key: [0, 0, 0], c: 1)].
+    count(examples) == 231 & count(
+        [k for k in smaller if propose(examples, features(k[0], k[1])) != []]
+    ) == 0 & p == [(key: [0, 1, 1], c: 1)] & q == [(key: [0, 0, 1], c: 1)] & verifies(p, q) & !verifies(p, constant)
+        & !verifies([], []) & !verifies(concat(p, constant), q) & heldOut(forms)
+}.
+
+pub test_same_forward_summary_different_backward() = {
+    observed(xs) = [sum(xs), count(xs)].
+    gradient(xs) = [(x - sum(xs) / count(xs)) / count(xs) for x in xs].
+    observed([0, 2]) == observed([1, 1]) & gradient([0, 2]) != gradient([1, 1])
+}.
+
+pub test_float32_can_erase_log_mass() = {
+    score = 2 ^ 24.
+    rounded = toList(tensor("Float32", [score + log(2), score])).
+    rounded[0] == rounded[1] & 1 / (1 + exp(rounded[0] - rounded[1])) == 1 / 2
+        & 1 / (1 + 2 * exp(score - score)) == 1 / 3
+}.

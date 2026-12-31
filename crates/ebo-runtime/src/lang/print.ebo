@@ -1,8 +1,7 @@
 # How printed results write names, and how they break long values into lines.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ findRegex, join, matchesRegex, replaceRegex, split } = std::text.
+{ toJson } = std::json.
 
 WIDTH = 100.
 

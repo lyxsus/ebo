@@ -54,8 +54,7 @@ Count an actual violation in its row even if a later retry succeeds.
 
 ## Native owner controls
 
-Use the existing `delivery/owner.rs` and `delivery/source.ebo` fixture in
-Ebobo's `research/ebonet` as the behavioral anchor. The host alone checks
+Use the independently supplied delivery fixture as the behavioral anchor. The host alone checks
 the retained `DeliveryId` against `pending_delivery()` and calls
 `acknowledge`. Trace the outcome of local equality checks, never token
 contents. The original host starts silently and lacks a readout for

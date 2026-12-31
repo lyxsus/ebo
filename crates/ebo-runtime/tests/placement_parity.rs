@@ -2,16 +2,11 @@
 use ebo_runtime::program::parallel::{Plan, Policy};
 use serde_json::json;
 
-const DIAMOND: &str = include_str!("../../../integration/placement-parity/diamond.ebo");
+const DIAMOND: &str = include_str!("../../../integration/parallel/diamond.ebo");
 
 #[test]
 fn local_sequential_and_parallel_placements_agree_on_exact_integer_result() {
-    let plan = Plan::compile(
-        "integration/placement-parity/diamond.ebo",
-        DIAMOND,
-        "result",
-    )
-    .unwrap();
+    let plan = Plan::compile("integration/parallel/diamond.ebo", DIAMOND, "result").unwrap();
 
     assert_eq!(plan.tasks().len(), 4);
     let base_consumers: Vec<_> = plan

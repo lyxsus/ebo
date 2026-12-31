@@ -458,7 +458,9 @@ private theorem distinct_go (ks : List Key) : ∀ acc : List Key, acc.Nodup →
         exact ⟨List.pairwise_append.2 ⟨d, by simp, fun a ma b mb => by
           rintro rfl; exact m (by simp only [List.mem_singleton] at mb; exact mb ▸ ma)⟩, fun k => by simp⟩
     have := ih _ new.1
-    exact ⟨this.1, fun k => by simp only [List.foldl_cons, this.2, new.2, List.mem_cons, or_assoc]⟩
+    refine ⟨this.1, ?_⟩
+    intro k
+    rw [List.foldl_cons, this.2 k, new.2 k, List.mem_cons, or_assoc]
 
 theorem distinct_nodup (ks : List Key) : (distinct ks).Nodup := (distinct_go ks [] .nil).1
 theorem mem_distinct (ks : List Key) (k : Key) : k ∈ distinct ks ↔ k ∈ ks := by

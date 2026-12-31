@@ -68,13 +68,14 @@ is the trace. Keep compiler and host diagnostics separate.
 
 ```sh
 cargo build --locked --offline -p ebo-runtime --no-default-features --example reactive_investigators
-target/debug/examples/reactive_investigators ../ebobo/src/ebobo/investigation/engine.ebo > trace.jsonl
-python3 -B scripts/check_live_investigators.py trace.jsonl
+EBO_REGISTRY=${EBO_REGISTRY:-../ebo-registry/registry}
+target/debug/examples/reactive_investigators "$EBO_REGISTRY/ebo-investigation/0.1.0/engine.ebo" > trace.jsonl
+sh scripts/check_live_investigators.sh trace.jsonl
 ```
 
 The Rust fixture compares every output with a fresh ordinary serial process.
-The [independent checker](../scripts/check_live_investigators.py) uses
-Python's standard library and the scripted cases. It reconstructs probes,
+The [independent checker](../integration/live/replay.ebo) uses
+Ebo to replay the scripted cases. The launcher requires jq and an Ebo executable on PATH (or EBO_BIN). It reconstructs probes,
 observations, costs, decisions, last findings, credit and cancellation.
 It requires the scheduled order and rejects thirteen altered traces.
 The reference checks are finite tests. They do not prove general fairness.

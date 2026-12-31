@@ -2,8 +2,10 @@
 ...std::prelude.
 ...std::rdf::prelude.
 ...std::json.
+{ sha256, toUtf8 } = std::encoding.
+api = packages::openapi.
 { known, unique } = std::rdf.
-{ filter, has, resolve } = src::"./contract.ebo".
+{ filter, has, resolve } = packages::schema.
 shop:: = <urn:shop:>.
 sku:: = <urn:shop:sku:>.
 
@@ -35,9 +37,15 @@ pub unknown = (state: "Unknown").
 
 offer(id, code, amount, currency, stock) = (id: id, code: code, amount: amount, currency: currency, stock: stock).
 
-pub fromJson(rows) = map(
+# The mapping is local to this provider. Even a matching SKU in another
+# shop is a different offer. The RDF fixture describes Tbilisi only.
+pub revision = "urn:shop:offer-mapping:v1".
+
+identity(shop, code) = sku::(sha256(toUtf8(toJson([shop, code])))).
+
+pub fromJson(shop, rows) = map(
     r => offer(
-        sku::(r::sku),
+        identity(shop, r::sku),
         r::sku,
         r::price,
         r::currency,
@@ -55,7 +63,7 @@ pub fromGraph(data) = {
             row = view[id].
             stock = known(row::(shop::stock)).
             offer(
-                id,
+                identity("tbilisi", unique(row::(shop::code))),
                 unique(row::(shop::code)),
                 unique(row::(shop::price)),
                 unique(row::(shop::currency)),
@@ -68,6 +76,29 @@ pub fromGraph(data) = {
         },
         known(subjects(view, shop::Offer))
     )
+}.
+
+# Preserve source rows and declarations beside the narrower mapped view.
+pub mappedView(reply) = if(
+    reply::tag != "Valid",
+    reply,
+    (
+        tag: "Mapped",
+        revision: revision,
+        observation: reply,
+        offers: fromJson(reply::provenance::inputs::shop, reply::value),
+        unmapped: ["weight"]
+    )
+).
+
+pub shippingKg(view, index) = {
+    weight = api::field(view::observation, [index, "weight"]).
+    if {
+        weight::tag != "Present" => weight;
+        weight::unit == "Unknown" =>
+            (tag: "Refused", reasons: ["weight: unknown unit"], iri: weight::iri);
+        else => (tag: "Refused", reasons: ["weight: no reviewed conversion"], iri: weight::iri)
+    }
 }.
 
 # Works on the view and never asks where it came from.

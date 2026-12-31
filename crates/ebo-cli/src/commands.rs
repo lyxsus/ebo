@@ -103,7 +103,9 @@ pub fn options(command: &str, args: &[String]) -> Result<Options, String> {
         network: is("network"),
         self_hosted: is("selfHosted"),
         check: {
-            if is("net") {
+            if let Some(path) = word("httpGrants") {
+                crate::net::install_grants(&path)?;
+            } else if is("net") {
                 ebo_runtime::program::network::allow(crate::net::send);
             }
             is("check")

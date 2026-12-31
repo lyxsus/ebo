@@ -1,9 +1,9 @@
 # The page that `ebo run` prints. The host gives a word for the kind of each
 # value and then its parts. Every other word is written here.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put, sortOrder } = std::collections.
+{ format, join, lower, matchesRegex, parseInt, replace, replaceRegex, trim } = std::text.
+{ isNull } = std::json.
 { floor } = std::math.
 {
     size, glue, vocabularies, plain, quoted, written, short, shorten, textual, sequence, named, flat, called, word, list, data, line, spaces, table, largest

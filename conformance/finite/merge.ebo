@@ -1,0 +1,137 @@
+# Infer both coordinates and a bilinear merge from singletons and ordered
+# pairs. The order-sensitive control must pass with asymmetric forms.
+...std::prelude.
+...std::collections.
+...std::nn::{arange}.
+e = src::"expressions.ebo".
+l = src::"exact.ebo".
+
+letters = [[t, v] for t in arange(3) for v in [-1, 0, 1]].
+n = count(letters).
+ix = arange(n).
+one = [1 for i in ix].
+constant = [1 for i in arange(n + n * n)].
+
+recurrence(xs) = {
+    step(x, i) = (2 ^ xs[i][0]) * x + xs[i][1].
+    iterate(0, count(xs), step)
+}.
+
+analyze(c) = {
+    row = c::values.
+    singles = [row[i] for i in ix].
+    pairs = [[row[n + n * i + j] for j in ix] for i in ix].
+    slices = concat(pairs, l::transposed(pairs)).
+    (
+        name: c::name,
+        values: row,
+        singles: singles,
+        slices: slices,
+        dimension: count(l::basis(concat([one, singles], slices)))
+    )
+}.
+
+# The singleton columns must be independent. Both pair slices must lie
+# in their span, which is at most three dimensional with the constant.
+closed(choice) = {
+    rows = concat([one], [c::singles for c in choice]).
+    count(l::basis(rows)) == count(rows) & count(
+        l::basis(
+            concat(
+                rows,
+                [
+                    r for c in choice for r in c::slices
+                ]
+            )
+        )
+    ) == count(rows)
+}.
+
+states(choice) = l::transposed(concat([constant], [c::values for c in choice])).
+
+fit(choice) = {
+    values = states(choice).
+    anchors = l::anchors([values[i] for i in ix]).
+    inv = anchors::inverse.
+    form(row) = {
+        square = [[row[n + n * i + j] for j in anchors::indices] for i in anchors::indices].
+        l::product(l::product(inv, square), l::transposed(inv))
+    }.
+    [form(row) for row in l::transposed(values)]
+}.
+
+trees(n) = [p for level in e::programs(n) for p in level].
+
+three = trees(3).
+four = trees(4).
+
+solve(choice, answers) = {
+    inputs = [concat(row, [0]) for row in states(choice)].
+    fits = e::decoders(if(count(choice) == 1, three, four), inputs, answers).
+    (choice: choice, decoder: if(fits == [], [], [fits[0]]))
+}.
+
+pub search(orderedTask) = {
+    observe(xs, prefix) = if(
+        orderedTask,
+        recurrence(concat(prefix, xs)),
+        e::pool(concat(prefix, xs))
+    ).
+    seeds = e::seeds(letters, observe, [[0, 0]], [[0, 1]], false).
+    columns = [analyze(c) for level in e::levels(seeds, 2) for c in level].
+    kept = [c for c in columns if c::dimension <= 3].
+    ids = arange(count(kept)).
+    choices = concat(
+        [[x] for x in kept],
+        [[kept[i], kept[j]] for i in ids for j in ids if i < j]
+    ).
+    solutions = [solve(choice, seeds[0]::values) for choice in choices if closed(choice)].
+    decoded = [s for s in solutions if s::decoder != []].
+    names = if(orderedTask, ["m", "(q-m)"], ["(p/(q-p))", "(1/(q-p))"]).
+    selected = [s for s in decoded if [c::name for c in s::choice] == names][0].
+    (
+        sizes: [count(columns), count(kept), count(solutions), count(decoded)],
+        forms: fit(selected::choice),
+        decoder: selected::decoder[0]
+    )
+}.
+
+held = [[t, v - 2] for t in arange(4) for v in arange(5)].
+ids = arange(count(held)).
+
+verify(orderedTask) = {
+    result = search(orderedTask).
+    forms = result::forms.
+    oracle(xs) = if(orderedTask, recurrence(xs), e::pool(xs)).
+    state(xs) = {
+        m = oracle(xs).
+        p = oracle(concat([[0, 0]], xs)).
+        q = oracle(concat([[0, 1]], xs)).
+        if(orderedTask, [1, m, q - m], [1, p / (q - p), 1 / (q - p)])
+    }.
+    singles = [state([x]) for x in held].
+    pairs = [[l::merge(forms, x, y) for y in singles] for x in singles].
+    check(i, j, k) = {
+        xs = [held[i], held[j], held[k]].
+        expected = state(xs).
+        left = l::merge(forms, pairs[i][j], singles[k]).
+        right = l::merge(forms, singles[i], pairs[j][k]).
+        accepts(y) = y == expected & e::run(result::decoder, concat(y, [0])) == oracle(xs).
+        accepts(left) & accepts(right)
+    }.
+    result::sizes == if(orderedTask, [108, 62, 937, 472], [267, 19, 26, 3]) & l::associative(forms) & (
+        count(
+            [
+                f for f in forms if l::transposed(f) != f
+            ]
+        ) > 0
+    ) == orderedTask & count(
+        [
+            i for i in ids for j in ids if pairs[i][j] != state([held[i], held[j]])
+        ]
+    ) == 0 & count(held) ^ 3 * 2 == 16000 & count([i for i in ids for j in ids for k in ids if !check(i, j, k)]) == 0
+}.
+
+pub test_pool() = verify(false).
+
+pub test_recurrence() = verify(true).

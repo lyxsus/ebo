@@ -1,0 +1,122 @@
+# E183 independent replay. Parse the archive framing and literal tables
+# without invoking the skill loader or executing the embedded program.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::binary.
+...std::encoding.
+...std::json.
+...std::tensor::{slice, tensor}.
+...std::nn::{arange}.
+
+archive(input) = {
+    raw = fromBase64(input::raw).
+    start = 16 + sum([raw[8 + i] * (256 ^ i) for i in arange(8)]).
+    header = parseJson(fromUtf8(slice(raw, 16, start))).
+    read(acc, i) = {
+        descriptor = header::blobs[i].
+        end = acc::offset + descriptor::bytes.
+        blob = slice(raw, acc::offset, end).
+        digest = sha256(blob).
+        require(
+            digest == descriptor::sha256 & get(acc::files, digest)::tag != "Some",
+            (offset: end, files: put(acc::files, digest, blob)),
+            message: "invalid or repeated EBOB blob"
+        )
+    }.
+    result = iterate((offset: start, files: emptyMap()), count(header::blobs), read).
+    same(file) = {
+        paths = [e for e in header::files if e::path == file::path].
+        count(paths) == 1 & get(result::files, paths[0]::sha256)::value == fromBase64(file::data)
+    }.
+    require(
+        slice(raw, 0, 8) == hex"45424f42010d0a1a" & result::offset == byteLength(raw) & count(header::files) == 6
+            & count(input::files) == 6 & count([f for f in input::files if !same(f)]) == 0,
+        sha256(raw),
+        message: "EBOB framing or member mismatch"
+    )
+}.
+
+constant(source, key) = {
+    rows = [
+        split(line, " = ")[1] for line in lines(source) if split(line, " = ")[0] == key
+    ].
+    require(
+        count(rows) == 1,
+        parseJson(split(rows[0], ".")[0]),
+        message: "missing E183 table"
+    )
+}.
+
+bytes(xs) = tensorBytes(tensor("UInt8", xs)).
+
+checkOperation(spec, op, row) = {
+    # Length and gather indices are little endian u64. E183 indices fit a byte.
+    encoded = bytes(
+        [
+            if(i == 0, x, 0) for x in concat([count(row)], row) for i in arange(8)
+        ]
+    ).
+    challenge = bytes([probe[i] for probe in spec::bank::challenges for i in row]).
+    digest = fromHex(sha256(challenge)).
+    sha256(concat(toUtf8("ebo.gather.v1"), hex"00", encoded)) == op::sha256 & digest[0] * 256 + digest[1] == op::id
+}.
+
+pub gather(payload, operations, actions) = {
+    one(xs, i) = [xs[j] for j in operations[actions[i]]].
+    iterate(payload, count(actions), one)
+}.
+
+pub replay(input) = {
+    file(path) = fromUtf8(fromBase64([f::data for f in input::files if f::path == path][0])).
+    spec = parseJson(file("skill.json")).
+    table = parseJson(file("kernel.json")).
+    source = file("skill.ebo").
+    ids = constant(source, "identifiers").
+    shape = constant(source, "shape").
+    statesA = constant(source, "statesA").
+    statesB = constant(source, "statesB").
+    ordersA = constant(source, "ordersA").
+    ordersB = constant(source, "ordersB").
+    indices(id) = [row::indices for row in input::bank::rows if row::id == id][0].
+    operations = [indices(id) for id in ids].
+    step(a, b, e) = (
+        next: [statesA[a][e], statesB[b][e]],
+        actions: concat(ordersA[a][e], ordersB[b][e])
+    ).
+    inputs = [
+        [a, b, e] for a in arange(shape[0]) for b in arange(shape[1]) for e in arange(shape[2])
+    ].
+    rows = [step(x[0], x[1], x[2]) for x in inputs].
+    demo = input::demo.
+    advance(history, i) = {
+        last = history[i].
+        row = step(last[0][0], last[0][1], demo::events[i]).
+        concat(history, [[row::next, gather(last[1], operations, row::actions)]])
+    }.
+    history = iterate([[demo::state, demo::payload]], count(demo::events), advance).
+    steps = [history[i + 1] for i in arange(count(demo::events))].
+    require(
+        sha256(toUtf8(source)) == spec::origin::sha256 & table::sourceSha256 == spec::origin::sha256 & count(
+            [
+                op for op in spec::bank::operations if !checkOperation(spec, op, indices(op::id))
+            ]
+        ) == 0 & table::identifiers == ids & table::rows == rows
+            & shape == concat(spec::domain::states, [spec::domain::events])
+            & sha256(toUtf8(toJson(steps))) == "09bda3ab866a770d227f24129a87f55c5c9f84e2687dda94b8a07dd8f04ed1e0",
+        (
+            pin: archive(input),
+            inputs: inputs,
+            records: [concat(row::next, row::actions) for row in rows],
+            shape: shape,
+            outputs: concat(
+                spec::domain::states,
+                [count(operations) for i in arange(spec::domain::actions)]
+            ),
+            width: spec::bank::width,
+            operations: operations,
+            steps: steps
+        ),
+        message: "E183 contract or replay mismatch"
+    )
+}.

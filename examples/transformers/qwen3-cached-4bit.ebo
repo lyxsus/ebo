@@ -1,0 +1,79 @@
+# Cached Qwen3 with affine 4-bit projections and embedding rows.
+n = count(tokens).
+heads = config::("num_attention_heads").
+kvHeads = config::("num_key_value_heads").
+dim = config::("head_dim").
+eps = config::("rms_norm_eps").
+
+param(i, name) = weights::(format("model.layers.", i, ".", name, ".weight")).
+
+packed(key) = quantizedWeight(
+    weights::(format(key, ".weight")),
+    weights::(format(key, ".scales")),
+    offsets: weights::(format(key, ".biases")),
+    groupSize: 64
+).
+
+project(x, i, name) = linear(x, packed(format("model.layers.", i, ".", name))).
+
+norm(x, w) = toFloat32(w) * (x * rsqrt(meanLast(x * x) + eps)).
+
+# Rotary angles, shared by every layer and head.
+inv = 1 / (config::("rope_theta") ^ (toFloat32(arange(0, dim, 2)) / dim)).
+freq = reshape(toFloat32(arange(position, position + n, 1)), [n, 1]) * inv.
+angles = concatLast(freq, freq).
+c = cos(angles).
+s = sin(angles).
+
+rotate(parts) = concatLast(-parts[1], parts[0]).
+
+rope(x) = x * c + rotate(chunk(x, 2)) * s.
+
+split(x, h) = reshape(x, [n, h, dim]).
+
+query(x, i) = rope(
+    transpose(
+        norm(
+            split(project(x, i, "self_attn.q_proj"), heads),
+            param(i, "self_attn.q_norm")
+        ),
+        0,
+        1
+    )
+).
+
+key(x, i) = rope(
+    transpose(
+        norm(
+            split(project(x, i, "self_attn.k_proj"), kvHeads),
+            param(i, "self_attn.k_norm")
+        ),
+        0,
+        1
+    )
+).
+
+value(x, i) = transpose(split(project(x, i, "self_attn.v_proj"), kvHeads), 0, 1).
+
+mergeHeads(x) = reshape(transpose(x, 0, 1), [n, heads * dim]).
+
+mix(x, i) = project(
+    mergeHeads(cachedAttention(query(x, i), key(x, i), value(x, i), i)),
+    i,
+    "self_attn.o_proj"
+).
+
+mlp(x, i) = project(
+    silu(project(x, i, "mlp.gate_proj")) * project(x, i, "mlp.up_proj"),
+    i,
+    "mlp.down_proj"
+).
+
+finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
+
+block(x, i) = finish(x + mix(norm(x, param(i, "input_layernorm")), i), i).
+
+embedded = gather(packed("model.embed_tokens"), tokens).
+stack = iterate(embedded, config::("num_hidden_layers"), block).
+hidden = norm(stack, weights::("model.norm.weight")).
+logits = linear(hidden, packed("lm_head")).

@@ -1,0 +1,89 @@
+# Local one-turn operator bridge. Verify the exact prepared transport
+# before the host may submit the single input line to Ebo chat.
+...std::prelude.
+...std::collections.
+...std::encoding.
+...std::text.
+...std::json.
+...std::binary::{byteLength}.
+...std::tensor::{slice}.
+
+digest(value) = sha256(toUtf8(toJson(value))).
+
+bounded(n, cap) = n >= 1 & n <= cap & std::math::floor(n) == n.
+
+pub prepare(input) = {
+    plan = parseJson(input::plan).
+    t = plan::transport.
+    user = t::user.
+    authorized = plan::tag == "Ready" & plan::grantRequired == true & plan::adapter == "local" & t::kind == "LocalChat"
+        & plan::model == input::model & t::checkpointRef == input::checkpointRef & plan::transportDigest == digest(t)
+        & matchesRegex(input::grantId, "^[A-Za-z0-9_.:-]{1,128}$") & input::device in ["cpu", "metal"].
+    require(
+        authorized,
+        {
+            require(
+                bounded(t::maxOutputTokens, 4096) & bounded(t::maxInputTokens, 65536),
+                require(
+                    user != "" & trim(user) == user & !(user in ["/exit", "/reset"])
+                        & !matchesRegex(user, "[\\r\\n\\x00]") & !matchesRegex(t::system, "\\x00"),
+                    t,
+                    message: "unsupported local chat input"
+                ),
+                message: "invalid token bounds"
+            )
+        },
+        message: "local route, authorization or prepared fingerprint does not match"
+    )
+}.
+
+pub receipt(input) = {
+    q = input::request.
+    plan = parseJson(q::plan).
+    transport = prepare(q).
+    stats = [
+        matches[0]::groups for line in lines(input::err) for matches in [
+            findRegex(
+                line,
+                "^\\[([0-9]+) tokens, first after [^,]+, then [^,]+, context [0-9]+/[0-9]+, device (Metal|Cpu)\\]$"
+            )
+        ] if count(matches) == 1
+    ].
+    result(status, text, tokens, diagnostic) = {
+        identity = digest([plan::requestDigest, plan::transportDigest, status, text, tokens]).
+        id = concat("local-", fromUtf8(slice(toUtf8(identity), 0, 48))).
+        (
+            requestId: plan::requestId,
+            requestDigest: plan::requestDigest,
+            transportDigest: plan::transportDigest,
+            adapter: plan::adapter,
+            model: plan::model,
+            grantId: q::grantId,
+            responseId: id,
+            status: status,
+            text: text,
+            inputTokens: null(),
+            outputTokens: tokens,
+            diagnostic: diagnostic,
+            exitCode: input::exitCode
+        )
+    }.
+    failed(why) = result("failed", "", null(), why).
+    if {
+        isNull(input::exitCode) => failed("local-timeout");
+        input::exitCode != 0 => failed("local-process-failed");
+        count(stats) != 1 => failed("statistics-unavailable");
+        lower(stats[0][1]) != q::device => failed("device-mismatch");
+        else => {
+            n = parseInt(stats[0][0]).
+            text = replaceRegex(input::out, "\\n$", "").
+            if {
+                n > transport::maxOutputTokens => result("failed", "", n, "local-process-failed");
+                byteLength(toUtf8(text)) > transport::maxResponseBytes =>
+                    result("failed", "", n, "response-byte-limit");
+                else =>
+                    result(if(n == transport::maxOutputTokens, "incomplete", "completed"), text, n, "")
+            }
+        }
+    }
+}.

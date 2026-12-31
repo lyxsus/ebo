@@ -1,0 +1,97 @@
+# Rational elimination for bounded independent observation checks. Retain
+# the source indices in discovery order even if pivots are out of order.
+...std::prelude.
+...std::collections.
+...std::nn::{arange}.
+
+pub unit(n, i) = [if(j == i, 1, 0) for j in arange(n)].
+
+pub dot(x, y) = require(
+    count(x) == count(y),
+    sum([x[i] * y[i] for i in arange(count(x))]),
+    message: "vector width mismatch"
+).
+
+pub times(a, x) = [dot(row, x) for row in a].
+
+pub transposed(a) = [[r[i] for r in a] for i in arange(count(a[0]))].
+
+pub product(a, b) = {
+    columns = transposed(b).
+    [[dot(row, col) for col in columns] for row in a]
+}.
+
+pub basis(rows) = {
+    n = count(rows[0]).
+    positions = arange(n).
+    add(known, i) = {
+        eliminate(row, k) = {
+            b = known[k].
+            scale = row[b::pivot].
+            if(scale == 0, row, [row[j] - scale * b::row[j] for j in positions])
+        }.
+        residual = iterate(rows[i], count(known), eliminate).
+        nonzero = [k for k in positions if residual[k] != 0].
+        if(
+            nonzero == [],
+            known,
+            concat(
+                known,
+                [
+                    (
+                        index: i,
+                        pivot: nonzero[0],
+                        row: [v / residual[nonzero[0]] for v in residual]
+                    )
+                ]
+            )
+        )
+    }.
+    iterate([], count(rows), add)
+}.
+
+pub nulls(rows) = {
+    b = basis(rows).
+    pivots = [p::pivot for p in b].
+    n = count(rows[0]).
+    free = [i for i in arange(n) if !(i in pivots)].
+    substitute(xs, k) = {
+        p = b[count(b) - 1 - k].
+        value = -dot(p::row, xs).
+        [if(j == p::pivot, value, xs[j]) for j in arange(n)]
+    }.
+    [iterate(unit(n, i), count(b), substitute) for i in free]
+}.
+
+# Solve A x = e_j by homogeneous extension. The last coefficient is 1.
+pub anchors(rows) = {
+    indices = [p::index for p in basis(rows)].
+    n = count(indices).
+    solveColumn(j) = {
+        rhs = unit(n, j).
+        augmented = [concat(rows[indices[i]], [-rhs[i]]) for i in arange(n)].
+        solution = nulls(augmented)[0].
+        [solution[i] for i in arange(n)]
+    }.
+    require(
+        n == count(rows[0]),
+        (
+            indices: indices,
+            inverse: transposed([solveColumn(j) for j in arange(n)])
+        ),
+        message: "insufficient anchors"
+    )
+}.
+
+pub merge(forms, x, y) = [dot(x, times(f, y)) for f in forms].
+
+pub associative(forms) = {
+    n = count(forms).
+    axes = [unit(n, i) for i in arange(n)].
+    count(
+        [
+            a for a in axes for b in axes for c in axes
+                if merge(forms, merge(forms, a, b), c) != merge(forms, a, merge(forms, b, c))
+        ]
+    ) == 0
+}.

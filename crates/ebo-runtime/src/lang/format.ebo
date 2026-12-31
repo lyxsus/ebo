@@ -1,8 +1,8 @@
 # The formatter of ebo-syntax. It decides block breaks before it writes any
 # whitespace, so formatting twice gives the same text.
 ...std::prelude.
-...std::collections.
-...std::text.
+{ emptyMap, entries, get, put } = std::collections.
+{ codepoints, findRegex, join, matchesRegex, replaceRegex, split } = std::text.
 
 flatten(lists) = {
     add(all, i) = concat(all, lists[i]).
@@ -100,8 +100,12 @@ token(s, spots, quotes, t, i) = {
     continued = kind in ["StringLit", "Localized", "ByteLiteral"] & matchesRegex(text, "\\\\\r?\n").
     size = if(continued, width(joined(text)), end - t::start).
     parent = if(kind == "Comment", "", lookup(spots::parents, i, "")).
+    # Whitespace alone should not expand a short record. Nested blocks and
+    # comments still force expansion, as does the width check below.
     above = if(
-        s::breaks > 0 & count(s::opens) > 0,
+        count(s::opens) > 0 & (
+            kind == "Comment" | (s::breaks > 0 & s::items[last(s::opens)::item]::parent != "Record")
+        ),
         put(s::expanded, last(s::opens)::item, true),
         s::expanded
     ).

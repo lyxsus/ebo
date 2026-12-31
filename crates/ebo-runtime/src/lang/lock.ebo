@@ -2,9 +2,9 @@
 # they have, and where every import leads. It is an Ebo dataset with one
 # canonical text and no absolute path or time.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put, sortOrder } = std::collections.
+{ join, matchesRegex, replaceRegex, split } = std::text.
+{ isNull, null, parseJson, toJson } = std::json.
 { sha256, toUtf8 } = std::encoding.
 { LARGEST } = src::steps.
 { guard, act, refuse, deliver, passOn } = src::calls.

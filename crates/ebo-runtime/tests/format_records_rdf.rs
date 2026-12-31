@@ -72,15 +72,14 @@ fn graph_literal_keeps_facts_on_separate_lines() {
             .find(|n| n.kind() == Kind::GraphBody)
             .unwrap()
             .to_string();
-        Dataset::parse(
-            block
-                .trim()
-                .strip_prefix('{')
-                .unwrap()
-                .strip_suffix('}')
-                .unwrap(),
-        )
-        .unwrap()
+        // Parse both layouts as the same resource so bare names resolve to the same IRIs.
+        let source = block
+            .trim()
+            .strip_prefix('{')
+            .unwrap()
+            .strip_suffix('}')
+            .unwrap();
+        Dataset::from_parse_at(&lossless(source, Entry::Dataset), "urn:format:literal").unwrap()
     };
     let [before, after] = check(
         "g=graph {a {p b,c;q d}.b q c.}.",

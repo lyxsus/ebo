@@ -376,13 +376,7 @@ fn authenticated_board() {
         .next()
         .unwrap()
         .unwrap();
-    struct Server(std::process::Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+    use ebo_host::ChildGuard as Server;
     let _server = Server(child);
     let send = |key: &str, base: usize, event: serde_json::Value| {
         let body = serde_json::json!({"id":"close","base":base,"event":event});

@@ -1,8 +1,7 @@
 # Texts that name files, folders and digests.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ join, replaceRegex, split } = std::text.
+{ isNull, null, parseJson } = std::json.
 pub NUL = parseJson("\"\\u0000\"").
 
 # A SHA-256 digest.

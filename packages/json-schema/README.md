@@ -1,18 +1,14 @@
-# Bounded JSON Schema
+# ebo-json-schema consumer
 
-A reusable pure Ebo subset extracted from the existing OpenAPI
-integration. Use unsupported(doc, schema) before problems(doc, schema,
-value) if reading a supported OpenAPI 3.1 contract. The permitted
-reference syntax is local to that document; no reference can trigger
-network or file I/O.
+[lib.ebo](lib.ebo) re-exports `ebo-json-schema` 0.1.3 for local compatibility. The implementation and API guide live in [ebo-registry](../../../ebo-registry/packages/ebo-json-schema/README.md). For the installed version, open `ebo-json-schema/0.1.3/README.md` in the standalone registry.
 
-For portable model outputs and tool contracts, closed(schema) and
-closedObject(schema) recognize a stricter subset: explicitly typed
-values, required object fields, no extra properties, and typed array
-items. validate(schema, value) refuses unsupported contracts and
-returns exact structural problems. Unknown JSON keywords are not
-silently accepted as verified rules. The native parser preserves
-exact numbers, distinguishes null from a missing property and rejects
-duplicate object keys.
+From Ebo's root, run `ebo package fetch --locked --offline packages/json-schema/lib.ebo` with `EBO_REGISTRY` set. In another application, use `ebo add schema --source pkg:ebo-json-schema --version '^0.1.3'` and import `packages::schema`.
 
-A passing shape verifies structure, not the truth of the value.
+### Offline validation cases
+
+Run `sh packages/json-schema/verify.sh /path/to/JSON-Schema-Test-Suite --ebo target/release/ebo`
+from the Ebo checkout. The harness checks the registry inventory and uses
+the existing package lock in a temporary directory. [The cases](cases.ebo)
+read the original JSON text, select compatible 2020-12 tests and report
+unsupported dynamic references separately. Use upstream revision
+`5010d028b8ad1ae1cce4ee85e495730cd38f374a` for the release comparison.

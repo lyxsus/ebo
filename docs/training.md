@@ -130,7 +130,7 @@ checkpoint above. [Run the export and public consumer](../integration/atlas/READ
 ```sh
 cargo test --locked -p ebo-cli --test training
 cargo build --locked -p ebo-cli
-uv run --locked --group inference python -m conformance.compare_training target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo training
 ```
 
 The comparison checks all intermediate losses, parameters, gradients

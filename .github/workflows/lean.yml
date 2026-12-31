@@ -184,16 +184,21 @@ jobs:
           test -x target/debug/ebo-reflect
           test -x target/debug/ebo-verify
           test -x target/debug/examples/kernel_cases
+      - name: Test native generators and certificate mutations
+        run: |
+          for source in lean/generate.ebo lean/generator/*.ebo lean/certificates.ebo; do
+            target/debug/ebo test "$source"
+          done
       - name: Compare Rust and Lean
-        run: python3 lean/check.py
+        run: bash lean/check.sh
       - name: Qualify rejected evidence comparison
-        run: python3 lean/rejection-controls.py
+        run: python3 lean/programs.py --only rejections
       - name: Compare the cases with Ebo
         id: cases
         run: python3 lean/programs.py --only cases
       - name: Explain rule reduction failures
         if: failure() && steps.cases.outcome == 'failure'
-        run: python3 lean/rule-diagnostics.py
+        run: bash lean/rule-diagnostics.sh
       - name: Compare random programs with Ebo
         run: python3 lean/programs.py --only random --random 300 --seed ${{ github.run_number }}
       - name: Certify the example programs

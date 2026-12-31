@@ -2,9 +2,9 @@
 # The host names the graphs in order, since a dataset has no time order. It
 # reads the quads and keeps the screen.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ uniqueKeys } = std::collections.
+{ join, matchesRegex, parseInt, replaceRegex } = std::text.
+{ null, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, finish, usage, follow, object } = src::steps.
 

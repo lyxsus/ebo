@@ -1,0 +1,25 @@
+# Ebo's model quantizer handles the projection weights. The untouched second
+# shard must contain exactly the head. Validate names before creating the index.
+...std::prelude.
+...std::collections.
+...std::text.
+{ arange } = std::nn.
+
+valid(shards) = count(shards) == 2 & shards[0]::name != shards[1]::name & shards[1]::keys == ["lm_head.weight"] & {
+    names = concat(shards[0]::keys, shards[1]::keys).
+    count(uniqueKeys(names)) == count(names) & count([key for key in names if matchesRegex(key, "\\.scale$")]) == 196
+}.
+
+pub index(shards) = require(
+    valid(shards),
+    [(key: key, value: shard::name) for shard in shards for key in shard::keys],
+    message: "expected unique Qwen keys, 196 scales and an isolated lm_head.weight"
+).
+
+pub test_index() = {
+    scales = [format("block.", i, ".scale") for i in arange(196)].
+    pair(keys, head) = [(name: "a", keys: keys), (name: "b", keys: head)].
+    head = ["lm_head.weight"].
+    count(index(pair(scales, head))) == 197 & !valid(pair(scales, ["other"])) & !valid(pair(concat(scales, head), head))
+        & !valid(pair(take(scales, 195), head))
+}.

@@ -1,0 +1,9 @@
+:: = <ebo:project/>.
+project: Package {
+    name "verify-openapi";
+    version "0.1.0";
+    edition "2027";
+    entry "lib.ebo";
+    dependencies [openapi]
+}.
+openapi: Dependency { source <pkg:ebo-openapi>; version "^0.3" }.

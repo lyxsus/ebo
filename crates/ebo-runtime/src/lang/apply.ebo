@@ -1,8 +1,7 @@
 # `ebo apply`: call a function of a program, once or as the step of a loop.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ join, matchesRegex, replaceRegex, split } = std::text.
+{ jsonKind, null, toJson } = std::json.
 { arange } = std::nn.
 {
     fail, ask, try, finish, usage, follow, isNatural, natural, has, part, isText

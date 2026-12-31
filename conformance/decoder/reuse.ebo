@@ -1,0 +1,7 @@
+# The decoder harness supplies weights and tokens.
+x = gather(weights::("x"), tokens).
+w = weights::("w").
+
+step(x, i) = x @ transpose(w, 0, 1).
+
+logits = iterate(x, 32, step).

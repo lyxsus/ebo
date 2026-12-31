@@ -1,11 +1,11 @@
 # `ebo app io`: a program asks for resources one after another, and gets those
 # that the command line grants. A record of the replies can be replayed.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
-...std::encoding.
-{ fail, failed, ask, finish, usage, follow, isText, part, same } = src::steps.
+{ emptyMap, entries, get, put } = std::collections.
+{ join, replaceRegex } = std::text.
+{ isNull, jsonKind, null, toJson } = std::json.
+{ sha256, toUtf8 } = std::encoding.
+{ fail, failed, ask, finish, usage, follow, isText, part, same, has } = src::steps.
 { acquire, boundPage, pageMatches } = src::grants.
 
 pub resume(step, ok, answer) = follow(step, ok, answer).
@@ -94,6 +94,18 @@ begun(l, request) = serve(
 
 # ---- One request ----
 
+batched(request) = (
+    same(part(request, "kind"), "Csv") | same(part(request, "kind"), "Postgres")
+) & has(request, "batchSize").
+
+# The host keeps the reader open. Only the program's accumulator crosses batches.
+readBatch(s, target) = ask(
+    "tableBatch",
+    (request: s::request, target: target, first: !s::opened),
+    s,
+    acquired
+).
+
 serve(s) = {
     kind = part(s::request, "kind").
     key = part(s::request, "key").
@@ -101,12 +113,13 @@ serve(s) = {
     if {
         !isText(kind) => fail("missing kind");
         !isText(key) => fail("missing resource key");
-        !lines & s::ordinal >= 64 => fail("request depth limit");
+        !lines & !batched(s::request) & s::ordinal >= 64 => fail("request depth limit");
         s::run::o::replay => ask("lineFrom", (slot: "replay", limit: 67108864), s, recalled);
         else => {
             grant = get(s::run::o::grants, grantOf(kind, key)).
             if {
                 grant::tag == "None" => fail("resource grant mismatch");
+                batched(s::request) => readBatch(s, grant::value);
                 !lines => acquire(s::request, grant::value, s, acquired, failed);
                 s::opened => nextLine(s, null());
                 else => ask("kindOf", grant::value, (s: s, path: grant::value), openLines)
@@ -213,7 +226,10 @@ recorded(seen, nothing) = {
             (
                 slot: "",
                 function: "resume",
-                arguments: [part(s::request, "state"), observation]
+                arguments: [
+                    if(batched(s::request) & s::opened, s::carry, part(s::request, "state")),
+                    observation
+                ]
             ),
             seen,
             resumed
@@ -237,6 +253,42 @@ resumed(seen, value) = {
         ],
         ""
     ).
+    if(
+        batched(s::request),
+        batchResult(seen, value, receipt),
+        result(s, value, receipt)
+    )
+}.
+
+batchResult(seen, value, receipt) = {
+    s = seen::s.
+    carry = same(part(value, "tag"), "Continue").
+    last = part(seen::value, "done").
+    after = (
+        run: s::run,
+        request: s::request,
+        ordinal: s::ordinal + 1,
+        opened: true,
+        carry: if(
+            carry,
+            part(value, "state"),
+            if(s::opened, s::carry, part(s::request, "state"))
+        )
+    ).
+    if {
+        jsonKind(last) != "boolean" => fail("missing batch marker");
+        carry & last => fail("expected final result for last batch");
+        carry => serve(after);
+        else => ask(
+            "print",
+            toJson((receipt: receipt, result: value)),
+            after,
+            if(last | same(part(value, "tag"), "Done"), end, proceed)
+        )
+    }
+}.
+
+result(s, value, receipt) = {
     lines = s::request::kind == "Lines".
     more = lines | same(part(value, "tag"), "Request").
     after = (

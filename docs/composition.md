@@ -59,7 +59,7 @@ sets are separated by adding a pair that contains one but omits an element
 of the other. Arbitrary addition and removal need all 64 states. One can
 reset all but a distinguishing bit to leave two other bits high. On the
 4,096 ordered pairs, blindly adding counts gives 75 incorrect answers,
-all on overlapping inputs. [Reproduce both examples](../conformance/check_composition.py).
+all on overlapping inputs. [Reproduce both examples](../conformance/finite/composition.ebo).
 
 ## Learn from continuations
 
@@ -94,7 +94,7 @@ Assume an additive coordinate on letters. Every equivalent pair of multisets
 imposes an equation. Their count-vector difference must have zero inner
 product with the vector of unknown letter contributions.
 
-[The check](../conformance/check_composition.py) obtains ten independent
+[The check](../conformance/finite/composition.ebo) obtains ten independent
 constraints on twelve letter values. Normalize a basis of the two-dimensional
 null space. Up to coordinates its entries are `A = sum(w(1−v))` and
 `B = sum(wv)`. Enumerate arithmetic trees over A,B with zero, one and two
@@ -109,7 +109,7 @@ interpretation of one table.
 
 ### Separate available information from search budget
 
-[Another search](../conformance/check_probes.py) receives a current answer m,
+[Another search](../conformance/finite/probes.ebo) receives a current answer m,
 answers p,q after appending one of two probes, constants zero and one, and
 the operations `+ − × /`. Each proposed scalar may use at most three binary
 operations. Candidate merges include arithmetic, minimum, maximum, either
@@ -132,7 +132,7 @@ decoder only establishes a limit of this search.
 
 ## Fit the merge and decoder jointly
 
-[The joint search](../conformance/composition.py) drops the assumption that
+[The joint search](../conformance/finite/merge.ebo) drops the assumption that
 each scalar merges independently. For a nonempty chunk X obtain the answer
 m and two answers p,q from **prepending** the tokens `(0,0)` and `(0,1)`.
 Direction matters for ordered computations. Enumerate arithmetic expressions
@@ -148,7 +148,7 @@ this necessary condition. Require independent singleton anchors. On the
 square anchor matrix V with pair outputs H, solve `C_i = V⁻¹ H V⁻ᵀ`.
 Search for a decoder in the two-operation arithmetic grammar.
 
-[The tests](../conformance/check_composition.py) use nine letters with
+[The tests](../conformance/finite/merge.ebo) use nine letters with
 t from zero through two and v from −1 through 1, plus all 81 ordered pairs.
 
 | Task | Sample-distinct features | Pass individual rank bound | Jointly closed on pairs | Also decodable |
@@ -220,7 +220,7 @@ the same matrix through d coordinates, which is impossible for all lengths.
 This is a [Hankel rank](https://arxiv.org/pdf/2009.01217) obstruction for
 this representation family.
 
-[The variance search](../conformance/check_variance.py) is given n. It tries
+[The variance search](../conformance/finite/variance.ebo) is given n. It tries
 `n^d Var(X)` for d from zero through three. On 39 nonempty words of lengths
 one through three over 0,1,−1, with every such suffix and the empty suffix,
 the sample ranks including one and n are 10, 10, 5 and 8. At d equal to two
@@ -248,7 +248,7 @@ numbers without an error analysis.
 
 ## Changing the code changes the cost
 
-[The finite encoding probe](../conformance/check_encoding.py) enumerates
+[The finite encoding probe](../conformance/finite/encoding.ebo) enumerates
 all `4^9` four-state multiplication tables with a designated two-sided
 identity zero. Exactly 156 are associative, counting isomorphic relabelings.
 For each, test all 24 bijective two-bit codes. A local bit can be merged

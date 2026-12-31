@@ -3,8 +3,6 @@
 # The program of a connection is in integration/http. It answers each event
 # with what it wants next: `read`, `write_close`, `compute` or `close`.
 ...std::prelude.
-...std::collections.
-...std::text.
 { null, isNull } = std::json.
 {
     fail, try, ask, finish, follow, isNatural, natural, isText

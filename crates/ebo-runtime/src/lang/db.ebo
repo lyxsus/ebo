@@ -1,8 +1,7 @@
 # `ebo db`: a dataset with its history, in a file or as a journal in a folder.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ join, replaceRegex } = std::text.
+{ isNull, null, toJson } = std::json.
 { fileName } = std::path.
 {
     fail, try, ask, finish, finished, usage, follow, badNumber, isNatural, natural

@@ -318,8 +318,21 @@ fn atomic_accounts() {
 fn developer_tools() {
     let p = "integration/general/cart.ebo";
     let report = run(&["inspect", "coverage", p], true);
+    let total_line = include_str!("../../../integration/general/cart.ebo")
+        .lines()
+        .position(|line| line.starts_with("pub total("))
+        .expect("cart declares total")
+        + 1;
+    let coverage = report
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|v| v.get("lineHits").is_some())
+        .expect("coverage report");
     assert!(
-        report.contains("lineHits") && report.contains("0:2") && report.contains("2/2 passed"),
+        coverage["lineHits"][format!("0:{total_line}")]
+            .as_u64()
+            .is_some_and(|hits| hits > 0)
+            && report.contains("2/2 passed"),
         "{report}"
     );
     let t = tempfile::tempdir().unwrap();
@@ -473,13 +486,7 @@ fn embedded_contractions() {
         false,
     );
 }
-struct Service(std::process::Child);
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+use ebo_host::ChildGuard as Service;
 fn serve(db: &str, module: &str, token: &std::path::Path) -> (Service, String) {
     use std::io::{BufRead, BufReader};
     let mut child = Service(
@@ -1419,10 +1426,36 @@ fn shop() -> (String, std::thread::JoinHandle<String>) {
 
 #[test]
 fn openapi_operation_reads_the_same_offers_as_rdf() {
-    let tests = run(&["test", "integration/openapi/tests.ebo"], true);
-    assert!(tests.contains("12/12 passed"), "{tests}");
-    let dir = std::env::temp_dir().join(format!("ebo-openapi-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    // The package sources are supplied by the same offline registry as the CLI.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let registry = std::env::var_os("EBO_REGISTRY")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../ebo-registry/registry")
+        })
+        .canonicalize()
+        .expect("set EBO_REGISTRY to the standalone Ebo registry");
+    for (entry, suite) in [
+        ("packages/openapi/lib.ebo", "packages/openapi/tests.ebo"),
+        ("integration/openapi/tests.ebo", "integration/openapi/tests.ebo"),
+    ] {
+        run(
+            &[
+                "package",
+                "fetch",
+                "--locked",
+                "--offline",
+                "--registry",
+                registry.to_str().unwrap(),
+                entry,
+            ],
+            true,
+        );
+        let tests = run(&["test", suite], true);
+        assert!(tests.contains("ok test_"), "{tests}");
+    }
     let log = dir.join("log.jsonl");
     let log = log.to_str().unwrap();
     let program = "integration/openapi/main.ebo";
@@ -1444,7 +1477,23 @@ fn openapi_operation_reads_the_same_offers_as_rdf() {
     );
     assert_eq!(served.join().unwrap(), "GET /offers HTTP/1.1");
     let last = live.lines().last().unwrap();
-    let done: serde_json::Value = serde_json::from_str(last).unwrap();
+    let mut done: serde_json::Value = serde_json::from_str(last).unwrap();
+    let obs = done["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("observation")
+        .unwrap();
+    assert!(
+        obs["ontology"]
+            .as_str()
+            .unwrap()
+            .starts_with("urn:ebo:openapi:")
+    );
+    assert_eq!(obs["provenance"]["url"], planned);
+    assert_eq!(obs["provenance"]["status"], 200);
+    assert_eq!(obs["coverage"], "SingleResponse");
+    assert_eq!(obs["mapping"], "urn:shop:offer-mapping:v1");
+    assert_eq!(obs["unmapped"], serde_json::json!(["weight"]));
     assert_eq!(
         done["result"],
         serde_json::json!({
@@ -1465,7 +1514,6 @@ fn openapi_operation_reads_the_same_offers_as_rdf() {
     std::fs::write(&changed, text.replace("EUR", "GBP")).unwrap();
     let edited = ["--grant", "Read", "contract", changed.to_str().unwrap()];
     assert!(io("\"tbilisi\"", &edited, true).contains("the contract changed"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -1,0 +1,47 @@
+...std::prelude.
+{ format } = std::text.
+{ fromBase64, byteLength } = std::binary.
+{ sha256 } = std::encoding.
+http = packages::http.
+base = "@BASE@".
+
+prepared = http::withQuery(http::post(format(base, "/json")), [["a", "x y"], ["a", "世界"]]).
+marked = http::withHeaders(
+    prepared,
+    [
+        (name: "X-Mark", value: "yes"),
+        (name: "Accept", value: "application/json")
+    ]
+).
+posted = http::send(http::withJson(marked, (item: "tea", quantity: 2))).
+
+bytes = fromBase64("@UPLOAD@").
+binaryResponse = http::send(http::withBody(http::post(format(base, "/binary")), bytes)).
+failure = http::send(http::get(format(base, "/error"))).
+
+result = (
+    json: http::json(posted),
+    jsonStatus: posted::status,
+    multi: http::headerValues(posted, "x-multi"),
+    binaryStatus: binaryResponse::status,
+    binaryBytes: byteLength(binaryResponse::body),
+    binarySHA: sha256(binaryResponse::body),
+    errorStatus: failure::status,
+    errorBody: http::json(failure),
+    errorOk: http::ok(failure)
+).
+
+invalidHeader = http::send(http::withHeader(http::get(base), "x-bad", "bad\r\nInjected: nope")).
+invalidUrl = http::send(http::get(format(base, "/bad%GG"))).
+duplicate = http::send(
+    http::withHeaders(http::get(base), [(name: "X", value: "1"), (name: "x", value: "2")])
+).
+invalidQuery = http::send(http::withQuery(http::get(base), [["one"]])).
+oversized = http::send(http::get(format(base, "/oversized")))::status.
+
+step(total, i) = {
+    r = http::send(http::get(format(base, "/count?i=", i))).
+    total + if(http::ok(r), 1, 0)
+}.
+
+repeated = iterate(0, 24, step).

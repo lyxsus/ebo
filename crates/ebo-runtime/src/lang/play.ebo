@@ -2,9 +2,9 @@
 # effect of a delivery is a receipt in memory. The host reads the frames, keeps
 # the screen and checks the cards.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ join } = std::text.
+{ isNull, null, toJson } = std::json.
 { arange } = std::nn.
 { byteLength } = std::binary.
 { toUtf8 } = std::encoding.

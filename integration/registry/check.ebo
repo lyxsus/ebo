@@ -1,0 +1,42 @@
+# Verify the real combined consumer through its public JSON boundary.
+...std::prelude.
+...std::text.
+...std::json.
+
+pub requests(input) = {
+    packet(contract, body, shop) = (contract: contract, body: body, shop: shop, index: 2).
+    c = input::contract.
+    b = input::body.
+    [
+        packet(c, b, "tbilisi"),
+        packet(c, b, "other"),
+        packet(c, replace(b, "1.5", "8.9"), "tbilisi"),
+        packet(concat(c, " "), b, "tbilisi"),
+        packet(c, "[]", "tbilisi"),
+        packet(c, "[{}]", "tbilisi")
+    ]
+}.
+
+pub consumer(raw) = {
+    views = map(parseJson, raw).
+    view = views[0].
+    obs = view::observation.
+    origin = view::projected::origin.
+    terms = obs::ontology::terms.
+    term(key) = [
+        t for t in terms if t::path == concat("#/components/schemas/Offer/properties/", key)
+    ][0].
+    model = parseJson(view::plan::transport::user).
+    require(
+        view::tag == "Preview" & obs::semantic == "Unmapped" & obs::value[1]::price == 12345678901234567.89
+            & obs::value[2]::weight == 1.5 & view::withheld == ["price", "currency", "available", "weight"]
+            & view::plan::tag == "Ready" & view::plan::transport::kind == "LocalChat" & model == (itemCode: "kit")
+            & origin::ontology == obs::ontology::iri & origin::path == [2, "sku"]
+            & origin::requestId == obs::provenance::requestId & origin::body == obs::provenance::body
+            & term("weight")::unit == "Unknown" & term("sku")::iri == origin::term
+            & views[1]::projected::origin::requestId != origin::requestId & views[2]::plan == view::plan
+            & views[3]::tag == "Refused" & views[4]::tag == "Refused" & views[5]::tag == "Invalid",
+        (packages: 6, modelInput: model, withheld: view::withheld),
+        message: "registry consumer mismatch"
+    )
+}.

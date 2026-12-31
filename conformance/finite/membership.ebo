@@ -1,0 +1,158 @@
+# One reverse traversal from the requested class, with a separate checker
+# for grounded paths, minimal distances and complete class coverage.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::nn::{arange}.
+j = src::"joins.ebo".
+
+pub context(facts, infer, token) = (facts: facts, infer: infer, token: token).
+
+pub contains(table, key) = get(table, key)::tag == "Some".
+
+read(table, key) = get(table, key)::value.
+
+pub member(cls, depth, i) = (cls: cls, depth: depth, index: i).
+
+better(x, y) = x::depth < y::depth | (
+    x::depth == y::depth & (
+        (x::cls != y::cls & sortOrder([x::cls, y::cls])[0] == 0) | (x::cls == y::cls & x::index < y::index)
+    )
+).
+
+pub target(ctx, goal) = {
+    facts = ctx::facts.
+    positions = arange(count(facts)).
+    edges = [i for i in positions if ctx::infer & facts[i][1] == j::subclass].
+    expand(state, depth) = {
+        visit(next, k) = {
+            i = edges[k].
+            f = facts[i].
+            if(
+                f[2] in state::frontier & !contains(next::dist, f[0]),
+                (
+                    dist: put(next::dist, f[0], depth + 1),
+                    via: put(next::via, f[0], i),
+                    frontier: concat(next::frontier, [f[0]])
+                ),
+                next
+            )
+        }.
+        if(
+            state::frontier == [],
+            state,
+            iterate((...state::{dist, via}, frontier: []), count(edges), visit)
+        )
+    }.
+    reached = iterate(
+        (dist: put(emptyMap(), goal, 0), via: emptyMap(), frontier: [goal]),
+        count(edges),
+        expand
+    ).
+    collect(members, i) = {
+        f = facts[i].
+        if(
+            f[1] == j::typeIri & contains(reached::dist, f[2]),
+            {
+                choice = member(f[2], read(reached::dist, f[2]), i).
+                if(
+                    !contains(members, f[0]) | better(choice, read(members, f[0])),
+                    put(members, f[0], choice),
+                    members
+                )
+            },
+            members
+        )
+    }.
+    (
+        ctx: ctx,
+        goal: goal,
+        ...reached::{dist, via},
+        members: iterate(emptyMap(), count(facts), collect)
+    )
+}.
+
+integer(x) = std::json::jsonKind(x) == "integer" & matchesRegex(std::json::toJson(x), "^[0-9]+$").
+
+pub covers(ctx, goal, plan) = {
+    facts = ctx::facts.
+    has(c) = contains(plan::dist, c).
+    depth(c) = read(plan::dist, c).
+    grounded(child) = {
+        i = read(plan::via, child).
+        integer(i) & i < count(facts) & {
+            f = facts[i].
+            f[0] == child & f[1] == j::subclass & has(f[2]) & depth(child) == depth(f[2]) + 1
+        }
+    }.
+    direct(entry) = {
+        m = entry::value.
+        integer(m::index) & m::index < count(facts) & facts[m::index] == [entry::key, j::typeIri, m::cls] & has(m::cls)
+            & m::depth == depth(m::cls)
+    }.
+    complete(i) = {
+        f = facts[i].
+        !has(f[2]) | (
+            (
+                !ctx::infer | f[1] != j::subclass | (has(f[0]) & depth(f[0]) <= depth(f[2]) + 1)
+            ) & (
+                f[1] != j::typeIri | (
+                    contains(plan::members, f[0]) & !better(member(f[2], depth(f[2]), i), read(plan::members, f[0]))
+                )
+            )
+        )
+    }.
+    plan::ctx == ctx & plan::goal == goal & has(goal) & depth(goal) == 0
+        & count(entries(plan::dist)) == count(entries(plan::via)) + 1 & (ctx::infer | entries(plan::via) == []) & count(
+            [
+                e for e in entries(plan::dist) if !integer(e::value) | (
+                    e::key != goal & (
+                        !contains(plan::via, e::key) | !grounded(e::key)
+                    )
+                )
+            ]
+        ) == 0 & count([e for e in entries(plan::members) if !direct(e)]) == 0 & count(
+            [
+                i for i in arange(count(facts)) if !complete(i)
+            ]
+        ) == 0
+}.
+
+pub path(plan, subject) = {
+    start = read(plan::members, subject).
+    advance(state, k) = {
+        i = read(plan::via, state::cls).
+        (cls: plan::ctx::facts[i][2], ids: concat(state::ids, [i]))
+    }.
+    iterate((cls: start::cls, ids: [start::index]), start::depth, advance)::ids
+}.
+
+# Independent forward closure. Expand each set of subject/type pairs once
+# per level and record the shortest proof length for each discovered pair.
+pub forward(ctx) = {
+    facts = ctx::facts.
+    types = [f for f in facts if f[1] == j::typeIri].
+    parents = [f for f in facts if f[1] == j::subclass & ctx::infer].
+    edges = groupByKey([(child: f[0], parent: f[2]) for f in parents], "child").
+    addEdge(m, i) = put(m, edges[i]::key, [e::parent for e in edges[i]::items]).
+    index = iterate(emptyMap(), count(edges), addEdge).
+    up(c) = if(contains(index, c), read(index, c), []).
+    expand(state, depth) = {
+        candidates = if(
+            depth == 0,
+            types,
+            [[f[0], j::typeIri, p] for f in state::frontier for p in up(f[2])]
+        ).
+        add(s, i) = {
+            f = candidates[i].
+            k = std::json::toJson(f).
+            if(
+                contains(s::known, k),
+                s,
+                (known: put(s::known, k, depth + 1), frontier: concat(s::frontier, [f]))
+            )
+        }.
+        iterate((known: state::known, frontier: []), count(candidates), add)
+    }.
+    iterate((known: emptyMap(), frontier: []), count(parents) + 1, expand)::known
+}.

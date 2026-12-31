@@ -193,7 +193,7 @@ These checks cover the deterministic local profile.
 
 ## What does a set have to remember?
 
-The [finite contract check](../conformance/check_view_contracts.py) gives
+The [finite contract check](../conformance/finite/views.ebo) gives
 two keys, a and b, two possible supporting assertions each. It enumerates
 all 65 arrival histories without repeating an assertion. Grouping histories
 by what a consumer can distinguish gives different numbers of states.

@@ -1,0 +1,12 @@
+# Read arbitrary fields from a little-endian sequence of bytes.
+...std::prelude.
+...std::math::{floor}.
+...std::nn::{arange}.
+
+pub bit(raw, i) = {
+    pos = floor(i / 8).
+    n = floor(raw[pos] / (2 ^ (i - 8 * pos))).
+    n - 2 * floor(n / 2)
+}.
+
+pub read(raw, start, n) = sum([bit(raw, start + i) * (2 ^ i) for i in arange(n)]).

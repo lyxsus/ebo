@@ -46,24 +46,7 @@ fn produce(name: &str, args: Vec<Value>) -> Result<String, String> {
 }
 type Outcome<T> = std::result::Result<T, String>;
 
-fn field<'a>(value: &'a Value, name: &str) -> Outcome<&'a Value> {
-    match value {
-        Value::Record(fields) => fields.get(name),
-        _ => None,
-    }
-    .ok_or_else(|| format!("missing {name}"))
-}
-
-fn word(value: &Value) -> Outcome<&str> {
-    match value {
-        Value::String(text) => Ok(text.as_str()),
-        _ => Err("expected a text".into()),
-    }
-}
-
-fn text(text: impl Into<String>) -> Value {
-    Value::String(text.into().into())
-}
+use ebo_runtime::program::host_values::{field, text, word};
 
 /// The resolved rows of a function, for the checker of open equations.
 fn rows(rows: &[resolve::Row]) -> Outcome<Value> {

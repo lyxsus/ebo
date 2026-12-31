@@ -20,9 +20,9 @@ jobs:
         run: |
           rustc -Vv
           cargo -V
-          python3 -V
           sha256sum Cargo.lock
       - run: cargo test --locked -p ebo-code -p ebo-kernel
+      - run: cargo test --locked -p ebo-code --example check_release
       - name: Build twice and verify
         run: |
           # Cranelift includes generated source from the target directory, so
@@ -31,4 +31,4 @@ jobs:
             RUSTFLAGS="--remap-path-prefix=$RUNNER_TEMP/$dir=/ebo-target" \
               cargo build --release --locked -p ebo-cli --bin ebo --bin ebo-verify --target-dir "$RUNNER_TEMP/$dir"
           done
-          python3 scripts/check_release.py "$RUNNER_TEMP/first/release" "$RUNNER_TEMP/second/release"
+          cargo run --locked -p ebo-code --example check_release -- "$RUNNER_TEMP/first/release" "$RUNNER_TEMP/second/release"

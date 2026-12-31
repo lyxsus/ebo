@@ -36,6 +36,7 @@ graph e::contracts {
     op::candidates: e::NativeContract { e::effectPolicy "member"; e::resultKind "Candidates" }.
     op::applyMany: e::NativeContract { e::effectPolicy "local"; e::resultKind "Placement" }.
     op::rowSums: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "Int" }.
+    op::invokeScoped: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
     op::invokeGraph: e::NativeContract {
         e::effectPolicy "local";
         e::contractPosition 3;
@@ -430,6 +431,8 @@ graph e::contracts {
     op::eigen: e::NativeContract { e::effectPolicy "local" }.
     op::emptyMap: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "emptyMap" }.
     op::encode: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::fromEntries: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
+    op::revise: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
     op::entries: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "entries" }.
     op::enumerate: e::NativeContract { e::effectPolicy "local" }.
     op::equalRange: e::NativeContract { e::effectPolicy "local" }.
@@ -769,6 +772,9 @@ graph e::contracts {
     }.
     op::tensorBytes: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
     op::tensorGraph: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::iri: e::NativeContract { e::effectPolicy "local"; e::resultKind "IRI" }.
+    op::literal: e::NativeContract { e::effectPolicy "local"; e::resultKind "Term" }.
+    op::quoted: e::NativeContract { e::effectPolicy "local"; e::resultKind "Term" }.
     op::termComponents: e::NativeContract { e::effectPolicy "local" }.
     op::termInfo: e::NativeContract { e::effectPolicy "local" }.
     op::textIndex: e::NativeContract { e::effectPolicy "local" }.

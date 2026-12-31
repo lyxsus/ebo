@@ -157,7 +157,7 @@ cargo test --locked -p ebo-runtime --test relations
 ```
 
 The reference path disables the direct column specialization and numeric
-score reuse. The [Atlas comparison](../conformance/compare_atlas.py) adds
+score reuse. The [Atlas comparison](../conformance/oracle/workloads/atlas.ebo) adds
 an independent scalar evaluator. These checks cover bounded in-memory
 tables and specific numerical contracts. They do not establish equivalence
 for arbitrary optimizing rewrites.

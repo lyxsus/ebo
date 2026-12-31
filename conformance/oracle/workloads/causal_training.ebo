@@ -1,0 +1,17 @@
+flat(p) = [
+    toList(p[0][0]),
+    toList(p[0][1]),
+    toList(p[1][0]),
+    toList(p[1][1])
+].
+
+report(s) = [
+    loss(s::params),
+    validation(s::params),
+    flat(s::params),
+    flat(gradient(loss, s::params)),
+    flat(s::first),
+    flat(s::second)
+].
+
+s0 = initial.

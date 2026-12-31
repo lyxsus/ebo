@@ -1,0 +1,13 @@
+loss(x) = sum(f(x) * U).
+
+pair = valueAndGrad(loss, X).
+jv = jvp(f, X, V).
+jtu = vjp(f, X, U).
+test = [
+    toList(jv),
+    toList(jtu),
+    pair[0],
+    toList(pair[1]),
+    sum(jv * U),
+    sum(jtu * V)
+].

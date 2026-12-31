@@ -1,0 +1,15 @@
+# Pass the current values explicitly. A child can only call the supplied module.
+...std::prelude.
+{ invokeScoped } = std::logic.
+
+pub main = invokeScoped(
+    (
+        app: "...std::prelude. pub total(q) = q::quantity * q::price.",
+        context: (session: (current: (quantity: 3, price: 7))),
+        cells: [
+            (source: "work::keep(app::total(ctx::session::current), true)"),
+            (source: "ctx::scratch + 1")
+        ],
+        fuel: 2000
+    )
+)::value.

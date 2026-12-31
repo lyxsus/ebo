@@ -1,0 +1,478 @@
+# Synthetic fixtures only. No image materialization or model calls.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+critic = src::"./lib.ebo"::critic.
+
+# Replace one field or inject an unexpected one for strict shape checks.
+change(base, fields) = {
+    updated = entries(fields).
+    keys = [f::key for f in updated].
+    kept = [e for e in entries(base) if !(e::key in keys)].
+    pair(e) = format(toJson(e::key), ":", toJson(e::value)).
+    parseJson(format("{", join(map(pair, concat(kept, updated)), ","), "}"))
+}.
+
+image_a = (
+    id: "img-a",
+    sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    mediaType: "image/png",
+    byteLength: 100
+).
+image_b = (
+    id: "img-b",
+    sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    mediaType: "image/png",
+    byteLength: 120
+).
+candidate_a = (blindId: "blind-x", image: image_a, occurrences: ["occ-a"]).
+candidate_b = (blindId: "blind-y", image: image_b, occurrences: ["occ-b"]).
+budget = (maxRequests: 1, maxImages: 2, maxBytes: 1000, maxCritiques: 1).
+request = (
+    id: "crit-1",
+    pairId: "pair-1",
+    candidates: [candidate_a, candidate_b],
+    order: ["blind-x", "blind-y"],
+    prompt: "Compare hierarchy and usability.",
+    budget: budget
+).
+grant = (
+    id: "grant-1",
+    requestId: "crit-1",
+    imageDigests: [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    maxBytes: 1000,
+    valid: true
+).
+used = (requests: 0, images: 0, bytes: 0, critiques: 0, requestIds: []).
+finding = (
+    blindId: "blind-x",
+    occurrenceId: "occ-a",
+    dimension: "hierarchy",
+    text: "Clear grouping."
+).
+good = (
+    pairId: "pair-1",
+    decision: "tie",
+    confidence: 1,
+    rationale: "Both are equivalent for the stated task.",
+    findings: [finding]
+).
+# Independent SHA-256 pins for "synthetic-transport", sorted compact JSON
+# of the ASCII integer-only request and "synthetic-body". The host verifies body bytes.
+transport_digest = "aa62dd685f29b8ecdc9278af3fc38f62bf3aecbe7355d6d09e8d0b5a968f3499".
+receipt = (
+    requestId: "crit-1",
+    requestDigest: "095f7de38dbabfa595846bd017a2d5b748b1eebc8607c25ff6f08080c218a099",
+    transportDigest: transport_digest,
+    responseId: "synthetic-response-1",
+    status: "completed",
+    bodyDigest: "2600abd49ff39dc28ae404732e5832f68b5cd43aa64030581453080c001789a6"
+).
+
+pub test_valid_pair() = critic::requestProblems(request) == [].
+
+pub test_empty_pair() = critic::requestProblems(change(request, (candidates: []))) == ["pair-must-have-two-candidates"].
+
+pub test_singleton_pair() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [candidate_a]
+        )
+    )
+) == ["pair-must-have-two-candidates"].
+
+pub test_nonlist_pair() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: "xy"
+        )
+    )
+) == ["pair-must-have-two-candidates"].
+
+pub test_empty_order() = critic::requestProblems(change(request, (order: []))) == ["invalid-recorded-order"].
+
+pub test_singleton_order() = critic::requestProblems(
+    change(
+        request,
+        (
+            order: ["blind-x"]
+        )
+    )
+) == ["invalid-recorded-order"].
+
+pub test_reversed_order() = critic::requestProblems(
+    change(
+        request,
+        (
+            order: ["blind-y", "blind-x"]
+        )
+    )
+) == ["invalid-recorded-order"].
+
+pub test_duplicate_candidate() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [candidate_a, candidate_a]
+        )
+    )
+) == ["candidate-identities-not-blinded"].
+
+pub test_request_self_grant() = critic::requestProblems(change(request, (grant: grant))) == ["malformed-request"].
+
+pub test_budget_extra() = critic::requestProblems(
+    change(
+        request,
+        (
+            budget: change(
+                budget,
+                (
+                    unlimited: true
+                )
+            )
+        )
+    )
+) == ["invalid-budget"].
+
+pub test_bad_prompt() = critic::requestProblems(change(request, (prompt: 42))) == ["invalid-critic-prompt"].
+
+pub test_missing_candidate_fields() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [
+                parseJson(
+                    "{}"
+                ),
+                candidate_b
+            ]
+        )
+    )
+) == ["invalid-candidate"].
+
+pub test_nonobject_candidate() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [4, candidate_b]
+        )
+    )
+) == ["invalid-candidate"].
+
+pub test_candidate_extra() = critic::requestProblems(
+    change(
+        request,
+        (candidates: [change(candidate_a, (source: "original")), candidate_b])
+    )
+) == ["invalid-candidate"].
+
+pub test_empty_occurrences() = critic::requestProblems(
+    change(
+        request,
+        (candidates: [change(candidate_a, (occurrences: [])), candidate_b])
+    )
+) == ["invalid-candidate"].
+
+pub test_wrong_occurrences_type() = critic::requestProblems(
+    change(
+        request,
+        (candidates: [change(candidate_a, (occurrences: "occ-a")), candidate_b])
+    )
+) == ["invalid-candidate"].
+
+pub test_image_extra() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [
+                change(candidate_a, (image: change(image_a, (url: "private")))),
+                candidate_b
+            ]
+        )
+    )
+) == ["invalid-candidate"].
+
+pub test_bad_length() = critic::requestProblems(
+    change(
+        request,
+        (
+            candidates: [
+                change(candidate_a, (image: change(image_a, (byteLength: "100")))),
+                candidate_b
+            ]
+        )
+    )
+) == ["invalid-candidate"].
+
+pub test_unsupported_images() = critic::canSendImages((text: true, structured: true, images: false)) == false.
+
+pub test_missing_images() = critic::canSendImages((text: true)) == false.
+
+pub test_supported_images() = critic::canSendImages((images: true)) == true.
+
+pub test_valid_grant() = critic::authorize(request, grant) == true.
+
+pub test_digest_mismatch() = critic::authorize(
+    request,
+    change(
+        grant,
+        (
+            imageDigests: [
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ]
+        )
+    )
+) == false.
+
+pub test_repeated_request() = critic::repeatedRequest(request, change(used, (requestIds: ["crit-1"]))) == true.
+
+pub test_eligible() = critic::mayMaterialize(request, grant, used) == true.
+
+pub test_no_grant() = critic::mayMaterialize(request, parseJson("{}"), used) == false.
+
+pub test_wrong_grant_shape() = critic::mayMaterialize(request, [], used) == false.
+
+pub test_grant_extra() = critic::mayMaterialize(request, change(grant, (execute: true)), used) == false.
+
+pub test_grant_invalid() = critic::mayMaterialize(request, change(grant, (valid: false)), used) == false.
+
+pub test_grant_wrong_type() = critic::mayMaterialize(request, change(grant, (valid: "true")), used) == false.
+
+pub test_changed_digest() = critic::mayMaterialize(
+    request,
+    change(
+        grant,
+        (
+            imageDigests: [
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ]
+        )
+    ),
+    used
+) == false.
+
+pub test_bytes_exhausted() = critic::mayMaterialize(request, grant, change(used, (bytes: 999))) == false.
+
+pub test_requests_exhausted() = critic::mayMaterialize(request, grant, change(used, (requests: 1))) == false.
+
+pub test_consumed() = critic::mayMaterialize(request, grant, change(used, (requestIds: ["crit-1"]))) == false.
+
+pub test_negative_usage() = critic::mayMaterialize(request, grant, change(used, (bytes: -1))) == false.
+
+pub test_usage_extra() = critic::mayMaterialize(request, grant, change(used, (override: true))) == false.
+
+pub test_critique_invalid_pair() = critic::critiqueProblems(
+    change(
+        request,
+        (
+            candidates: []
+        )
+    ),
+    good
+) == ["invalid-request"].
+
+pub test_missing_fields() = critic::critiqueProblems(request, (pairId: "pair-1")) == ["malformed-critique"].
+
+pub test_nonobject_response() = critic::critiqueProblems(request, []) == ["malformed-critique"].
+
+pub test_refusal() = critic::critiqueProblems(
+    request,
+    (
+        pairId: "pair-1",
+        decision: "refuse",
+        confidence: 1,
+        rationale: "Both are equivalent for the stated task.",
+        findings: []
+    )
+) == [].
+
+pub test_unknown_decision() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            decision: "invented-authority"
+        )
+    )
+) == ["invalid-decision"].
+
+pub test_bad_pair_id() = critic::critiqueProblems(request, change(good, (pairId: "unknown-pair"))) == ["pair-mismatch"].
+
+pub test_response_extra() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            comment: "extra"
+        )
+    )
+) == ["malformed-critique"].
+
+pub test_response_self_grant() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            grant: grant
+        )
+    )
+) == ["malformed-critique"].
+
+pub test_response_tool_calls() = critic::critiqueProblems(request, change(good, (calls: []))) == ["malformed-critique"].
+
+pub test_bad_confidence() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            confidence: "1"
+        )
+    )
+) == ["invalid-confidence"].
+
+pub test_bad_rationale() = critic::critiqueProblems(request, change(good, (rationale: []))) == ["invalid-rationale"].
+
+pub test_bad_findings() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            findings: parseJson(
+                "{}"
+            )
+        )
+    )
+) == ["malformed-critique"].
+
+pub test_x_with_x() = critic::critiqueProblems(request, good) == [].
+
+pub test_x_with_y_only() = critic::critiqueProblems(
+    request,
+    change(good, (findings: [change(finding, (occurrenceId: "occ-b"))]))
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_unknown_with_x() = critic::critiqueProblems(
+    request,
+    change(good, (findings: [change(finding, (blindId: "blind-unknown"))]))
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_unknown_occurrence() = critic::critiqueProblems(
+    request,
+    change(good, (findings: [change(finding, (occurrenceId: "occ-unknown"))]))
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_finding_authority() = critic::critiqueProblems(
+    request,
+    change(good, (findings: [change(finding, (execute: true))]))
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_finding_extra() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            findings: [
+                change(
+                    finding,
+                    (
+                        extra: 0
+                    )
+                )
+            ]
+        )
+    )
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_missing_blind_id() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            findings: [
+                (
+                    occurrenceId: finding::occurrenceId,
+                    dimension: finding::dimension,
+                    text: finding::text
+                )
+            ]
+        )
+    )
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_nonobject_finding() = critic::critiqueProblems(
+    request,
+    change(
+        good,
+        (
+            findings: ["invalid"]
+        )
+    )
+) == ["invalid-or-unknown-occurrence"].
+
+pub test_images_exhausted() = critic::mayMaterialize(request, grant, change(used, (images: 2))) == false.
+
+pub test_critiques_exhausted() = critic::mayMaterialize(request, grant, change(used, (critiques: 1))) == false.
+
+# The two references total 220 bytes.
+pub test_bytes_exact_cap() = critic::mayMaterialize(request, grant, change(used, (bytes: 780))) == true.
+
+pub test_bytes_one_over() = critic::mayMaterialize(request, grant, change(used, (bytes: 781))) == false.
+
+pub test_receipt_valid() = critic::validReceipt(request, receipt, transport_digest) == true.
+
+pub test_receipt_wrong_request_id() = critic::validReceipt(
+    request,
+    change(
+        receipt,
+        (
+            requestId: "crit-2"
+        )
+    ),
+    transport_digest
+) == false.
+
+pub test_receipt_wrong_request_digest() = critic::validReceipt(
+    request,
+    change(
+        receipt,
+        (requestDigest: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+    ),
+    transport_digest
+) == false.
+
+pub test_receipt_wrong_transport_digest() = critic::validReceipt(
+    request,
+    change(
+        receipt,
+        (transportDigest: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+    ),
+    transport_digest
+) == false.
+
+pub test_receipt_malformed_body_digest() = critic::validReceipt(
+    request,
+    change(
+        receipt,
+        (bodyDigest: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+    ),
+    transport_digest
+) == false.
+
+pub test_receipt_extra_field() = critic::validReceipt(
+    request,
+    change(
+        receipt,
+        (
+            grantId: "untrusted"
+        )
+    ),
+    transport_digest
+) == false.

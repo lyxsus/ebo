@@ -1,5 +1,7 @@
 //! Opt-in CPU FastRP for the topology-only GDS 2.24.0 profile.
 
+use ebo_graph_ops::words;
+
 /// Embed outgoing CSR rows in local order using the original node IDs for seeding.
 /// Each edge (including duplicates and loops) counts once in the degree. Omit
 /// weights for unit edges. Coefficients begin at hop one (GDS default [0,1,1]),
@@ -145,32 +147,4 @@ fn add(out: &mut [f32], row: &[f32], coefficient: f32) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-// GDS HighQualityRandom warms up three times, reseeding v and then w.
-fn words(seed: u64) -> impl Iterator<Item = u64> {
-    let mut v = 4101842887655102017u64;
-    let mut w = 1u64;
-    let mut u = seed ^ v;
-    (0u64..)
-        .map(move |i| {
-            u = u
-                .wrapping_mul(2862933555777941757)
-                .wrapping_add(7046029254386353087);
-            v ^= v >> 17;
-            v ^= v << 31;
-            v ^= v >> 8;
-            w = w.wrapping_mul(4294957665).wrapping_add(w >> 32);
-            let mut x = u ^ (u << 21);
-            x ^= x >> 35;
-            x ^= x << 4;
-            let result = x.wrapping_add(v) ^ w;
-            if i == 0 {
-                v = u;
-            } else if i == 1 {
-                w = v;
-            }
-            result
-        })
-        .skip(3)
 }

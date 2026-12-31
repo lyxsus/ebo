@@ -1,4 +1,5 @@
 mod rdf;
+mod rdf_terms;
 use super::{Engine, Env, Named, Value, fast::Quick};
 use crate::types::Type;
 use ebo_modules::{BindingId, ModuleId, Problem, Result};
@@ -20,7 +21,11 @@ pub(crate) fn builtin_signature(
     positional: usize,
 ) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "iri" => (1, &[]),
+        "literal" => (1, &["datatype", "language"]),
+        "quoted" => (3, &[]),
         "keyedScores" => (3, &["context"]),
+        "cacheResponse" => (3, &[]),
         "edge" => (1, &["source", "target"]),
         "transitive" | "closure" => (1, &["carrier"]),
         "view" => (2, &["denied", "unavailable"]),
@@ -288,6 +293,11 @@ impl Engine<'_> {
     ) -> Result<Value> {
         self.graph_charge(env, node)?;
         let target = self.call_target(env, node, target)?;
+        if self.scope_calls.is_some()
+            && let Value::Function(_, id) = &target
+        {
+            self.count_scope_call(*id);
+        }
         if let Some(trace) = &mut self.semantic_trace {
             trace.dispatch(node, env.instance, &target);
         }
@@ -652,6 +662,12 @@ impl Engine<'_> {
         if super::labeled::signature(name).is_some() {
             return self.labeled_builtin(env, node, name, args);
         }
+        match name {
+            "iri" => return self.rdf_iri(env, node, args),
+            "literal" => return self.rdf_literal(env, node, args),
+            "quoted" => return self.rdf_quoted(env, node, args),
+            _ => {}
+        }
         if matches!(name, "graphEntries" | "termComponents") {
             let value = self.eval(env, &args.positional[0])?;
             return if name == "graphEntries" {
@@ -694,6 +710,32 @@ impl Engine<'_> {
         }
         if super::tensor::signature(name).is_some() {
             return self.tensor(env, node, name, args);
+        }
+        if name == "cacheResponse" {
+            let pos = &args.positional;
+            let (Value::String(id), Value::String(digest)) =
+                (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
+            else {
+                return Err(self.error(
+                    env,
+                    node,
+                    "K001",
+                    "expected a grant ID and response digest",
+                ));
+            };
+            let Some(decide) = super::network::pending(&id, &digest) else {
+                return Ok(Value::String("bypass".into()));
+            };
+            // A malformed reply may fail JSON decoding or a precondition.
+            // Decline storage and leave the wire reply available for audit.
+            // Do not suppress capability, fuel, or other evaluator failures.
+            let accepted = match self.eval(env, &pos[2]) {
+                Ok(Value::Bool(b)) => b,
+                Ok(_) => false,
+                Err(e) if matches!(e.code, "K001" | "T001") => false,
+                Err(e) => return Err(e),
+            };
+            return Ok(Value::String(decide(accepted).into()));
         }
         if super::portable::signature(name).is_some() {
             let xs = args

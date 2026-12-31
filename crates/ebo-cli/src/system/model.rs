@@ -41,6 +41,8 @@ pub fn run(op: &str, args: &[String]) -> Result<bool> {
     Ok(true)
 }
 
+mod mlx;
+
 struct Checkpoint {
     weights: Value,
     config: Value,
@@ -62,6 +64,8 @@ struct Quantized {
 }
 
 struct Model {
+    backend: mlx::Backend,
+    bundled_affine: bool,
     program: Option<Program>,
     template: Option<Template>,
     saved: Saved,
@@ -75,6 +79,8 @@ struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
+            backend: mlx::Backend::default(),
+            bundled_affine: false,
             program: None,
             template: None,
             saved: Saved::default(),
@@ -106,9 +112,7 @@ fn sampling(value: &Value, inputs: &mut BTreeMap<String, Value>) -> Result<()> {
     Ok(())
 }
 
-fn flag(value: &Value, name: &str) -> Result<bool> {
-    Ok(matches!(field(value, name)?, Value::Bool(true)))
-}
+use ebo_runtime::program::host_values::flag;
 
 /// The inputs that a pass over some tokens takes.
 fn pass_inputs(value: &Value, c: &Checkpoint) -> Result<(BTreeMap<String, Value>, usize)> {
@@ -132,6 +136,62 @@ fn pass_inputs(value: &Value, c: &Checkpoint) -> Result<(BTreeMap<String, Value>
 }
 
 impl Model {
+    fn select_backend(&mut self, options: &Value) -> Result<Value> {
+        let requested = word(field(options, "requested")?)?;
+        let mut cached = flag(options, "cached")?;
+        let mut reasons = Vec::new();
+        let mut selected = None;
+        if matches!(requested, "auto" | "mlx") {
+            let root = Path::new(word(field(options, "root")?)?);
+            // The bundled policy module includes training and adapter branches.
+            // Its first-order inference variant uses the same packed checkpoint.
+            let packed;
+            let program = if self.bundled_affine {
+                packed = Program::link(
+                    Source::new(
+                        "qwen3-cached-4bit.ebo",
+                        include_str!("../../../../examples/transformers/qwen3-cached-4bit.ebo"),
+                    ),
+                    |_, _| Err("no imports in packed inference".into()),
+                )
+                .map_err(err)?;
+                &packed
+            } else {
+                self.program.as_ref().ok_or("no linked decoder")?
+            };
+            match mlx::Backend::prepare(program, root, options, requested == "auto", &mut cached) {
+                Ok(backend) => {
+                    self.backend = backend;
+                    selected = Some("mlx");
+                }
+                Err(reason) if requested == "auto" => reasons.push(reason),
+                Err(reason) => return Err(reason),
+            }
+        }
+        let device = if let Some(device) = selected {
+            device
+        } else {
+            let (native, fallback) = crate::modules::select_device(
+                crate::modules::device(requested)?,
+                ebo_runtime::program::probe_metal,
+            )?;
+            reasons.extend(fallback);
+            if native == Device::Metal {
+                "metal"
+            } else {
+                "cpu"
+            }
+        };
+        let fallback = if reasons.is_empty() {
+            Value::Null
+        } else {
+            text(reasons.join(" / "))
+        };
+        Ok(list(
+            [text(device), fallback, Value::Bool(cached)].into_iter(),
+        ))
+    }
+
     /// One pass of `generate`: the predicted token, or null for a pass that
     /// only extends the cache.
     fn generate_pass(&mut self, value: &Value) -> Result<Value> {
@@ -511,11 +571,10 @@ impl Host for Model {
                 let path = word(&value)?;
                 text(fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
             }
-            "bundled" => text(if word(&value)? == "qwen3-affine.ebo" {
-                DECODER
-            } else {
-                DENSE
-            }),
+            "bundled" => {
+                self.bundled_affine = word(&value)? == "qwen3-affine.ebo";
+                text(if self.bundled_affine { DECODER } else { DENSE })
+            }
             // Link a program that takes its inputs from the host alone. The
             // answer says whether it binds `hidden`.
             "linkModel" => {
@@ -528,11 +587,38 @@ impl Host for Model {
                 self.program = Some(program);
                 Value::Bool(hidden)
             }
-            "generatePass" => self.generate_pass(&value)?,
-            "chatPass" => self.chat_pass(&value)?,
+            "generatePass" => {
+                let start = std::env::var_os("EBO_TIME_PASSES").map(|_| Instant::now());
+                let next = match &mut self.backend {
+                    mlx::Backend::Native => self.generate_pass(&value)?,
+                    mlx::Backend::Running(session) => {
+                        session.pass(&value, Some(&mut self.saved))?
+                    }
+                };
+                if let Some(start) = start {
+                    eprintln!(
+                        "ebo_pass_ns {} {}",
+                        start.elapsed().as_nanos(),
+                        self.started.elapsed().as_nanos()
+                    );
+                }
+                next
+            }
+            "chatPass" => match &mut self.backend {
+                mlx::Backend::Native => self.chat_pass(&value)?,
+                mlx::Backend::Running(session) => session.pass(&value, None)?,
+            },
             "truncate" => {
-                let c = self.checkpoint.as_mut().ok_or("no checkpoint is open")?;
-                c.kv.truncate(size(&value)?);
+                let kept = size(&value)?;
+                match &mut self.backend {
+                    mlx::Backend::Native => self
+                        .checkpoint
+                        .as_mut()
+                        .ok_or("no checkpoint is open")?
+                        .kv
+                        .truncate(kept),
+                    mlx::Backend::Running(session) => session.truncate(kept)?,
+                }
                 Value::Null
             }
             "plans" => Value::Record(
@@ -621,23 +707,7 @@ impl Host for Model {
                 Value::Bool(std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
             }
             // The chosen device and, after a fallback, why.
-            "selectDevice" => {
-                let requested = crate::modules::device(word(&value)?)?;
-                let (selected, fallback) =
-                    crate::modules::select_device(requested, ebo_runtime::program::probe_metal)?;
-                let selected = if selected == Device::Metal {
-                    "metal"
-                } else {
-                    "cpu"
-                };
-                list(
-                    [
-                        Value::String(selected.into()),
-                        fallback.map_or(Value::Null, |why| Value::String(why.into())),
-                    ]
-                    .into_iter(),
-                )
-            }
+            "selectDevice" => self.select_backend(&value)?,
             "writeError" => {
                 eprint!("{}", word(&value)?);
                 Value::Null
@@ -662,6 +732,7 @@ impl Host for Model {
                 let config = generate::json_file(&root.join("config.json"))?;
                 record([("tied", Value::Bool(config["tie_word_embeddings"] == true))])
             }
+            "checkpoint" if matches!(self.backend, mlx::Backend::Running(_)) => Value::Null,
             "checkpoint" => {
                 let root = Path::new(word(&value)?);
                 let config = generate::json_file(&root.join("config.json"))?;

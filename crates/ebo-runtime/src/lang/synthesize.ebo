@@ -2,9 +2,9 @@
 # Moore machines. The user's program gives the machine, or `--learn` finds it
 # by asking `probe`. The host counts projections on the chosen device.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, get, put, sortOrder, uniqueKeys } = std::collections.
+{ format, join } = std::text.
+{ isNull, jsonKind, null, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, usage, follow, natural, isNatural } = src::steps.
 

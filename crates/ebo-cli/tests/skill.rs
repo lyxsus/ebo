@@ -122,7 +122,8 @@ fn conditional_payload_divergence_survives_tags_but_never_escapes() {
     let d = temp.path();
     let path = d.join("source/main.ebo");
     let code = fs::read_to_string(&path).unwrap();
-    let call = "perform(bank,z[1],order(z[0],e))";
+    let call = "perform(bank, z[1], order(z[0], e))";
+    assert_eq!(code.matches(call).count(), 1, "expected one payload call");
     fs::write(
         path,
         code.replace(call, &format!("if(z[1][2] == 2,{call},z[1])")),
@@ -137,10 +138,18 @@ fn inspection_never_invokes_a_load_and_execution_has_no_reader() {
     let temp = local();
     let d = temp.path();
     let path = d.join("source/main.ebo");
-    let code = fs::read_to_string(&path)
-        .unwrap()
-        .replace("shape = [4,4,4].", "shape = load(\"../secret.ttl\").");
-    fs::write(path, code).unwrap();
+    let code = fs::read_to_string(&path).unwrap();
+    let shape = "shape = [4, 4, 4].";
+    assert_eq!(
+        code.matches(shape).count(),
+        1,
+        "expected one shape declaration"
+    );
+    fs::write(
+        path,
+        code.replace(shape, "shape = load(\"../secret.ttl\")."),
+    )
+    .unwrap();
     let r = ok(d, &["pack", "source/skill.json", "copy.ebob"]);
     assert_eq!(ok(d, &["verify", "copy.ebob"])["executed"], false);
     fail(d, &run(r["sha256"].as_str().unwrap()), "cannot load graphs");

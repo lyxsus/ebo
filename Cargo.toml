@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["crates/ebo-graph-ops"]
 members = [
     "crates/ebo-binary",
     "crates/ebo-skill",

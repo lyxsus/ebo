@@ -1,10 +1,9 @@
 # `ebo new`, `package std`, `test`, `inspect coverage` and `repl`. The host
 # links and calls programs.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
-...std::path.
+{ join, matchesRegex, replaceRegex, trim } = std::text.
+{ isNull, null, toJson } = std::json.
+{ fileName } = std::path.
 { arange } = std::nn.
 { floor } = std::math.
 { fail, ask, try, finish, usage, follow } = src::steps.

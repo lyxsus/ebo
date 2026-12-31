@@ -1,8 +1,7 @@
 # Bounded pure, topologically ordered incremental computation prototype.
 # Values include any provenance/contract data the consumer needs to compare.
 ...std::prelude.
-...std::collections.
-...std::math.
+{ uniqueKeys } = std::collections.
 
 indices(n) = [i for i in std::nn::arange(n)].
 

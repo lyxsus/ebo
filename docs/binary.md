@@ -116,5 +116,5 @@ The operation bank and program remain external to that file.
 ```sh
 cargo test --locked -p ebo-binary
 cargo test --locked -p ebo-cli --test binary --test lsp
-uv run --locked --group binary python -m conformance.compare_binary target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo binary
 ```

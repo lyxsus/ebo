@@ -2,9 +2,9 @@
 # file that never changes. `serve` keeps paused programs in lanes, one session
 # in each, and answers a command or a batch of them for each line.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ join, matchesRegex } = std::text.
+{ isNull, null, parseJson, toJson } = std::json.
 { fail, try, ask, finish, finished, usage, follow, natural, isNatural } = src::steps.
 { isText, toMap, object } = src::steps.
 

@@ -12,3 +12,6 @@ __pycache__/
 **/.ebo/cache/
 /lean/.lake/
 /temp/
+.ebo/
+/crates/ebo-graph-ops/target/
+/scripts/native/target/

@@ -1,8 +1,8 @@
 # `ebo learn skill`: build, check, unpack and run skill packages. The host
 # reads and verifies packages and banks and runs them. Reports are JSON texts.
 ...std::prelude.
-...std::collections.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ null } = std::json.
 { arange } = std::nn.
 { fail, ask, finish, usage, follow, object, isNatural, natural, toMap } = src::steps.
 

@@ -1,0 +1,90 @@
+# Named tickets arrive in order. Each of the two keys has two assertions.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+tickets = ["a1", "a2", "b1", "b2"].
+histories = [h for n in arange(5) for h in d::orders(tickets, n)].
+deletions = d::subsets(tickets).
+keys = ["a", "b"].
+
+key(ticket) = replaceRegex(ticket, "[0-9]+$", "").
+
+present(history) = uniqueKeys([key(t) for t in history]).
+
+bitmap(history) = if("a" in present(history), 1, 0) + if("b" in present(history), 2, 0).
+
+counts(history) = [count([t for t in history if key(t) == k]) for k in keys].
+
+arrival(history) = if(
+    count(history) == 0,
+    [],
+    concat(
+        [key(history[0])],
+        [k for k in present(history) if k != key(history[0])]
+    )
+).
+
+future(history) = [present([t for t in history if !(t in removed)]) for removed in deletions].
+
+pub observations() = [
+    (
+        history: h,
+        keys: present(h),
+        order: arrival(h),
+        bits: bitmap(h),
+        counts: counts(h),
+        future: future(h),
+        support: uniqueKeys(h)
+    ) for h in histories
+].
+
+# Compare each row with the first history that shares its encoding.
+conflicts(rows, encoding, observation) = {
+    grouped = groupByKey([(code: toJson(r::(encoding)), row: r) for r in rows], "code").
+    [
+        [g::items[0]::row::history, entry::row::history] for g in grouped for entry in g::items
+            if g::items[0]::row::(observation) != entry::row::(observation)
+    ]
+}.
+
+pub test_five_observers() = {
+    rows = observations().
+    classes(k) = count(uniqueKeys([toJson(r::(k)) for r in rows])).
+    count(rows) == 65 & count(deletions) == 16 & count(uniqueKeys([count(r::keys) for r in rows])) == 3 & [
+        classes(k) for k in ["keys", "order", "counts", "future"]
+    ] == [4, 5, 9, 16] & conflicts(rows, "bits", "keys") == [] & count(conflicts(rows, "bits", "counts")) > 0
+        & count(conflicts(rows, "bits", "order")) > 0 & [["a1"], ["a2"]] in conflicts(rows, "counts", "future")
+        & conflicts(rows, "support", "future") == []
+}.
+
+valid(history, k) = {
+    bits = bitmap(history).
+    indexed = [t for t in history if key(t) == k].
+    goal = k in present(history).
+    direct = count([t for t in history if key(t) == k]) > 0.
+    verified(proposal) = if(
+        !isNull(proposal) & proposal in history & key(proposal) == k,
+        true,
+        count(indexed) > 0
+    ).
+    (bits in if(k == "a", [1, 3], [2, 3])) == goal & (count(indexed) > 0) == goal & direct == goal & count(
+        [
+            p for p in concat(tickets, [null()]) if verified(p) != goal
+        ]
+    ) == 0
+}.
+
+pub test_decoding_with_checked_predictions() = count([h for h in histories for k in keys if !valid(h, k)]) == 0.
+
+lookup(h, k, complete, current) = if(
+    !current,
+    null(),
+    if(k in present(h), true, if(complete, false, null()))
+).
+
+pub test_absence_requires_coverage_and_freshness() = isNull(lookup(["a1"], "b", false, true))
+    & isNull(lookup(["a1"], "a", true, false)) & lookup(["a1"], "a", false, true) == true
+    & lookup(["a1"], "b", true, true) == false.

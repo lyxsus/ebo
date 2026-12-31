@@ -2,9 +2,9 @@
 # what it found in them, with ranges as the protocol writes them. This file
 # chooses what to show, words it and shapes the replies.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ sortOrder, uniqueKeys } = std::collections.
+{ findRegex, format, join, lines, matchesRegex, replace, replaceRegex, trim } = std::text.
+{ isNull, null, parseJson, toJson } = std::json.
 
 # How many hints a hover shows, and how many links to evidence a request gets.
 SHOWN = 32.

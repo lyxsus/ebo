@@ -1,9 +1,9 @@
 # Where the source of a module is and which versions a package accepts. The
 # host looks at the files. Nothing here reads one.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ sortOrder } = std::collections.
+{ codepoints, findRegex, join, matchesRegex, replaceRegex, split, trim, words } = std::text.
+{ null, toJson } = std::json.
 { lex } = src::lexer.
 
 failed(message) = (ok: false, message: message).

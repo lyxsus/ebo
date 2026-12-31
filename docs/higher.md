@@ -179,10 +179,10 @@ worker only executes the remaining chunks.
 
 ```sh
 cargo build --locked -p ebo-cli
-uv run --locked --group inference python -m conformance.compare_higher target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo higher
 ```
 
-The Python check compares two precisions against PyTorch CPU on repeated
+The native check compares two precisions against frozen PyTorch CPU outputs on repeated
 gathers, softmax, activations, matrix products, and solves. It checks full
 Jacobians, Hessians, directional products and two learning-rate derivatives
 through a three-step iteration.

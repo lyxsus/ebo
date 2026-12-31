@@ -1,0 +1,11 @@
+# The preparation driver stages one local Qwen3-1.7B shard beside this module.
+...std::prelude.
+...std::tensor.
+model = src::"./input.safetensors".
+source = model::("model.layers.0.self_attn.q_proj.weight").
+pub w = require(
+    shapeOf(source) == [2048, 2048] & dtype(source) == "BFloat16",
+    source,
+    message: "expected a 2048 x 2048 BF16 projection"
+).
+pub x = slice(model::("model.embed_tokens.weight"), 785, 786).

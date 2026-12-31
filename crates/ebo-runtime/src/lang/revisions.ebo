@@ -3,9 +3,9 @@
 # one before. `ebo.quad.1` has each current quad four times, starting with each
 # of its terms. `ebo.prefix.revision.1` says when quads with a term changed last.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ uniqueKeys } = std::collections.
+{ join, matchesRegex, replaceRegex, split } = std::text.
+{ isNull, null, parseJson, toJson } = std::json.
 { floor } = std::math.
 { try, ask, failed, isNatural, natural, numberProblem, LARGEST } = src::steps.
 SOURCES = "ebo.source.1".

@@ -34,10 +34,12 @@ pub test_changed_schema() = [
 pub test_unsupported() = [
     inspectOptional(toJson(result), body),
     inspectOptional("{\"type\":\"object\",\"properties\":{\"id\":{\"pattern\":\"x\"}}}", body),
+    inspectOptional("{\"type\":\"object\",\"properties\":{\"id\":{\"unrecognized\":\"x\"}}}", body),
     inspectOptional("{\"type\":\"object\"}", body)
 ] == [
     [],
-    ["schema.id: unsupported keyword pattern"],
+    ["unsupported optional contract"],
+    ["schema.id: unsupported keyword unrecognized"],
     ["unsupported optional contract"]
 ].
 

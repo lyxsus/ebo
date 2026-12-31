@@ -155,9 +155,9 @@ comparison on the requested input before releasing the trace.
 ```sh
 cargo test --locked -p ebo-runtime --test packing
 cargo test --locked -p ebo-cli --test lookup --test skill
-uv run --locked python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify
+sh conformance/process/skill.sh target/debug/ebo target/debug/ebo-skill-verify
 ```
 
-[The Python check](../conformance/compare_packing.py) tests every
+[The Ebo check](../conformance/finite/packing.ebo) tests every
 partition by trying input projections directly, then independently
 decodes the packed records and routes and compares all 24 demo steps.

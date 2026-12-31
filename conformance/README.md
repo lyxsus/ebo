@@ -7,33 +7,44 @@ They live outside the production crates. The Rust evaluator and the Python
 model independently resolve and execute the first program. The comparison
 runs the actual CLI in a separate working directory.
 
+## Finite contracts
+
+Run `sh conformance/finite/check.sh` with Ebo, jq and rustc. Set `EBO_BIN` to select
+a local build. The driver stages the existing review Turtle fixture in a
+temporary directory and passes the source of `examples/review.ebo` to the
+[pattern reader](finite/review.ebo). The checks use the Ebo parser and RDF
+reader. They independently implement [ground joins](finite/joins.ebo),
+[reverse membership](finite/membership.ebo) and [exact indicator arithmetic](finite/polynomial.ebo).
+The Python reference matcher and SPARQL comparisons below remain separate.
+
 ## Reproduce
 
-From the Ebo checkout, use Python 3.12, uv and stable Rust. The optional
-dependency group supplies independent RDF libraries. After installing the
+From the Ebo checkout, use Python 3.12, uv, jq, timeout and stable Rust. The optional
+dependency groups supply independent RDF libraries and the PyTorch and
+Transformers references used by Python test discovery. After installing the
 locked dependencies, the fixtures use local data and need no network.
 
 ```sh
 cargo build --locked
 cargo build --locked -p ebo-cli --bins
-uv run --locked --group binary python -m conformance.compare_binary target/debug/ebo
-uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
-uv run --locked python -m conformance.compare_skill target/debug/ebo target/debug/ebo-skill-verify
-uv run --locked python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify
-uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo binary
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo numerical
+sh conformance/process/skill.sh target/debug/ebo target/debug/ebo-skill-verify
+sh conformance/process/compiler.sh target/debug/ebo target/debug/ebo-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/ebo
-uv run --locked --group conformance python -m conformance.compare_modules target/debug/ebo
+sh conformance/process/modules.sh target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/ebo
 uv run --locked python -m conformance.compare_solving target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/ebo
-uv run --locked python -m conformance.compare_planning target/debug/ebo
+sh conformance/process/planning.sh target/debug/ebo
 uv run --locked python -m conformance.compare_neural target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_discovery target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_live target/debug/ebo
-uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
+EBO_BIN=target/debug/ebo sh conformance/finite/check.sh
+uv run --locked --group conformance --group parity python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
 
@@ -70,12 +81,12 @@ after changing grammar or examples.
 cargo build --locked -p ebo-cli --bin ebo
 cargo test --locked -p ebo-cli --test atlas --test packages --test scopes --test paths --test features
 cargo test --locked -p ebo-runtime --test facets --test relations
-uv run --locked python -m conformance.compare_atlas target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo atlas
 ```
 
 [Atlas](../integration/atlas/README.md) is a local locked project.
-[The independent oracle](compare_atlas.py) implements the review policy,
-SiLU derivative and SGD in scalar Python. It compares 69 numerical values
+[The independent oracle](oracle/workloads/atlas.ebo) implements the review policy,
+SiLU derivative and SGD in scalar Ebo. It compares 69 numerical values
 at absolute tolerance 1e-12 and checks seven sets of keys, witnesses,
 masks, winners and the direct versus optimized timeline. Starting with
 an empty package cache, it also groups the three possible workloads by
@@ -88,12 +99,12 @@ covers every three-node directed graph and every one-edge update.
 
 ## M21–M23 acceptance
 
-[Numerical solvers](compare_numerical.py) compares rank, minimum-norm fits, solves and factorization invariants with NumPy on generated small matrices in two precisions.
+[Numerical solvers](oracle/README.md) compares rank, minimum-norm fits, solves and factorization invariants against frozen NumPy results on generated small matrices in two precisions.
 
-[Binary interchange](compare_binary.py) compares native and packed storage
-with the Python SafeTensors reader. [Skill replay](compare_skill.py) parses
+[Binary interchange](oracle/README.md) compares native and packed storage
+with a SafeTensors 0.8.0 reference file. [Skill replay](finite/skill.ebo) parses
 the archive independently, checks the host maps and reconstructs E183 from
-the extracted constants. [Layout discovery](compare_packing.py) tries every
+the extracted constants. [Layout discovery](finite/packing.ebo) tries every
 field partition and every input projection for each block, decodes all
 records and compares the source, standalone checker and selected dispatch
 on the demo. It runs three storage and reuse policies. Only the specified
@@ -133,8 +144,8 @@ coordinate and state tables, checks graph profiles against M4 and explicit
 sets, replays all query decisions against SPARQL, and checks the neural
 counterexamples and held pool merges. It decodes the chosen top-two layouts
 in all six receive orders and recomputes their modeled byte costs. It omits the shared-choice example's
-handwritten extra coordinate. The [integration check](compare_adapter.py)
-runs separately with the parent project's interpreter and pinned sources.
+handwritten extra coordinate. The [integration check](process/adapter.sh)
+replays 52 pinned G30 outputs without importing the parent project.
 See [the procedure](../docs/checked-discovery.md#compare-a-pinned-operation-with-transdisco).
 
 ## M9 acceptance
@@ -167,8 +178,8 @@ and stale approval rejection. See the [measurement scope](../docs/neural.md#nume
 
 ## M7 acceptance
 
-[compare_planning.py](compare_planning.py) checks the Rust CLI against
-independent Python calculations. It enumerates all 512 Boolean 1×3 and
+[The planning comparison](process/planning.sh) checks the Rust CLI against
+independent [scalar calculations](finite/planning.ebo). It enumerates all 512 Boolean 1×3 and
 3×2 input pairs under three observations, checks all four RDF edge
 orientations, evaluates 81 weighted batches by direct triple sums, and
 compares 64 Gaussian integer systems with direct inner products, pullbacks
@@ -256,10 +267,10 @@ cover graph opt-in, document edits, proof links and diagnostics.
 
 ## M3 acceptance
 
-[compare_modules.py](compare_modules.py) sends real modules and queries through
+[The module check](process/modules.sh) sends real modules and queries through
 the Rust binary from another working directory. Each of 64 directed import
 graphs has 27 assignments of zero or one local term to each of three modules.
-The same [synchronous propagation model](../test_namespaces.py) supplies all
+The same [synchronous propagation model](finite/modules.ebo) supplies all
 three expected export sets. The 1,728 first-module results split into 224
 missing, 1,024 unique and 480 ambiguous. The [Rust linker tests](../crates/ebo-modules/tests/link.rs)
 also compare against reachability and count the strongly connected subset.
@@ -346,7 +357,7 @@ Compare distinct ordered pairs for membership and triples for explanations.
 - [Binding](check_binding.py) instantiates pattern literals from the library
   and connects their public slots in the host. It checks fresh private slots,
   projection order, capture and certainty across two snapshots.
-- [Plans](check_plans.py) compare 4,096 small type graphs to reverse traversal
+- [Plans](finite/plans.ebo) compare 4,096 small type graphs to reverse traversal
   and verify all three target class extensions per graph. Path and closure
   checks use the trusted input snapshot. The separate general join matcher
   remains the comparison for completeness of whole queries.
@@ -363,7 +374,7 @@ allocation costs, CPU time, data transfer and device execution.
 | Disconnected output and two intersecting filters | 16,768 visits using greedy bucket size | 258 visits by intersecting before combining |
 | One work with 1,024 authors and 1,024 topics | 1,048,576 logical assignments | 1,024 keys and one shared set of 1,024 topics |
 
-[Factorization](check_factorization.py) checks the recognized two-leaf pattern
+[Factorization](finite/factors.ebo) checks the recognized two-leaf pattern
 on every permutation of the review atoms, every individual removal in both
 profiles and all 256 two-by-two edge sets. It refuses an extra edge connecting
 the leaves. The large product count is computed from factor sizes.
@@ -372,17 +383,18 @@ the leaves. The large product count is computed from factor sizes.
 
 | Check | What it exercises |
 | --- | --- |
-| [Wiring](check_wiring.py) | Search all 15 partitions, check 225 directional containments and generate distinguishing RDF graphs |
+| [Wiring](finite/wiring.ebo) | Search all 15 partitions, check 225 directional containments and generate distinguishing RDF graphs |
 | [Graph views](check_views.py) | Extract static Ebo graph bodies and unions from five examples. Run RDFLib, OWL-RL and pySHACL with explicit materialization choices |
-| [Contracts](check_contracts.py) | Check weakest precondition composition on 16,384 cases, shared choice and all 343 three-world action tables |
-| [Knowledge](check_knowledge.py) | Derive a bounded decision tree for Boolean membership, enforce allowed reads and replay every input |
+| [View contracts](finite/views.ebo) | Check five observers, prediction fallback and freshness over all 65 assertion histories |
+| [Contracts](finite/contracts.ebo) | Check weakest precondition composition on 16,384 cases, shared choice and all 343 three-world action tables |
+| [Knowledge](finite/knowledge.ebo) | Derive a bounded decision tree for Boolean membership, enforce allowed reads and replay every input |
 | [Observations](check_observations.py) | Parse the keys and bounded count consumer, derive [exact summaries](affine.py), check update maps, lower bounds and distinguishing edits |
-| [Lineage](check_lineage.py) | Derive [symbolic supports](lineage.py) and exact dimension counts. Compare with explicit ranks on three bits and full graph recomputation under up to three deletions |
-| [Attention](check_attention.py) | Discover a rational decoder in a chosen feature family, verify a polynomial identity, test disjoint pools, backward behavior and rounding |
-| [Operations](check_probes.py) | Compare a probe's information content to what the arithmetic search can express within its budget |
-| [Composition](check_composition.py) | Recover additive coordinates, distinguish one-sided from two-sided contexts and fit joint merge laws for attention and an ordered recurrence |
-| [Encoding](check_encoding.py) | Evaluate all labeled four-state monoids with identity zero and 24 two-bit codes per table |
-| [Variance](check_variance.py) | Fit a bilinear merge, then extract additive statistics with a nonlinear decoder |
+| [Lineage](finite/lineage.ebo) | Derive symbolic supports and exact dimension counts. Compare with explicit ranks on three bits and full graph recomputation under up to three deletions |
+| [Attention](finite/attention.ebo) | Discover a rational decoder in a chosen feature family, verify a polynomial identity, test disjoint pools, backward behavior and rounding |
+| [Operations](finite/probes.ebo) | Compare a probe's information content to what the arithmetic search can express within its budget |
+| [Composition](finite/composition.ebo) | Recover additive coordinates, distinguish one-sided from two-sided contexts and fit [joint merge laws](finite/merge.ebo) for attention and an ordered recurrence |
+| [Encoding](finite/encoding.ebo) | Evaluate all labeled four-state monoids with identity zero and 24 two-bit codes per table |
+| [Variance](finite/variance.ebo) | Fit a bilinear merge, then extract additive statistics with a nonlinear decoder |
 
 Only the stated fragments are exercised. The tests do not establish general
 OWL or SHACL conformance, universal optimization, a GPU speedup, a neural
@@ -401,12 +413,12 @@ uv run --locked --group conformance python -m conformance.compare_execution targ
 
 ## M13 acceptance
 
-[The layout comparison](compare_representation.py) checks all final
+[The layout comparison](process/representation.sh) checks all final
 point assignments, decodes the five physical layouts and compares
-snapshot and mutable reviewer records with the M11 oracle.
+snapshot and mutable reviewer records with the pinned M11 answers.
 
 ```sh
-uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
+sh conformance/process/representation.sh target/release/ebo
 ```
 
 ## M14 acceptance
@@ -437,31 +449,31 @@ uv run --locked --group conformance python -m conformance.compare_device target/
 ## Numerical computing
 
 After `cargo build --locked -p ebo-cli`, check the CPU solvers against
-NumPy and compare both derivative directions against PyTorch. See
+[NumPy values](oracle/README.md) and both derivative directions against frozen PyTorch results. See
 [the solver guide](../docs/numerical.md) and [AD contract](../docs/autodiff.md).
 
 ```sh
-uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
-uv run --locked --group inference python -m conformance.compare_autodiff target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo numerical
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo autodiff
 ```
 
 [Higher derivatives](../docs/higher.md) add an independent check through three unrolled updates.
 
 ```sh
-uv run --locked --group inference python -m conformance.compare_higher target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo higher
 ```
 
 [Training](../docs/training.md) compares each step of Float32 and Float64 SGD and AdamW on CPU.
 
 ```sh
-uv run --locked --group inference python -m conformance.compare_training target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo training
 ```
 
 [Adapters](../docs/adapters.md) exercise actual integer storage, two surrogate policies and a causal model.
 
 ```sh
-uv run --locked --group inference python -m conformance.compare_adapters target/debug/ebo
-uv run --locked --group inference python -m conformance.compare_causal_training target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo adapters
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo causal_training
 ```
 
 ## Packed weights, chunked differentiation and resident execution
@@ -533,7 +545,7 @@ bin=target/release/ebo
 
 The following additional checks require the local TransDisco workspace,
 its environment, verified APM320 run directories and the previously
-pinned model files. Set `Q_ADAPTER` to the matching trained Qwen3 run
+pinned model files. Set `APPRENTICE_SOURCE` to an exported directory containing `ranking.ebo` and `read.ebo`. Set `Q_ADAPTER` to the matching trained Qwen3 run
 directory and `ARCHIVE_ROOT` to the parent of the four runs. The scripts
 read immutable weights and create disposable test inputs. No evaluation
 uses the original research task outcomes or runs a training experiment.
@@ -547,7 +559,7 @@ bin=target/release/ebo
 "$PY" -m conformance.compare_batch "$bin" --manual-hvp --sweep
 "$PY" -m conformance.compare_backbones "$bin" --device both
 "$PY" -m conformance.compare_resident_decoder "$bin" --device both --mlx "$QWEN4" --adapter "$Q_ADAPTER"
-"$PY" -m conformance.compare_resident "$bin" --apprentice ../prototypes/apprentice/core_transfer --trials 9
+"$PY" -m conformance.compare_resident "$bin" --apprentice "$APPRENTICE_SOURCE" --trials 9
 ```
 
 `--manual-hvp` checks the same seeded weights and 576 groups against

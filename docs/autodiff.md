@@ -81,10 +81,10 @@ each local tape and replays it only when a second derivative is requested.
 
 ```sh
 cargo build --locked -p ebo-cli
-uv run --locked --group inference python -m conformance.compare_autodiff target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo autodiff
 ```
 
-The comparison uses PyTorch on CPU. It checks two precisions, direction
+The comparison uses frozen PyTorch CPU references. It checks two precisions, direction
 and pullback, the scalarized loss and gradient, the adjoint identity,
 and centered directional differences in Float64. This is bounded numerical
 agreement. It does not certify arbitrary rewrites.

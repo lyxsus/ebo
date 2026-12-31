@@ -1,0 +1,7 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb: Package { name "ebo-http"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-http@0.1.0"; revision ""; manifest "2ab0018b81e1abcc12dc7d09b30ad0baa08e849112a1c652c13463ee40fd9415" }.
+project: Package { name "verify-http"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "workspace"; revision ""; manifest "c468bac5745111be0979e990c6d516f6f9683504e26e2c368eeae10309a83af1" }.
+binding0: Binding { owner project; alias "http"; requirement "^0.1"; target ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb }.
+resource0: Resource { location "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; sha256 "ac825454fdb9889f579abd4d4616c57baa7063cd3fb60c6c082e518f1a1f7ce9" }.
+link0: Link { origin "project/lib.ebo"; request "packages::http"; destination "ped1f3943b1515007bae68c52bdc9d5b32142b1f91768b93b1746cde0608daacb/lib.ebo"; components "0" }.

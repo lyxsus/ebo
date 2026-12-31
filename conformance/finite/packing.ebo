@@ -1,0 +1,109 @@
+# Independently enumerate projections and partitions, then read each bit
+# of the selected plan without using Ebo's packed tensor decoder.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::binary.
+...std::math::{floor, min}.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+s = src::"skill.ebo".
+
+width(n) = min([i for i in arange(9) if 2 ^ i >= n]).
+
+selectFields(row, axes) = [row[i] for i in axes].
+
+# A projection determines the output iff adjoining it adds no distinct rows.
+pub optimal(data) = {
+    fields = arange(count(data::outputs)).
+    widths = [width(n) for n in data::outputs].
+    projection(axes) = {
+        keys = [toJson(selectFields(x, axes)) for x in data::inputs].
+        (keys: keys, size: count(uniqueKeys(keys)))
+    }.
+    projections = [projection(axes) for axes in d::subsets(arange(count(data::shape)))].
+    cheapest(group) = {
+        stride = sum(selectFields(widths, group)).
+        values = [toJson(selectFields(row, group)) for row in data::records].
+        possible(p) = count(
+            uniqueKeys([concat(p::keys[i], values[i]) for i in arange(count(values))])
+        ) == p::size.
+        min([floor((stride * p::size + 7) / 8) for p in projections if possible(p)])
+    }.
+    groups = [g for g in d::subsets(fields) if g != []].
+    store(m, i) = put(m, toJson(groups[i]), cheapest(groups[i])).
+    costs = iterate(emptyMap(), count(groups), store).
+    price(code) = {
+        labels = uniqueKeys(code).
+        group(label) = [i for i in fields if code[i] == label].
+        total = sum([get(costs, toJson(group(label)))::value for label in labels]).
+        (bytes: total, blocks: count(labels))
+    }.
+    prices = [price(code) for code in d::partitions(count(fields))].
+    best = min([p::bytes for p in prices]).
+    fewest = min([p::blocks for p in prices if p::bytes == best]).
+    require(
+        count(prices) == 203 & best == 32 & fewest == 2,
+        (bytes: best, blocks: fewest, widths: widths),
+        message: "unexpected E183 packing optimum"
+    )
+}.
+
+bits = src::"bits.ebo".
+
+checkBlock(b, data, widths) = {
+    raw = fromHex(b::hex).
+    stride = sum(b::widths).
+    fields = arange(count(b::fields)).
+    expected(i) = {
+        advance(n, j) = n * data::shape[b::axes[j]] + data::inputs[i][b::axes[j]].
+        row = iterate(0, count(b::axes), advance).
+        start(j) = row * stride + sum([b::widths[k] for k in fields if k < j]).
+        [bits::read(raw, start(j), b::widths[j]) for j in fields] == selectFields(data::records[i], b::fields)
+    }.
+    selectFields(widths, b::fields) == b::widths & count([i for i in arange(count(data::inputs)) if !expected(i)]) == 0
+}.
+
+routes(raw, data) = {
+    n = width(data::width).
+    expected(i) = {
+        actions = [
+            data::records[i][j] for j in arange(count(data::outputs)) if j >= count(data::shape) - 1
+        ].
+        tags = s::gather(arange(data::width), data::operations, actions).
+        tags == [bits::read(raw, (i * data::width + j) * n, n) for j in arange(data::width)]
+    }.
+    byteLength(raw) * 8 == count(data::inputs) * data::width * n & count(
+        [
+            i for i in arange(count(data::inputs)) if !expected(i)
+        ]
+    ) == 0
+}.
+
+pub check(input) = {
+    data = input::data.
+    best = input::best.
+    blocks = input::plan::blocks.
+    report = input::report.
+    receipt = report::selected.
+    dispatch = input::plan::dispatch.
+    fields = [i for b in blocks for i in b::fields].
+    indices = arange(count(data::outputs)).
+    receipt::package == data::pin & input::plan::package == data::pin & receipt::plan == input::digest
+        & receipt::recordsChecked == count(data::inputs)
+        & receipt::coordinatesChecked == count(data::inputs) * data::width & receipt::dispatch == input::strategy
+        & dispatch::kind == input::strategy & receipt::payloadBytes <= input::budget
+        & report::controller::widths == best::widths & count(blocks) == best::blocks & sum(
+            [
+                byteLength(fromHex(b::hex)) for b in blocks
+            ]
+        ) == best::bytes & count(fields) == count(indices) & d::subset(indices, fields) & count(
+            [
+                b for b in blocks if !checkBlock(b, data, best::widths)
+            ]
+        ) == 0 & if(
+            input::strategy == "direct",
+            routes(fromHex(dispatch::routes), data),
+            dispatch == (kind: "sequential")
+        )
+}.

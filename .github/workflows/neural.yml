@@ -20,28 +20,32 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Build CLI and independent checker
+        run: |
+          rustc -Vv
+          sha256sum Cargo.lock conformance/oracle/Cargo.lock
+          cargo build --locked --workspace
+      - name: Check quantization, differentiation, session isolation and rejection cases
+        run: cargo test --locked -p ebo-cli --test adapters --test affine --test batch --test resident --test transformer
+      - name: Replay independent CPU references with the checked CLI
+        run: |
+          cargo test --locked --manifest-path conformance/oracle/Cargo.toml
+          sh conformance/process/adapter.sh target/debug/ebo
+          cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo
+      - name: Exhaustively check controller packing and replay
+        run: sh conformance/process/skill.sh target/debug/ebo target/debug/ebo-skill-verify
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
-      - name: Install locked references
+      - name: Install remaining live comparison libraries
         run: |
           uv sync --locked --python 3.12 --group inference --group binary
           .venv/bin/python -c 'import sys,torch; print(sys.version, torch.__version__)'
-          rustc -Vv
-          sha256sum Cargo.lock uv.lock
-      - name: Build CLI and independent checker
-        run: cargo build --locked --workspace
-      - name: Check quantization, differentiation, session isolation and rejection cases
-        run: cargo test --locked -p ebo-cli --test adapters --test affine --test batch --test resident --test transformer
+          sha256sum uv.lock
       - name: Compare packed models, adapter updates, meta-gradients and resident replay
         run: |
-          .venv/bin/python -m conformance.compare_adapters target/debug/ebo
           .venv/bin/python -m conformance.compare_affine target/debug/ebo
           .venv/bin/python -m conformance.compare_affine_decoder target/debug/ebo
           .venv/bin/python -m conformance.compare_batch target/debug/ebo --groups 48 --chunk 8 --restart
           .venv/bin/python -m conformance.compare_resident target/debug/ebo
           .venv/bin/python -m conformance.compare_resident_decoder target/debug/ebo
-      - name: Compare every causal training step with PyTorch
-        run: .venv/bin/python -m conformance.compare_causal_training target/debug/ebo
-      - name: Exhaustively check controller packing and replay
-        run: .venv/bin/python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify

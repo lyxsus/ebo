@@ -1,6 +1,6 @@
 # M13 · Derive a representation from observations and edits
 
-[Set operations](../examples/compiler/represent.ebo) · [Query state](../examples/compiler/retain.ebo) · [Reference comparison](../conformance/compare_representation.py)
+[Set operations](../examples/compiler/represent.ebo) · [Query state](../examples/compiler/retain.ebo) · [Reference comparison](../conformance/process/representation.sh)
 
 ```sh
 cargo build --release --locked
@@ -111,11 +111,11 @@ answer. Materializing helpers cap the batch at 4,096 records.
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
+sh conformance/process/representation.sh target/release/ebo
 ```
 
 The comparison enumerates every possible final assignment per bit,
 including leaving it untouched. It counts distinct signatures over all
 such continuations independently of partition refinement. It also
 decodes the packed four-key payloads and checks 512 reviewer records
-against the M11 decision oracle.
+against the pinned answers from the M11 decision oracle.

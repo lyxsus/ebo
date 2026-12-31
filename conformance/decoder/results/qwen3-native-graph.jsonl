@@ -1,0 +1,4 @@
+{"decode_tps":0.2018492796080783,"device":"cpu","ids":[12095,13,576,6722,315],"model":"qwen3","rep":0,"wall_s":42.576808209}
+{"decode_tps":6.720775913579223,"device":"metal","ids":[12095,13,576,6722,315],"model":"qwen3","rep":0,"wall_s":19.688664417}
+{"decode_tps":0.02446984869692128,"device":"mlx","ids":[12095,13,576,6722,315],"model":"qwen3","rep":0,"wall_s":200.006762583}
+{"decode_tps":0.029743489027559973,"device":"standalone","ids":[12095,13,576,6722,315],"model":"qwen3","rep":0,"wall_s":167.156857666}

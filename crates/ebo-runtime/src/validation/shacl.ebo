@@ -5,7 +5,7 @@
 # that a report can prove every target and violation. Such a list of numbers
 # says which facts selected a node, reached a value or declared a rule.
 ...std::prelude.
-...std::collections.
+{ emptyMap, entries, get, groupByKey, put, sortOrder } = std::collections.
 { format, join, matchesRegex, replaceRegex } = std::text.
 { parseJson, null } = std::json.
 { termInfo } = std::rdf.

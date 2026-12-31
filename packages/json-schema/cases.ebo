@@ -1,0 +1,53 @@
+# Select the 2020-12 tests on the original JSON text. Never round a test
+# value through a host JSON decoder.
+...std::prelude.
+{ matchesRegex, parseInt, replaceRegex, split } = std::text.
+schema = packages::schema.
+
+compatible(test) = {
+    clauses = split(schema::option(test, "compatibility", "1"), ",").
+    next(previous, i) = if(
+        previous::done,
+        previous,
+        {
+            clause = clauses[i].
+            version = parseInt(replaceRegex(clause, "^[<=]+", "")).
+            valid = if {
+                matchesRegex(clause, "^<=") => 2020 <= version;
+                matchesRegex(clause, "^=") => 2020 == version;
+                else => 2020 >= version
+            }.
+            (done: 2020 <= version, valid: valid)
+        }
+    ).
+    iterate((done: false, valid: false), count(clauses), next)::valid
+}.
+
+pub run(raw) = {
+    doc = std::json::parseJson(raw).
+    one(group) = {
+        s = group::schema.
+        issues = schema::unsupported(s, s).
+        tests = [t for t in group::tests if compatible(t)].
+        failed(test) = (count(schema::problems(s, s, test::data)) == 0) != test::valid.
+        require(
+            issues == [] | matchesRegex(group::description, "[$]dynamicRef"),
+            (
+                n: count(tests),
+                refused: issues != [],
+                errors: if(issues != [], [], [t::description for t in tests if failed(t)])
+            ),
+            message: "unexpected schema refusal"
+        )
+    }.
+    groups = if(compatible(doc), [one(g) for g in doc::tests if compatible(g)], []).
+    errors = [err for g in groups for err in g::errors].
+    require(
+        errors == [],
+        (
+            passed: sum([g::n for g in groups if !g::refused]),
+            refusedDynamicRef: sum([g::n for g in groups if g::refused])
+        ),
+        message: "schema mismatch"
+    )
+}.

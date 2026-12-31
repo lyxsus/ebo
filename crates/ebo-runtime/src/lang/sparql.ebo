@@ -18,8 +18,10 @@
 # that also says where it happened and why. No rule matches there, so the parse
 # runs out without further checks.
 ...std::prelude.
-...std::collections.
-...std::text.
+{ sortOrder } = std::collections.
+{
+    codepoints, findRegex, join, lexRegex, matchesRegex, replaceRegex, split, upper
+} = std::text.
 { parseJson, toJson } = std::json.
 { floor } = std::math.
 

@@ -1,0 +1,48 @@
+# Replay the original two edge cases and 48 seeded decision inputs.
+# The expected wire digest was computed using independent integer arithmetic.
+...std::prelude.
+{ sha256, toUtf8 } = std::encoding.
+{ toJson } = std::json.
+p = src::probability.
+
+pub decisions(rows) = count(rows) == 50
+    & sha256(toUtf8(toJson(p::decide(rows)))) == "dc103fe0a9dfb74cfc40af78ebe92d58974fbb5a9be8951a10b59d58b24cf414".
+
+pub test_invalid_rows() = {
+    rows = [
+        (prior: [2], likelihood: [1], loss: [[]]),
+        (prior: [2], likelihood: [], loss: [[1]]),
+        (prior: [2], likelihood: [1], loss: []),
+        (prior: [0], likelihood: [1], loss: [[1]]),
+        (prior: [2], likelihood: [-1], loss: [[1]])
+    ].
+    invalid = (mass: [], total: 0, risks: [], choice: -1, valid: false).
+    p::decide(rows) == [invalid for row in rows]
+}.
+
+cell(k, w) = (key: k, weight: w).
+
+factor(a, c) = (axes: a, cells: c).
+
+left = factor(["obs", "latent"], [cell(["a", 1], 3), cell(["b", 1], 5)]).
+right = factor(["output", "obs"], [cell(["on", "a"], 2), cell(["off", "a"], 7)]).
+joint = factor(
+    ["obs", "latent", "output"],
+    [cell(["a", 1, "on"], 6), cell(["a", 1, "off"], 21)]
+).
+empty = factor(["latent"], []).
+
+pub test_factors() = p::alignProduct(left, right) == joint
+    & p::marginalize(joint, ["latent", "obs"], "sum") == factor(["latent", "obs"], [cell([1, "a"], 27)])
+    & p::marginalize(joint, [], "max") == factor([], [cell([], 21)])
+    & p::normalize(joint) == (...joint, total: 27, valid: true)
+    & p::normalize(empty) == (...empty, total: 0, valid: false)
+    & p::marginalize(empty, [], "max") == factor([], [cell([], 0)]).
+
+pub reject(i) = if {
+    i == 0 => p::marginalize(joint, ["unknown"], "sum");
+    i == 1 => p::marginalize(joint, [], "log");
+    i == 2 => p::normalize(factor(["x", "x"], []));
+    i == 3 => p::normalize(factor(["x"], [cell([1], 2), cell([1], 3)]));
+    else => p::normalize(factor(["x"], [cell([1], -2)]))
+}.

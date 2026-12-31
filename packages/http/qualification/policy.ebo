@@ -1,0 +1,144 @@
+# Offline controls for the locked package and the native transport replay.
+...std::prelude.
+{ isNull } = std::json.
+{ format } = std::text.
+{ sortOrder } = std::collections.
+{ arange } = std::nn.
+
+countRequests = 24.
+headers = ["first", "second", "first"].
+duplicated = [v for i in arange(3) for v in headers].
+order = [
+    arm for i in arange(4) for arm in ["baseline", "current", "current", "baseline"]
+].
+invalid = ["invalidHeader", "invalidUrl", "duplicate", "invalidQuery"].
+target = "/json?a=x%20y&a=%E4%B8%96%E7%95%8C".
+
+pub plan() = (
+    order: order,
+    invalid: invalid,
+    requests: countRequests,
+    headers: headers,
+    duplicated: duplicated
+).
+
+validResponse(report, legacy) = report == (
+    json: (received: (item: "tea", quantity: 2), target: target),
+    jsonStatus: 201,
+    multi: if(legacy, duplicated, headers),
+    binaryStatus: 200,
+    binaryBytes: 2097152,
+    binarySHA: "91d3beb88a9b2f778a6c44a1c53b63d3c79931845a9aef84b3fb414610bd1938",
+    errorStatus: 418,
+    errorBody: (reason: "test refusal"),
+    errorOk: false
+).
+
+validRequests(rows) = {
+    posted = [
+        r for r in rows if r::target == target & r::method == "POST" & r::mark == "yes"
+            & r::contentType == "application/json" & r::accept == "application/json"
+    ].
+    uploaded = [
+        r for r in rows if r::target == "/binary" & r::method == "POST" & r::bodyBytes == 262144
+            & r::bodySHA == "2312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9"
+    ].
+    refused = [r for r in rows if r::target == "/error" & r::method == "GET"].
+    count(rows) == 3 & count(posted) == 1 & count(uploaded) == 1 & count(refused) == 1
+}.
+
+validRun(rows, connections, legacy) = count(rows) == countRequests & connections == if(legacy, countRequests, 1)
+    & [row::target for row in rows] == [format("/count?i=", i) for i in arange(countRequests)] & count(
+        [
+            row for row in rows if row::method != "GET"
+        ]
+    ) == 0.
+
+pub qualify(data) = require(
+    data::lockBefore == data::lockAfter & data::noGrant & data::refused == invalid
+        & validResponse(data::report, data::legacy) & validRequests(data::actual) & data::repeated == countRequests
+        & validRun(data::requests, data::connections, data::legacy)
+        & if(data::skip, isNull(data::oversized), data::oversized == true),
+    (
+        binarySHA: data::binarySHA,
+        lockSHA: data::lockBefore,
+        purePackageLockQualified: true,
+        responseHeaderMultiplicityQualified: !data::legacy,
+        noGrantRefused: true,
+        malformedRequestRefusals: count(invalid),
+        bodyParity: data::report,
+        actualRequests: data::actual,
+        repeated: (
+            actualRequests: count(data::requests),
+            acceptedConnections: data::connections,
+            elapsedNsIncludingCli: data::elapsedNs
+        ),
+        oversizedRefused: data::oversized,
+        freeGiBAtEnd: Float64(data::free) / Float64(1073741824)
+    ),
+    message: "HTTP package lock, request, response or limit control failed"
+).
+
+validLeg(leg) = validRun(leg::requests, leg::connections, leg::arm == "baseline") & [
+    r::mark for r in leg::requests
+] == [format(i) for i in arange(countRequests)] & leg::micros > 0.
+
+stats(legs, arm) = {
+    selected = [r for r in legs if r::arm == arm].
+    times = [r::micros for r in selected].
+    index = sortOrder(times).
+    ms(i) = Float64(times[index[i]]) / Float64(1000).
+    (
+        runs: count(times),
+        physicalConnectionsPerRun: selected[0]::connections,
+        medianMs: (ms(3) + ms(4)) / Float64(2),
+        minMs: ms(0),
+        maxMs: ms(7)
+    )
+}.
+
+pub replay(data) = {
+    legs = data::legs.
+    require(
+        [leg::arm for leg in legs] == order & count([leg for leg in legs if !validLeg(leg)]) == 0,
+        (
+            comparison: "Standalone native transport harness, same actual Request/Response types and ureq rlib, not Ebo CLI",
+            rustc: data::rustc,
+            runtimeRlib: data::runtimeRlib,
+            ureqRlib: data::ureqRlib,
+            baselineNetSHA256: data::baselineNetSHA256,
+            currentNetSHA256: data::currentNetSHA256,
+            controls: (
+                exactStatusBody: true,
+                perRequestHeadersIsolated: true,
+                duplicateHeaderResults: (baseline: duplicated, candidate: headers)
+            ),
+            stats: (baseline: stats(legs, "baseline"), current: stats(legs, "current")),
+            rows: [
+                (
+                    arm: r::arm,
+                    connections: r::connections,
+                    requests: count(r::requests),
+                    elapsedMs: Float64(r::micros) / Float64(1000)
+                ) for r in legs
+            ]
+        ),
+        message: "transport replay control failed"
+    )
+}.
+
+pub test_transport_controls() = {
+    rows = [
+        (method: "GET", target: format("/count?i=", i), mark: format(i)) for i in arange(countRequests)
+    ].
+    legs = [
+        (
+            arm: order[i],
+            connections: if(order[i] == "baseline", 24, 1),
+            requests: rows,
+            micros: 1000 * (i + 1)
+        ) for i in arange(count(order))
+    ].
+    count([leg for leg in legs if validLeg(leg)]) == 16 & !validRun(rows, 24, false) & !validRun(rows, 1, true)
+        & stats(legs, "current")::medianMs == Float64(8.5) & stats(legs, "baseline")::maxMs == Float64(16)
+}.

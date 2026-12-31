@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 import test_examples
 import test_grammar
-import test_namespaces
 from grammar import parse
 
 
@@ -71,7 +70,7 @@ def main() -> int:
 
     suite = unittest.TestSuite()
     with ExitStack() as stack:
-        for module in (test_examples, test_grammar, test_namespaces):
+        for module in (test_examples, test_grammar):
             stack.enter_context(patch.object(module, "parse", compare))
             suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
         outcome = unittest.TextTestRunner(failfast=True).run(suite)

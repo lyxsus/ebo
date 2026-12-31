@@ -111,12 +111,12 @@ compile itself. The normal `run` command retains its existing behavior.
 ```sh
 cargo tree --locked -p ebo-code --depth 1
 cargo test --locked -p ebo-runtime --test compiler
-uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
+sh conformance/process/compiler.sh target/debug/ebo target/debug/ebo-verify
 ```
 
 [Tests](../crates/ebo-runtime/tests/compiler.rs) compare the embedded
 source policy to the pinned ABI, exercise reordering and sharing, corrupt
-every proof line, and try to run unverified values. The [process comparison](../conformance/compare_compiler.py)
-checks 104 programs against the native evaluator and an independent Python
+every proof line, and try to run unverified values. The [process comparison](../conformance/process/compiler.sh)
+checks 104 programs against the native evaluator and a pinned independent scalar
 calculation, then checks rejection of eight sources and seven artifacts.
 These finite cases establish regression coverage for this fragment.

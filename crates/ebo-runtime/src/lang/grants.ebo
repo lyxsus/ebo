@@ -1,10 +1,10 @@
 # What a program can ask of the outside: files, folders, pages and web
 # resources. The caller has checked that the request has a grant for `target`.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
-...std::encoding.
+{ codepoints, matchesRegex } = std::text.
+{ jsonKind, null, toJson } = std::json.
+{ parseCsv } = std::csv.
+{ sha256, toUtf8 } = std::encoding.
 { try, part, has, same, isText } = src::steps.
 
 LIMIT = 8388608.
@@ -17,6 +17,20 @@ pub acquire(request, target, s, next, otherwise) = {
     is(name) = if(isText(kind), kind == name, false).
     if {
         !isText(kind) => refuse(g, "missing provider kind");
+        is("Postgres") => if(
+            isText(text),
+            step(
+                "postgresQuery",
+                (
+                    database: target,
+                    text: text,
+                    params: if(has(request, "params"), request::params, [])
+                ),
+                g,
+                answer
+            ),
+            refuse(g, "missing SQL query")
+        );
         is("List") => step("kindOf", target, g, folder);
         is("Post") => if(
             isText(text),
@@ -24,7 +38,7 @@ pub acquire(request, target, s, next, otherwise) = {
             refuse(g, "missing post body")
         );
         is("Get") | is("Page") => step("parseUrl", target, g, address);
-        is("Bytes") | is("Read") | is("Html") | is("Dataset") =>
+        is("Bytes") | is("Read") | is("Csv") | is("Html") | is("Dataset") =>
             step("kindOf", target, g, regular);
         is("Create") => if(
             isText(text),
@@ -107,6 +121,7 @@ received(g, found) = {
     selector = part(g::request, "selector").
     if {
         !found::whole => refuse(g, "resource exceeds 8 MiB");
+        kind == "Csv" => csvTable(g, found::text);
         kind == "Dataset" => step("countRdf", found::text, (...g, source: found::text), dataset);
         kind != "Html" & kind != "Page" => answer(g, found::text);
         !isText(selector) => refuse(g, "missing CSS selector");
@@ -117,6 +132,32 @@ received(g, found) = {
             (html: found::text, selector: selector, most: 10000, limit: LIMIT),
             g,
             selected
+        )
+    }
+}.
+
+# Keep cells positional, including duplicate names, empty strings and leading zeros.
+csvTable(g, source) = {
+    header = if(has(g::request, "header"), g::request::header, true).
+    records = parseCsv(source).
+    if {
+        jsonKind(header) != "boolean" => refuse(g, "expected Boolean CSV header");
+        count(records) == 0 => answer(g, (columns: [], rows: []));
+        header => answer(
+            g,
+            (
+                columns: records[0],
+                rows: [records[i] for i in std::nn::arange(1, count(records), 1)]
+            )
+        );
+        else => answer(
+            g,
+            (
+                columns: [
+                    concat("column", toJson(i + 1)) for i in std::nn::arange(0, count(records[0]), 1)
+                ],
+                rows: records
+            )
         )
     }
 }.

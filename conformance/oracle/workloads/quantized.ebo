@@ -1,0 +1,12 @@
+qat(w) = crossEntropy(linear(X, q(w)), labels).
+
+qatStep(s, i) = sgd(s, gradient(qat, s::params)).
+
+qatState = iterate(sgd(W, rate: 0.04, momentum: 0.8), 5, qatStep).
+extra = [
+    toHex(tensorBytes(base::codes)),
+    toList(base::scales),
+    toList(dequantize(base)),
+    toList(gradient(qat, W)),
+    toList(qatState::params)
+].

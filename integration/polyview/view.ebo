@@ -16,10 +16,7 @@ fuse(supports) = {
     1 - reduceList(supports, 1, missed)
 }.
 
-reduceList(xs, initial, f) = {
-    step(a, i) = f(a, xs[i]).
-    iterate(initial, count(xs), step)
-}.
+reduceList = src::"collections.ebo"::reduceRows.
 
 # One record per claimed triple. Any active denial removes it.
 weigh(group) = {

@@ -6,6 +6,8 @@ publish.workspace = true
 license-file.workspace = true
 
 [dependencies]
+ebo-host = { path = "../../vendor/ebo-host", version = "=0.1.0" }
+ebo-graph-ops = { path = "../ebo-graph-ops", version = "=0.1.1" }
 quick-xml = "0.42"
 rpds = "1.2"
 rayon = "1.12"
@@ -14,6 +16,7 @@ ebo-binary.workspace = true
 ebo-code.workspace = true
 ebo-kernel.workspace = true
 ebo-memory.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 ebo-numeric.workspace = true
 nalgebra = { version = "0.34.1", default-features = false, features = ["std"] }
 num-bigint = "0.4"

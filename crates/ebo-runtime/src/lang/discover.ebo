@@ -2,9 +2,9 @@
 # relation. The program names the questions and gives `goal`, or `costs` and
 # `cases`. The host counts on the chosen device.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put, sortOrder, uniqueKeys } = std::collections.
+{ format, join } = std::text.
+{ isNull, jsonKind, null, parseJson, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, usage, follow, object, isNatural, natural, part } = src::steps.
 

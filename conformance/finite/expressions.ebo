@@ -1,0 +1,143 @@
+# Arithmetic grammar shared by probe and composition experiments. Expressions
+# are equivalent only when their complete vectors of rational values agree.
+...std::prelude.
+...std::collections.
+...std::math::{floor}.
+...std::nn::{arange}.
+
+pub ops = ["+", "-", "*", "/"].
+
+pub operation(op, x, y) = if {
+    op == "+" => x + y;
+    op == "-" => x - y;
+    op == "*" => x * y;
+    else => x / y
+}.
+
+pub pool(xs) = sum([(2 ^ x[0]) * x[1] for x in xs]) / sum([2 ^ x[0] for x in xs]).
+
+pub column(name, xs) = (name: name, values: xs).
+
+pub seeds(letters, observe, left, right, extra) = {
+    words = concat([[x] for x in letters], [[x, y] for x in letters for y in letters]).
+    concat(
+        [
+            column("m", [observe(xs, []) for xs in words]),
+            column("p", [observe(xs, left) for xs in words]),
+            column("q", [observe(xs, right) for xs in words])
+        ],
+        [
+            column(std::text::format(n), [n for x in words]) for n in arange(if(extra, 3, 2))
+        ]
+    )
+}.
+
+# Coarse integer buckets accelerate lookup. Equal buckets are always split by
+# full vector equality before keeping the first representative in input order.
+pub distinct(rows) = {
+    key(xs) = std::json::toJson(
+        [
+            floor(xs[i] * 65536) for i in [0, 1, 3, 4, count(xs) - 1, count(xs) - 4]
+        ]
+    ).
+    grouped = groupByKey(
+        [(key: key(rows[i]::values), index: i) for i in arange(count(rows))],
+        "key"
+    ).
+    retain(items) = {
+        add(indices, i) = {
+            j = items[i]::index.
+            if(
+                count([k for k in indices if rows[k]::values == rows[j]::values]) == 0,
+                concat(indices, [j]),
+                indices
+            )
+        }.
+        iterate([], count(items), add)
+    }.
+    indices = [i for group in grouped for i in retain(group::items)].
+    [rows[indices[i]] for i in sortOrder(indices)]
+}.
+
+pub levels(inputs, budget) = {
+    ix = arange(count(inputs[0]::values)).
+    extend(previous, size) = {
+        earlier = [c for level in previous for c in level].
+        candidates = [
+            column(
+                concat("(", x::name, op, y::name, ")"),
+                [operation(op, x::values[k], y::values[k]) for k in ix]
+            ) for i in arange(size + 1) for x in previous[i] for y in previous[size - i] for op in ops if op != "/"
+                | !(0 in y::values)
+        ].
+        all = distinct(concat(earlier, candidates)).
+        concat(
+            previous,
+            [[all[i] for i in arange(count(all)) if i >= count(earlier)]]
+        )
+    }.
+    iterate([distinct(inputs)], budget, extend)
+}.
+
+# Enumerate all ordered arithmetic trees through two gates. An integer is
+# a leaf index. Longer lists store an infix operation and its operands.
+pub programs(n) = {
+    leaves = arange(n).
+    pairs = [[op, i, j] for i in leaves for j in leaves for op in ops].
+    triples = concat(
+        [[op, i, j] for i in leaves for j in pairs for op in ops],
+        [[op, i, j] for i in pairs for j in leaves for op in ops]
+    ).
+    [leaves, pairs, triples]
+}.
+
+pub run(program, row) = {
+    combine(op, a, b) = if(
+        a == "undefined" | b == "undefined" | (op == "/" & b == 0),
+        "undefined",
+        operation(op, a, b)
+    ).
+    getValue(arg) = if(
+        arg in arange(count(row)),
+        row[arg],
+        combine(arg[0], row[arg[1]], row[arg[2]])
+    ).
+    if(
+        program in arange(count(row)),
+        row[program],
+        combine(program[0], getValue(program[1]), getValue(program[2]))
+    )
+}.
+
+# Reject ambiguous inputs before enumerating trees. The bucket key must
+# be injective on the sample, verified for each group before use.
+pub groups(rows) = {
+    bucket(row) = std::json::toJson([floor(v * (2 ^ 32)) for v in row]).
+    groups = groupByKey(
+        [(key: bucket(rows[i]), index: i) for i in arange(count(rows))],
+        "key"
+    ).
+    indices(g) = {
+        firstIndex = g::items[0]::index.
+        require(
+            count([it for it in g::items if rows[it::index] != rows[firstIndex]]) == 0,
+            [it::index for it in g::items],
+            message: "ambiguous rational bucket"
+        )
+    }.
+    [indices(g) for g in groups]
+}.
+
+pub decoders(programs, rows, answers) = {
+    bins = groups(rows).
+    conflicting(bin) = count([j for j in bin if answers[j] != answers[bin[0]]]) > 0.
+    keep(candidates, i) = {
+        j = bins[i][0].
+        [p for p in candidates if run(p, rows[j]) == answers[j]]
+    }.
+    if(
+        count([bin for bin in bins if conflicting(bin)]) != 0,
+        [],
+        iterate(programs, count(bins), keep)
+    )
+}.

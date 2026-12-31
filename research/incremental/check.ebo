@@ -1,0 +1,139 @@
+# Rebuild every value from the inputs after each revision. The oracle uses
+# the equations directly and never visits the incremental scheduler.
+...std::prelude.
+{ parseJson, toJson } = std::json.
+{ arange } = std::nn.
+q = src::qualification.
+
+node(i, op, deps, value) = (
+    id: std::text::format(i),
+    op: op,
+    deps: deps,
+    input: op == "input",
+    pure: true,
+    value: value
+).
+
+nodes = [
+    node(0, "input", [], 3),
+    node(1, "input", [], 4),
+    node(2, "add", [0, 1], 0),
+    node(3, "multiply", [0, 1], 0),
+    node(4, "add", [2, 3], 0),
+    node(5, "input", [], 9),
+    node(6, "positive", [5], 0),
+    node(7, "input", [], true),
+    node(8, "input", [], true),
+    node(9, "proof", [7, 8], 0)
+].
+base = (nodes: nodes, version: "integer-and-proof-v1").
+
+change(i, v) = (index: i, value: v).
+
+edits = [
+    [change(0, 5), change(7, false)],
+    [change(5, 10)],
+    [change(5, 10)],
+    [change(8, false)],
+    [change(7, true)],
+    [change(1, 4)]
+].
+expected = [["2", "3", "4", "9"], ["6"], [], ["9"], ["9"], []].
+
+reference(v) = {
+    a = v[0].
+    b = v[1].
+    proof = (answer: v[7] | v[8], witnesses: [i for i in [0, 1] if v[i + 7]]).
+    [
+        a,
+        b,
+        a + b,
+        a * b,
+        a + b + a * b,
+        v[5],
+        v[5] > 0,
+        v[7],
+        v[8],
+        proof
+    ]
+}.
+
+# Retain the JSON snapshot boundary between revisions.
+run() = {
+    inputs = [n::value for n in nodes].
+    prior = parseJson(toJson(q::initial(base))).
+    step(state, i) = {
+        changes = edits[i].
+        result = parseJson(toJson(q::revise((...base, prior: state::prior, changes: changes)))).
+        update(j) = {
+            here = [c::value for c in changes if c::index == j].
+            if(here == [], state::inputs[j], here[0])
+        }.
+        revised = [update(j) for j in arange(count(nodes))].
+        values = reference(revised).
+        changed = [
+            nodes[j]::id for j in arange(count(nodes)) if values[j] != state::prior::values[j]
+        ].
+        receipt = (
+            evaluated: result::evaluated,
+            changed: result::changed,
+            proof: result::values[9]
+        ).
+        require(
+            result::values == values & result::changed == changed & result::evaluated == expected[i],
+            (
+                inputs: revised,
+                prior: result,
+                receipts: concat(state::receipts, [receipt])
+            ),
+            message: "revision mismatch"
+        )
+    }.
+    require(
+        prior::values == reference(inputs),
+        iterate((inputs: inputs, prior: prior, receipts: []), count(edits), step),
+        message: "initial mismatch"
+    )
+}.
+
+pub report() = {
+    rows = run()::receipts.
+    (
+        steps: count(rows),
+        full_derived_evaluations: count(rows) * count([n for n in nodes if !n::input]),
+        incremental_derived_evaluations: sum([count(r::evaluated) for r in rows]),
+        refusal_controls: 5,
+        receipts: rows
+    )
+}.
+
+pub reject(i) = if(
+    i < 3,
+    {
+        commands = [[], [change(2, 999)], [change(0, 1), change(0, 2)]].
+        q::revise(
+            (
+                nodes: nodes,
+                version: if(i == 0, "different", base::version),
+                prior: run()::prior,
+                changes: commands[i]
+            )
+        )
+    },
+    {
+        broken = (
+            id: "2",
+            op: "add",
+            deps: if(i == 3, [2], [0, 1]),
+            input: false,
+            pure: i == 3,
+            value: 0
+        ).
+        q::initial(
+            (
+                nodes: [if(j == 2, broken, nodes[j]) for j in arange(count(nodes))],
+                version: base::version
+            )
+        )
+    }
+).

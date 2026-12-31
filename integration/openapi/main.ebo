@@ -3,8 +3,8 @@
 ...std::text.
 ...std::json.
 ...std::encoding.
-{ plan, accept } = src::"./contract.ebo".
-{ mapping, unclear, fromJson, fromGraph, inStock } = src::"./offers.ebo".
+api = packages::openapi.
+{ mapping, unclear, mappedView, fromGraph, inStock } = src::"./offers.ebo".
 { data } = src::"./stock.ebo".
 
 # A changed contract needs a new look at the mapping, so pin the one we read.
@@ -24,18 +24,21 @@ pub resume(state, reply) = if(
 
 stop(reasons) = (tag: "Refused", reasons: reasons).
 
-planned(contract, shop) = plan(parseJson(contract), "listOffers", (shop: shop, limit: 50)).
+offersOperation(contract) = api::operation(parseJson(contract), "listOffers").
+
+planned(op, shop) = api::plan(op, (shop: shop, limit: 50)).
 
 prepare(state, contract) = if(
     sha256(toUtf8(contract)) != pin,
     stop(["the contract changed"]),
     {
-        next = planned(contract, state::shop).
+        op = offersOperation(contract).
+        next = planned(op, state::shop).
         if(
             next::tag == "Refused",
             next,
             {
-                gaps = unclear(parseJson(contract), next::schema, mapping).
+                gaps = unclear(op::document, next::schema, mapping).
                 if(
                     count(gaps) > 0,
                     stop(gaps),
@@ -52,16 +55,25 @@ prepare(state, contract) = if(
 ).
 
 finish(state, body) = {
-    next = planned(state::contract, state::shop).
-    reply = accept(parseJson(state::contract), next, body).
+    op = offersOperation(state::contract).
+    next = planned(op, state::shop).
+    reply = api::accept(op, next, body).
     if(
         reply::tag != "Valid",
         stop(reply::reasons),
         {
-            offers = fromJson(reply::value).
+            view = mappedView(reply).
+            offers = view::offers.
             (
                 tag: "Done",
                 source: next::url,
+                observation: (
+                    ontology: reply::ontology::iri,
+                    provenance: reply::provenance,
+                    coverage: reply::coverage,
+                    mapping: view::revision,
+                    unmapped: view::unmapped
+                ),
                 inStock: map(
                     o => (offer: o::code, amount: o::amount, currency: o::currency),
                     inStock(offers, "EUR")

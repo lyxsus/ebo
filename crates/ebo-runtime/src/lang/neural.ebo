@@ -2,9 +2,9 @@
 # its reference. The host runs the model and moves the packets. Its answers
 # have JSON texts, which the reports put together.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ entries, sortOrder } = std::collections.
+{ join } = std::text.
+{ null, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, finish, usage, follow } = src::steps.
 

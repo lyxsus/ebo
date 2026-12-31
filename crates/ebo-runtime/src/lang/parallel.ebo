@@ -1,8 +1,7 @@
 # `ebo-parallel`: one local source and one selected value, run by several
 # workers. The host compiles and runs the plan.
 ...std::prelude.
-...std::collections.
-...std::json.
+{ null } = std::json.
 { fail, ask, finish, follow, isNatural, natural } = src::steps.
 
 pub resume(step, ok, answer) = follow(step, ok, answer).

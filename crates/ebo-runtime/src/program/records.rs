@@ -1,8 +1,4 @@
 //! Checked operations on Ebo records.
-//!
-//! This module is intentionally not registered with `program` yet. Its
-//! caller must perform evaluator-level contract checks before publishing a
-//! revised value.
 
 use super::{Value, values::Fields};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};

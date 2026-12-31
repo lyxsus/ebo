@@ -320,13 +320,7 @@ To try a local transcript from the Ebo root, run the following commands.
 
 ```sh
 cargo build --locked
-python3 - <<'PY'
-import json
-from pathlib import Path
-pin = json.loads(Path("examples/compiler/footprint.json").read_text())
-cases = [{"inputs": [624, 250], "output": "1248/5"}]
-Path("target/claims.json").write_text(json.dumps({"contract": pin, "cases": cases}))
-PY
+jq '{contract: ., cases: [{inputs:[624,250],output:"1248/5"}]}' examples/compiler/footprint.json > target/claims.json
 target/debug/ebo data exchange compare examples/compiler/footprint.json \
     target/claims.json examples/compiler/footprint.ebo
 ```
@@ -338,23 +332,20 @@ in place of `"1248/5"`. The report includes the transcript digest and each
 reduction step. The pin checks which operation the transcript claims.
 Authenticating its producer requires a separate trusted channel.
 
-To compare the actual implementation, use the TransDisco checkout
-containing the pinned commit and its Python environment. Adjust the paths
-for a separate checkout. The optional `--baseline` accepts a previously
-built binary from the pinned revision and separately invokes the
-portable graph with it. This historical receiver uses the original
-vocabulary. The adapter obtains its prefix from the gitlink at the
-pinned commit and translates the emitted fixture's vocabulary IRIs
-for that receiver alone. It checks that the translation reverses
-byte for byte. The current runtime always uses the Ebo vocabulary.
+The [reference cases](../conformance/data/footprint.jsonl) were computed
+using G30's original `calculate` and `area` at source revision
+`f36d1d878d68873a6f315d6e13b4d18267003d9e`. The historical gitlink
+`rdfx` at that revision pointed to `284f087b4a0715218b7044598f9112690bf5d4bc`.
+Replay these values without importing the parent project.
 
 ```sh
-../.venv/bin/python -I -B conformance/compare_adapter.py target/debug/ebo ..
+sh conformance/process/adapter.sh target/debug/ebo
 ```
 
-The [comparison](../conformance/compare_adapter.py) checks the parent
-gitlink and imported project files against the recorded revision before
-calling the original operation on 52 inputs. One deliberate altered claim
-must be detected. This is a local compatibility check. TransDisco retains
-its research protocols, identifiers, measurements and implementation.
-Ebo owns the typed expression, interpreter and comparison format.
+The [comparison](../conformance/process/adapter.sh) validates the reference
+revision, gitlink, expression and transcript digests. It checks all 52
+results, then alters one claim and checks the exact mismatch.
+The optional `--baseline PATH` invokes an existing historical receiver
+with the portable graph on all 52 inputs. Only this historical receiver
+uses the original vocabulary. The adapter checks that the IRI prefix change
+reverses byte for byte.

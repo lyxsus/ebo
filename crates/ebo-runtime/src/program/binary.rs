@@ -21,7 +21,9 @@ type Checked<T> = StdResult<T, String>;
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "binaryResource" | "fromBase64" | "fromHex" | "toBase64" | "toHex" | "tensorBytes"
-        | "shapeOf" | "dtype" | "toList" | "byteLength" => (1, &[]),
+        | "shapeOf" | "dtype" | "toList" | "byteLength" | "compress" => (1, &[]),
+        "decompress" if n == 2 => (2, &[]),
+        "decompress" => (1, &[]),
         "tensor" if n == 2 => (2, &[]),
         "reshape" => (2, &[]),
         "slice" if n == 4 => (4, &[]),
@@ -311,6 +313,84 @@ pub(super) fn concat(parts: &[Value]) -> Checked<Value> {
     Tensor::concat(&ts).map(|v| Value::Dense(Box::new(v)))
 }
 
+// The low level decoder distinguishes a complete stream (including Adler-32)
+// from EOF while waiting for more bytes. Read::read_to_end alone cannot.
+fn inflate_zlib(bytes: &[u8], limit: usize) -> Checked<Vec<u8>> {
+    use flate2::{Decompress, FlushDecompress, Status as Stream};
+
+    let mut decoder = Decompress::new(true);
+    let mut output = Vec::new();
+    let mut chunk = [0u8; 32 * 1024];
+    loop {
+        let start = decoder.total_in() as usize;
+        let capacity = chunk.len().min((limit - output.len()).saturating_add(1));
+        let status = decoder
+            .decompress(
+                &bytes[start..],
+                &mut chunk[..capacity],
+                FlushDecompress::None,
+            )
+            .map_err(|e| format!("invalid zlib stream: {e}"))?;
+        let n = decoder.total_out() as usize - output.len();
+        if n > limit - output.len() {
+            return Err("zlib output exceeds maxBytes".into());
+        }
+        if let Some(reason) = ebo_memory::lacks(n) {
+            return Err(reason);
+        }
+        output.try_reserve(n).map_err(|_| "zlib output too large")?;
+        output.extend_from_slice(&chunk[..n]);
+        let used = decoder.total_in() as usize;
+        if status == Stream::StreamEnd {
+            return if used == bytes.len() {
+                Ok(output)
+            } else {
+                Err("trailing bytes after zlib stream".into())
+            };
+        }
+        if used == start && n == 0 {
+            return Err("incomplete zlib stream".into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod zlib_tests {
+    use super::*;
+
+    fn encoded(data: &[u8]) -> Vec<u8> {
+        let input = Value::Bytes(Bytes::from(data.to_vec()).into());
+        let Value::Bytes(bytes) = apply("compress", &[input]).unwrap() else {
+            panic!("expected bytes");
+        };
+        bytes.as_slice().to_vec()
+    }
+
+    #[test]
+    fn round_trip_and_inclusive_limit() {
+        for size in [0, 1, 32767, 32768, 32769, 196608] {
+            let input = vec![0x8a; size];
+            let bytes = encoded(&input);
+            assert_eq!(inflate_zlib(&bytes, size).unwrap(), input);
+            if size > 0 {
+                assert!(inflate_zlib(&bytes, size - 1).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_corruption_short_inputs_and_trailing_data() {
+        let mut bytes = encoded(b"first stream");
+        for end in 0..bytes.len() {
+            assert!(inflate_zlib(&bytes[..end], usize::MAX).is_err());
+        }
+        let both = [bytes.as_slice(), bytes.as_slice()].concat();
+        assert!(inflate_zlib(&both, usize::MAX).is_err());
+        *bytes.last_mut().unwrap() ^= 1;
+        assert!(inflate_zlib(&bytes, usize::MAX).is_err());
+    }
+}
+
 fn apply(name: &str, args: &[Value]) -> Checked<Value> {
     if let [Value::Labeled(t)] = args
         && matches!(
@@ -333,6 +413,19 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(|b| Value::Bytes(b.into())),
         ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(|b| Value::Bytes(b.into())),
         ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex().into())),
+        ("compress", [Value::Bytes(b)]) => {
+            use std::io::Write;
+            let mut encoder =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(b.as_slice()).map_err(|e| e.to_string())?;
+            let bytes = encoder.finish().map_err(|e| e.to_string())?;
+            Ok(Value::Bytes(Bytes::from(bytes).into()))
+        }
+        ("decompress", [Value::Bytes(b), rest @ ..]) if rest.len() <= 1 => {
+            let limit = rest.first().map(integer).transpose()?.unwrap_or(usize::MAX);
+            let bytes = inflate_zlib(b.as_slice(), limit)?;
+            Ok(Value::Bytes(Bytes::from(bytes).into()))
+        }
         ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64().into())),
         ("byteLength", [Value::Bytes(b)]) => Ok(Value::Integer(b.len() as i64)),
         ("byteLength", [Value::Dense(t)]) => Ok(Value::Integer(t.byte_len() as i64)),

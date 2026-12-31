@@ -1,5 +1,7 @@
 # Executing a program graph in-process
 
+For a sequence of cells with access to selected application code and session values, see [Scoped execution](scoped-execution.md).
+
 The native logic namespace supports a bounded, pure program-graph execution path:
 
 - `parseProgram(text)` parses a general Ebo module into inert `Syntax` without resolving imports or executing code. `syntax(resource)` exposes the entire linked resource's lossless syntax, as before.

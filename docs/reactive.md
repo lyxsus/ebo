@@ -159,14 +159,14 @@ failed prediction. Ebobo's actual `investigate` function chooses the next
 probe. Two mapped stages decode the RDF message and classify it as a
 failure or a probe reply. The handler checks the scope and pending probe before accepting each
 reply, updates the observation history and records the last consensus finding.
-It keeps one active case. The [offline driver](../scripts/check_live_investigator.py)
-stages the sibling Ebobo engine beside the fixture in a temporary directory.
+It keeps one active case. The [offline driver](../scripts/check_live_investigator.sh)
+resolves the published `ebo-investigation` 0.1.0 package offline in a temporary project.
 Only the driver holds the scripted observations. It replaces the previous
 message in each edit to keep the input graph small.
 
 ```sh
 cargo build --locked -p ebo-cli --bin ebo
-python3 scripts/check_live_investigator.py target/debug/ebo ../ebobo
+bash scripts/check_live_investigator.sh target/debug/ebo
 ```
 
 One process handles three synthetic failures, an idle edit, a stale replay
@@ -285,9 +285,9 @@ delivery available even at the event limit.
 
 ### Cumulative credit across a reconnect
 
-The [Gate C reference check](../scripts/check_live_epoch_credit.py) combines
+The historical Gate C reference check combined
 Ebonet's fixed transport slot with the recorded native acknowledgements.
-Its extra credit rules live in the test. The normal CLI and the current
+Its extra credit rules were confined to that check. The normal CLI and the current
 Ebonet wire format are unchanged.
 
 In one session and epoch, `CREDIT(items, bytes)` sets two absolute limits.
@@ -318,17 +318,18 @@ attempt before replay. Missing or inconsistent history requires a reset.
 Retire the old epoch, reconcile with the source and start the new epoch
 with no credit. Cancellation cannot be resumed or undo a receiver effect.
 
-From the Ebo root, `python3 -IB scripts/check_live_epoch_credit.py` uses
-the sibling Ebobo checkout's shared runner guard and pinned
-`research/ebonet/delivery/evidence/session.json`. The 4 KiB records are
-synthetic padded requests. The saved native trace used 129-byte requests.
-This check covers local accounting and recovery decisions.
+The 4 KiB records were synthetic padded requests. The saved native trace used
+129-byte requests. This check covered local accounting and recovery decisions.
 
 ### Negotiated local transport
 
+The offline capture readers accept an independently supplied archive tree
+through `EBONET_CAPTURE_ROOT` (default `target/ebonet-captures`). They require
+the matching original evidence, source pins and bundles. No runtime modules
+are imported from this directory.
+
 The [independent capture reader](../scripts/score_live_epoch_capture.py)
-checked the separate two-worker capture from Ebobo's
-`research/ebonet/epoch/evidence/trace.json` against the
+checked the separate two-worker capture against the
 [frozen criteria](../scripts/score_live_negotiation.py). All 14 transport
 observations matched. Four targeted changes to copies of the trace
 produced the expected violations. These workers actually transferred
@@ -345,7 +346,7 @@ nor durable replay was exercised.
 ### Matched native owner and two local workers
 
 A [second capture reader](../scripts/score_live_matched_capture.py) checked
-the distinct `research/ebonet/matched/evidence/trace.json` run. The same
+the distinct matched capture. The same
 frozen scorer matched all 11 native observations. It also detected both
 faults in edited copies, premature settlement at byte receipt and acceptance
 after cancellation. This run covered two transport observations, retained
@@ -395,9 +396,9 @@ at that point waits behind the write. The CLI has a single command stream.
   pipe space nor a completed flush grants Ebonet credit or confirms that
   a consumer applied a change.
 
-The [external CLI check](../scripts/check_live_cli_pressure.py) runs the
+The [external CLI check](../crates/ebo-cli/examples/live_pressure.rs) runs the
 [pressure fixture](../integration/live/pressure.ebo) beside the counter.
-Under the shared runner use `python3 -B scripts/check_live_cli_pressure.py PATH_TO_EBO`.
+Under the shared runner use `cargo run --locked -p ebo-cli --example live_pressure -- PATH_TO_EBO`.
 It requires POSIX pipes with `FIONREAD`, `/dev/fd` and capacity below the
 274,433-byte test payload. It checks a second owner's progress while
 the writer is blocked, reader loss during a write, idle disconnect and

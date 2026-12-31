@@ -7,8 +7,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "remember" => (1, &[]),
         "emptyMap" | "null" => (0, &[]),
-        "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
-        "compactDelta" | "drop" | "get" => (2, &[]),
+        "parseXml" | "toXml" | "sortOrder" | "entries" | "fromEntries" => (1, &[]),
+        "revise" | "compactDelta" | "drop" | "get" => (2, &[]),
         "put" => (3, &[]),
         "httpRequest" => (4, &[]),
         "watchChanges" | "rowRecords" | "rowTensors" | "uniqueKeys" | "reverseDelta" => (1, &[]),
@@ -422,7 +422,11 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             }
             L(keys.into_iter().map(|k| I(k as i64)).collect())
         }
-        ("compactDelta" | "emptyMap" | "entries" | "drop" | "get" | "put" | "remember", _) => {
+        (
+            "compactDelta" | "emptyMap" | "entries" | "fromEntries" | "revise" | "drop" | "get"
+            | "put" | "remember",
+            _,
+        ) => {
             return super::collections::run(op, xs);
         }
         (

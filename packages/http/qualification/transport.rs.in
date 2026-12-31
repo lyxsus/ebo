@@ -7,7 +7,7 @@ use std::time::Instant;
 fn main() {
     let base = std::env::args().nth(1).expect("loopback address");
     let started = Instant::now();
-    for i in 0..24 {
+    for i in 0..@REQUESTS@ {
         let req = Request {
             method: "GET".into(),
             url: format!("{base}/count?i={i}"),

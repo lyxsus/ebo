@@ -1,0 +1,14 @@
+...std::prelude.
+
+# Count the whole file without retaining earlier records.
+pub request(key) = (kind: "Csv", key: key, batchSize: 4096, state: 0).
+
+pub resume(total, reply) = {
+    batch = reply::value.
+    rows = total + count(batch::rows).
+    if(
+        batch::done,
+        (columns: batch::columns, rows: rows, batches: reply::ordinal + 1),
+        (tag: "Continue", state: rows)
+    )
+}.

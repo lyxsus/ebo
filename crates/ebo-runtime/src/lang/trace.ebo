@@ -2,9 +2,9 @@
 # journal. The script is input, and permissions come only from the host's
 # arguments. The host keeps the journal, the screen and the views of them.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, get, put } = std::collections.
+{ join } = std::text.
+{ isNull, null, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, try, finish, follow } = src::steps.
 

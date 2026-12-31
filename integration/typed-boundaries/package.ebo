@@ -9,6 +9,6 @@ project: Package {
 }.
 
 schema: Dependency {
-    source "../../packages/json-schema";
+    source <pkg:ebo-json-schema>;
     version "^0.1"
 }.

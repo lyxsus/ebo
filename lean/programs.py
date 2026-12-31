@@ -8,7 +8,7 @@ Build both first, from the repository root:
     python3 lean/programs.py [--only PART] [--random N] [--seed S] [FILE...]
 
 Without a file it takes the cases in lean/cases, every program in examples/, and
-N random programs from generate.py. This is a test of the Lean definitions against
+N random programs from generate.ebo. This is a test of the Lean definitions against
 the Rust runtime. It is not a proof about the Rust runtime.
 
 Each file in lean/cases says by its name what must happen to its programs:
@@ -39,8 +39,6 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import generate
 
 ROOT = Path(__file__).resolve().parent.parent
 EBO = ROOT / "target/debug/ebo"
@@ -744,10 +742,16 @@ def examples():
 
 
 def random_programs(directory, seed, count):
-    for i, text in enumerate(generate.programs(seed, count)):
-        path = directory / f"random_{i}.ebo"
-        path.write_text(text)
-        yield Program(f"random {i} of seed {seed}:\n{text}", path, "random")
+    for start in range(0, count, 12):
+        end = min(start + 12, count)
+        options = dict(start=start, end=end, seed=seed % (2**64))
+        batch = run(EBO, "apply", "lean/generate.ebo", "programs", json.dumps([options]))
+        if batch.returncode:
+            raise RuntimeError(batch.stderr)
+        for i, text in zip(range(start, end), json.loads(batch.stdout), strict=True):
+            path = directory / f"random_{i}.ebo"
+            path.write_text(text)
+            yield Program(f"random {i} of seed {seed}:\n{text}", path, "random")
 
 
 def kept():
@@ -809,15 +813,45 @@ def summary(title, programs):
     print(f"  {sum(p.problem is not None for p in programs)} PROBLEMS")
 
 
+def rejection_controls(directory):
+    """Exercise the independent comparator on native and damaged evidence."""
+    native = []
+    for program in cases(directory, [CASES / "patterns_rejected.ebo"]):
+        result = run(EBO, "run", "--json", program.path)
+        result.check_returncode()
+        native.append(json.loads(result.stdout)["observations"])
+    path = directory / "observations.json"
+    path.write_text(json.dumps(native))
+    result = run(EBO, "apply", "lean/rejections.ebo", "controls", f"@{path}")
+    result.check_returncode()
+    controls = json.loads(result.stdout)
+    count = 0
+    for i, (found, expected) in enumerate(zip(native, controls["expected"], strict=True)):
+        for j, (actual, predicted) in enumerate(zip(found, expected, strict=True)):
+            if not same(actual, predicted):
+                raise AssertionError(f"case {i} result {j}: rejected evidence mismatch")
+            count += 1
+    if count != 15 or len(controls["negative"]) != 12:
+        raise AssertionError("rejection control coverage changed")
+    for i, (actual, predicted) in enumerate(controls["negative"]):
+        if same(actual, predicted):
+            raise AssertionError(f"accepted damaged evidence at control {i}")
+    print("Rejected evidence: 15 native observations and 12 adversarial controls passed.")
+
+
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("files", nargs="*", type=Path)
-    options.add_argument("--only", choices=["cases", "examples", "random"])
+    options.add_argument("--only", choices=["cases", "examples", "random", "rejections"])
     options.add_argument("--random", type=int, default=400, metavar="N")
     options.add_argument("--seed", type=int, default=0)
     asked = options.parse_args()
     with tempfile.TemporaryDirectory() as name, ThreadPoolExecutor(WORKERS) as pool:
         directory = Path(name)
+        if asked.only == "rejections":
+            if asked.files:
+                options.error("rejection controls use a fixed fixture")
+            return rejection_controls(directory)
         assumed = asked.files or asked.only == "examples" or sorting(directory, asked.seed)
         groups = {
             "cases": lambda: cases(directory),

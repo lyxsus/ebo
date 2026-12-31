@@ -5,6 +5,7 @@ mod branch;
 mod bundle;
 mod checked;
 mod commands;
+mod console;
 mod contract;
 mod data;
 mod discover;
@@ -169,6 +170,9 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "serve" | "state" | "transaction") => {
             system::state(&args, op == "serve", op == "transaction")
         }
+        ("app", "scope") if args.is_empty() => app::scope(),
+        ("app", "scope") => Err(USAGE.into()),
+        ("app", "console") => console::run(&args),
         ("app", "terminal" | "surface") => surface::run(op, &args),
         ("app", "subscribe") => system::subscribe(&args),
         ("app", "stream") => system::stream(&args),

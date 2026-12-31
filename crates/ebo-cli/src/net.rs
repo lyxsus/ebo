@@ -1,5 +1,7 @@
-//! Requests of programs run with `--allow-net`.
+//! HTTP transports selected by the host.
+mod grants;
 use ebo_runtime::program::network::{Request, Response};
+pub use grants::install_grants;
 use std::collections::HashSet;
 use std::io::Read;
 use std::sync::OnceLock;
@@ -23,6 +25,13 @@ fn agent() -> &'static ureq::Agent {
 }
 
 pub fn send(request: &Request) -> Result<Response, String> {
+    if request
+        .headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case(grants::MARKER))
+    {
+        return Err("this request needs --http-grants FILE".into());
+    }
     let url = &request.url;
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err(format!("httpRequest takes an http or https URL, got {url}"));

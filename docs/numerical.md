@@ -39,7 +39,7 @@ The SVD path scales by maximum absolute entry, checks thin-factor orthogonality 
 ```sh
 cargo test --locked -p ebo-cli --test numerical
 cargo build --locked -p ebo-cli
-uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo numerical
 ```
 
-The [NumPy comparison](../conformance/compare_numerical.py) checks 24 systems, including wide, tall, singular and one-dimensional inputs. It compares invariant identities and residuals at fixed tolerances. The [Rust tests](../crates/ebo-cli/tests/numerical.rs) also exercise ill-conditioning, dtype drift, keyed reordering and failure diagnostics.
+The [NumPy comparison](../conformance/oracle/README.md) checks 24 systems, including wide, tall, singular and one-dimensional inputs. It compares invariant identities and residuals at fixed tolerances. The [Rust tests](../crates/ebo-cli/tests/numerical.rs) also exercise ill-conditioning, dtype drift, keyed reordering and failure diagnostics.

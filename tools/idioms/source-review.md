@@ -17,12 +17,9 @@ blobs and leaves symlinks undereferenced.
 | Maintained source pending ownership review | 158 | 135 |
 | Protected G08 compatibility evidence | 4 | 0 |
 | Versioned Eboscope source pending ownership classification | 0 | 3 |
-| Historical and replay source | 71 | 35 |
-| Frozen or pinned evidence | 493 | 380 |
-| Generated output | 19 | 14 |
 | Tests, examples, artifacts and negative-control paths | 0 | 0 |
 
-The TSV records single-line helper matches. Path labels are review hints.
+The TSV records single-line helper matches from the maintained and compatibility scopes only. Path labels are review hints.
 Multiline bodies, alternate callee spellings, exactly-one checks and other
 predicates fall outside the screen. The negative controls for shadowing,
 record equality, tensors and range boundaries remain in the idiom tests.
@@ -31,8 +28,6 @@ The one new maintained B01 candidate is Ebobo
 `src/ebobo/research-loop/cold-investigation-v1/policy.ebo:5`.
 Its helper imports collections and calls qualified nn arange with the
 original bound. The proposed body is `std::nn::arange(n)`.
-The same shape in `research-loop/investigation-recipient-v2/record.ebo:7`
-belongs to the replay directory and stays out of the production batch.
 There are no new maintained B03 matches and no newly qualified rewrites.
 
 ## First B01 review batch
@@ -87,6 +82,5 @@ These controls remain part of qualification on the target revision.
 
 Frozen evidence, generated outputs, pinned copies, historical versions
 and negative tests require source ownership or provenance review before
-any candidate can be promoted. In particular, `current-source` nested
-under Ebobo evidence is part of a capture. The remaining linked census
+any candidate can be promoted. The remaining linked census
 and target native qualification belong to the heavy stage.

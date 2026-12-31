@@ -8,6 +8,14 @@ credentials and private datasets. For a compiler change, add a regression
 case and explain which behavior it protects. Include a rejection case when
 changing proof validation.
 
+## Ebo code style
+
+- Name module test files `<module>.tests.ebo`. For example, use
+  `dse-fobie-schema-patch.tests.ebo` for `dse-fobie-schema-patch.ebo`.
+- Reserve spread imports for preludes such as `...std::prelude.` and
+  `...std::rdf::prelude.`. For other modules, import only the names you use,
+  for example `{ format, join } = std::text.`.
+
 ## Versions and releases
 
 The Ebo workspace's [workspace.package] version in `Cargo.toml` is the single
@@ -30,23 +38,23 @@ in `version.json`. Do not retag or present an unverified build as a release.
 The manual [Native distributions workflow](.github/workflows/installers.yml)
 targets Linux and macOS. It has read-only repository access.
 The locked default CLI dependencies require at least Rust 1.97.0. The workflow
-uses Rust 1.97.1. To match it locally, use a Git checkout, rustup, Python 3.12+ and a C compiler
+uses Rust 1.97.1. To match it locally, use a Git checkout, rustup, tar and a C compiler
 available as `cc`. On macOS, install the command line developer tools.
 On GNU/Linux, include a linker, development headers and GNU binutils
 for `readelf` and `nm`.
 Run at the repository root and choose a new output directory for each attempt.
 
 ```sh
-python -m unittest discover -s scripts -p test_package_native.py -v
 rustup toolchain install 1.97.1 --profile minimal --no-self-update
 export RUSTUP_TOOLCHAIN=1.97.1
-python scripts/test_native_paths.py -v
+cargo test --locked --manifest-path scripts/native/Cargo.toml
 sh scripts/build_native.sh
-python scripts/package_native.py --check-paths --out target/native
-python scripts/check_native_archive.py target/native
+sh scripts/native.sh package --check-paths --out target/native
+sh scripts/native.sh check target/native
 ```
 
-Use `python3` if needed. The [candidate build](scripts/build_native.sh) uses
+The [host tool](scripts/native) builds independently so a fresh runner can
+verify an archive without the compiler checkout. The [candidate build](scripts/build_native.sh) uses
 ThinLTO, one codegen unit and remapped paths. Review any existing `RUSTFLAGS`
 and `CARGO_ENCODED_RUSTFLAGS` and use a shell where both are unset.
 The packaging check rejects known local path prefixes in the CLI
@@ -57,7 +65,10 @@ The packager stages the platform installer in a temporary directory, adds
 `LICENSE` and `version.json`, then [checks and unpacks the archive](website/guides/install.md#install-a-native-archive).
 It creates a starter project away from the checkout, links the [C example](integration/general/embed.c)
 against the extracted library and runs the cart and README checks with the
-extracted CLI. Only a passing archive and its SHA-256 file reach the output directory.
+extracted CLI. The [installed CLI checks](scripts/check_installed.ebo) validate
+the version, starter, greeting, review witnesses, graph rebuild and CPU training
+results. Run `ebo test scripts/check_installed.ebo` for the fixture controls.
+Only a passing archive and its SHA-256 file reach the output directory.
 
 The workflow downloads each bundle on a fresh runner for the same OS and
 architecture. Only the verifier, packaging helpers and installation guide are
@@ -67,7 +78,7 @@ the installation, compares the five file hashes and permissions with the archive
 and checks both version flags for exact output and empty standard error.
 It runs the starter with only the extracted tools on the search path
 and calls the shared library directly. To repeat the revision check locally,
-pass `--revision "$(git rev-parse HEAD)"` to `check_native_archive.py` for a
+pass `--revision "$(git rev-parse HEAD)"` to `sh scripts/native.sh check target/native` for a
 clean build.
 
 Use the [native release checklist](docs/native-release.md) to record the
@@ -82,14 +93,15 @@ on each target platform before considering publication.
 
 ## Compiler and release checks
 
-From the repository root on Linux or macOS, use Rust 1.97 or newer, Python 3.11+
-and a fresh temporary directory. Keep the checkout and toolchain fixed.
+From the repository root on Linux or macOS, use Rust 1.97 or newer and a
+fresh temporary directory. Keep the checkout and toolchain fixed.
 
 ```sh
 set -e
 rustc -Vv
 cargo -V
 cargo test --locked -p ebo-code -p ebo-kernel
+cargo test --locked -p ebo-code --example check_release
 out=$(mktemp -d)
 (
   if [ "$(uname -s)" = Darwin ]; then
@@ -100,7 +112,7 @@ out=$(mktemp -d)
       cargo build --release --locked -p ebo-cli --bin ebo --bin ebo-verify --target-dir "$out/$dir"
   done
 )
-python3 scripts/check_release.py "$out/first/release" "$out/second/release"
+cargo run --locked -p ebo-code --example check_release -- "$out/first/release" "$out/second/release"
 ```
 
 Cranelift, which runs [hot functions as machine code](website/guides/execution.md#run-hot-functions-as-machine-code),
@@ -114,9 +126,11 @@ different Mach-O UUIDs and signature bytes. Passing `-Wl,-S` kept the
 UUID and signing enabled and made the files match. The subshell limits
 the flag to the release comparison. Debug builds retain their symbols.
 
+Cargo builds the [release checker](crates/ebo-code/examples/check_release.rs)
+separately so neither candidate compiler runs the comparison itself.
 Both compilers must emit identical bytes for [the scalar example](examples/logic/scalar.ebo).
 Each verifier must return true and reject a modified integer instruction
-with the original proof. Compare the logged SHA-256 digests for each binary.
+with the original proof. The checker logs and compares each binary's SHA-256 digest.
 This checks repeatability on one host. It does not establish reproducibility
 across machines, toolchains or operating systems. The [workflow](.github/workflows/compiler.yml)
 does not publish binaries. Include the commit and workflow link in release notes.
@@ -157,24 +171,25 @@ optional. Run these commands from the Ebo checkout.
 ```sh
 cargo build --locked
 cargo build --locked --release
-uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
+sh conformance/process/compiler.sh target/debug/ebo target/debug/ebo-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/ebo
-uv run --locked --group conformance python -m conformance.compare_modules target/debug/ebo
+sh conformance/process/modules.sh target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/ebo
 uv run --locked python -m conformance.compare_solving target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/ebo
-uv run --locked python -m conformance.compare_planning target/debug/ebo
+sh conformance/process/planning.sh target/debug/ebo
 uv run --locked python -m conformance.compare_neural target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_discovery target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_live target/debug/ebo
 uv run --locked --group conformance python -m conformance.compare_execution target/release/ebo
-uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
+sh conformance/process/representation.sh target/release/ebo
 uv run --locked --group conformance python -m conformance.compare_distributed target/release/ebo
 uv run --locked --group conformance python -m conformance.compare_device target/release/ebo
-uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
+EBO_BIN=target/debug/ebo sh conformance/finite/check.sh
+uv run --locked --group conformance --group parity python -m unittest discover -s conformance -p 'check_*.py'
 ```
 
 Compare the [expected bindings](conformance/review.tsv) with the

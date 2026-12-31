@@ -1,0 +1,26 @@
+...std::prelude.
+{ join } = std::text.
+
+pub request(key) = (
+    kind: "Postgres",
+    key: key,
+    state: "schema",
+    text: join(
+        [
+            "SELECT format('%I.%I', n.nspname, t.relname),",
+            "coalesce(array_to_string(array_agg(format('  %I  %s', a.attname,",
+            "format_type(a.atttypid, a.atttypmod)) ORDER BY a.attnum)",
+            "FILTER (WHERE a.attnum IS NOT NULL), chr(10)), '  (no columns)')",
+            "FROM pg_catalog.pg_class t JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace",
+            "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped",
+            "WHERE t.relkind IN ('r','p','f') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'",
+            "GROUP BY n.nspname, t.relname ORDER BY n.nspname, t.relname"
+        ],
+        " "
+    )
+).
+
+pub resume(stage, reply) = join(
+    [join([row[0], row[1], ""], "\n") for row in reply::value::rows],
+    "\n"
+).

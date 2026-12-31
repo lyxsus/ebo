@@ -1,0 +1,209 @@
+# Search and replay directional containment proofs over the review wiring.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+j = src::"joins.ebo".
+
+iri(name) = format(j::base, name).
+
+author = iri("author").
+topic = iri("topic").
+graphs = iri("graphs").
+logic = iri("logic").
+wires = d::partitions(4).
+
+network(w) = {
+    p(i) = format("?p", w[i]).
+    j::query(
+        ["?r"],
+        [
+            [p(0), author, "?r"],
+            [p(1), topic, graphs],
+            [p(2), author, "?r"],
+            [p(3), topic, logic]
+        ]
+    )
+}.
+
+queries = [network(w) for w in wires].
+
+# The trusted checker only needs the map. Keep constants fixed and preserve
+# all public columns, rejecting every query with an unverified promise.
+proves(left, right, env) = left::outputs == right::outputs & left::promises == [] & right::promises == []
+    & uniqueKeys([e::key for e in entries(env)]) == right::variables & count(
+        [
+            v for v in right::outputs if j::lookup(env, v) != v
+        ]
+    ) == 0 & count([a for a in right::atoms if !(j::applyTerms(a, env) in left::atoms)]) == 0.
+
+search(left, right) = {
+    terms = uniqueKeys([x for a in left::atoms for x in [a[0], a[2]]]).
+    hidden = [v for v in right::variables if !(v in right::outputs)].
+    propose(xs) = j::binding(concat(right::outputs, hidden), concat(right::outputs, xs)).
+    [
+        propose(xs) for xs in d::words(terms, count(hidden)) if proves(left, right, propose(xs))
+    ]
+}.
+
+# Give each variable a fresh IRI, even if a constant already uses its name.
+freeze(q) = {
+    used = [x for a in q::atoms for x in a].
+    assign(env, i) = {
+        v = q::variables[i].
+        unavailable = concat(used, [e::value for e in entries(env)]).
+        avoid(x, k) = if(x in unavailable, format(x, "_"), x).
+        put(
+            env,
+            v,
+            iterate(replace(v, "?", "urn:frozen:"), count(unavailable), avoid)
+        )
+    }.
+    labels = iterate(emptyMap(), count(q::variables), assign).
+    (
+        facts: [j::applyTerms(a, labels) for a in q::atoms],
+        key: j::applyTerms(q::outputs, labels)
+    )
+}.
+
+# Separate counting oracle. Each paper may independently carry an author,
+# a graphs topic and a logic topic. Each wire intersects its port domains.
+flags = d::subsets([0, 1, 2]).
+cases = d::words(flags, 3).
+
+multiplicity(w, f) = {
+    ports = [f[0], f[1], f[0], f[2]].
+    labels = uniqueKeys(w).
+    choices(label) = count(
+        [
+            p for p in [0, 1, 2] if count([i for i in arange(4) if w[i] == label & !(p in ports[i])]) == 0
+        ]
+    ).
+    multiply(n, i) = n * choices(labels[i]).
+    iterate(1, count(labels), multiply)
+}.
+
+ground(f) = {
+    tails = [[author, iri("bo")], [topic, graphs], [topic, logic]].
+    [concat([iri(i)], tails[k]) for k in [0, 1, 2] for i in f[k]]
+}.
+
+pub table() = [[multiplicity(w, f) for f in cases] for w in wires].
+
+pub joined() = [[count(j::witnesses(q, ground(f))) for f in cases] for q in queries].
+
+pub test_projection_and_count() = {
+    rows = table().
+    count(wires) == 15 & count(cases) == 512 & count(uniqueKeys([toJson([n > 0 for n in row]) for row in rows])) == 6
+        & count(uniqueKeys([toJson(row) for row in rows])) == 11 & joined() == rows
+}.
+
+hasKey(q, db) = count(
+    [
+        env for env in j::witnesses(q, db::facts) if j::applyTerms(q::outputs, env) == db::key
+    ]
+) > 0.
+
+pub containment() = {
+    rows = table().
+    inspect(i, k) = {
+        left = queries[i].
+        right = queries[k].
+        db = freeze(left).
+        proofs = search(left, right).
+        includes = count(proofs) > 0.
+        subset = count(
+            [n for n in arange(count(cases)) if rows[i][n] > 0 & rows[k][n] == 0]
+        ) == 0.
+        replay(env) = proves(left, right, env) & !proves(left, right, put(env, "?r", "?p0"))
+            & !proves(left, right, put(env, "?p0", "urn:forged")).
+        (
+            includes: includes,
+            checked: hasKey(left, db) & subset == includes & hasKey(right, db) == includes & (
+                !includes | replay(proofs[0])
+            )
+        )
+    }.
+    [
+        inspect(i, k) for i in arange(count(wires)) for k in arange(count(wires))
+    ]
+}.
+
+pub test_all_directional_containments() = {
+    pairs = containment().
+    count(pairs) == 225 & count([p for p in pairs if p::includes]) == 107 & count(
+        [
+            p for p in pairs if !p::checked
+        ]
+    ) == 0
+}.
+
+pub test_fragment_before_certificate() = {
+    q = network([0, 0, 1, 1]).
+    env = j::binding(q::variables, q::variables).
+    promised = (
+        ...q::{outputs, variables, atoms},
+        promises: [["?r", iri("Researcher")]]
+    ).
+    same = network([0, 0, 0, 0]).
+    constant = j::query(["?r"], [["urn:frozen:r", author, "?r"]]).
+    broad = j::query(["?r"], [["?p", author, "?r"]]).
+    db = freeze(constant).
+    !proves(q, promised, env) & !proves(q, j::query([], q::atoms), env) & count(search(same, q)) > 0
+        & search(q, same) == [] & count(search(constant, broad)) > 0 & search(broad, constant) == []
+        & db::facts[0][0] != db::key[0]
+}.
+
+pub counts(facts) = {
+    forQuery(q) = {
+        rows = j::witnesses(q, facts).
+        [
+            count([e for e in rows if j::lookup(e, "?r") == iri(person)]) for person in ["bo", "cy", "di", "eli"]
+        ]
+    }.
+    [forQuery(q) for q in queries]
+}.
+
+# Keep the cheapest representative for every possible rejection set.
+pub probes(facts) = {
+    rows = counts(facts).
+    indexes = arange(count(wires)).
+    candidates = [i for i in indexes if !(0 in rows[i])].
+    weight(f) = count(f[0]) + count(f[1]) + count(f[2]).
+    ordered = sortOrder([weight(f) for f in cases]).
+    challenge(index) = {
+        f = cases[index].
+        desired = multiplicity([0, 0, 1, 1], f) > 0.
+        reject = [i for i in candidates if (multiplicity(wires[i], f) > 0) != desired].
+        (tag: toJson(reject), reject: reject, index: index, cost: weight(f))
+    }.
+    groups = groupByKey([challenge(i) for i in ordered], "tag").
+    tests = [g::items[0] for g in groups].
+    all = uniqueKeys([i for t in tests for i in t::reject]).
+    pairs = [
+        (cost: a::cost + b::cost, first: a::index, second: b::index) for a in tests for b in tests if (
+            a::cost < b::cost | (a::cost == b::cost & a::index < b::index)
+        ) & d::subset(all, concat(a::reject, b::reject))
+    ].
+    best = pairs[sortOrder([p::cost for p in pairs])[0]].
+    (
+        countRows: count(uniqueKeys([toJson(r) for r in rows])),
+        admitted: count(candidates),
+        survivors: [wires[i] for i in candidates if !(i in all)],
+        single: count([t for t in tests if d::subset(all, t::reject)]) > 0,
+        best: [best::first, best::second],
+        same: rows[0],
+        separate: rows[first([i for i in indexes if wires[i] == [0, 0, 1, 0]])]
+    )
+}.
+
+pub review(facts) = {
+    result = probes(facts).
+    mutual(a, b) = count(search(network(a), network(b))) > 0 & count(search(network(b), network(a))) > 0.
+    result::countRows == 11 & result::admitted == 12 & !result::single
+        & result::best == [1 * 64 + 1 * 8 + 2, 1 * 64 + 2 * 8 + 3] & result::survivors == [[0, 0, 1, 1], [0, 1, 1, 0]]
+        & mutual([0, 0, 1, 1], [0, 1, 1, 0]) & mutual([0, 0, 0, 0], [0, 0, 1, 0]) & result::same == [1, 1, 0, 0]
+        & result::separate == [2, 1, 0, 0]
+}.

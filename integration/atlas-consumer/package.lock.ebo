@@ -1,252 +1,45 @@
 :: = <ebo:lock/>.
-lock: Lock {
-    format "ebo-lock/1";
-    stdlib "ebo-std/1";
-    resolver "semver-highest-compatible/1";
-    root project
-}.
-p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19: Package {
-    name "review-policy";
-    version "1.2.0";
-    edition "2027";
-    entry "lib.ebo";
-    source "local:../atlas/vendor/policy";
-    revision "";
-    manifest "c7045b619a3b7af0c39c9e1428d307e4cd5712be32bdcf674d5db6a9ffb9c00c"
-}.
-p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e: Package {
-    name "atlas";
-    version "1.4.0";
-    edition "2027";
-    entry "lib.ebo";
-    source "local:../atlas";
-    revision "";
-    manifest "4e8ebb3113d3c588c2225bc3d926dad2f07920de2634c0d47749a0342de006f6"
-}.
-project: Package {
-    name "atlas-consumer";
-    version "1.0.0";
-    edition "2027";
-    entry "main.ebo";
-    source "workspace";
-    revision "";
-    manifest "1f18e0da8dded2fda2c05891fc2e6521913c928711729385e8a61b2917e6c8a3"
-}.
-binding0: Binding {
-    owner p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e;
-    alias "policy";
-    requirement "^1.0";
-    target p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19
-}.
-binding1: Binding {
-    owner project;
-    alias "atlas";
-    requirement "^1.4";
-    target p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e
-}.
-resource0: Resource {
-    location "p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19/lib.ebo";
-    sha256 "f23c1640ef102f538c40cd1bc7c07a3bf7a43e32a5120cc0070cc166eaf8628d"
-}.
-resource1: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo";
-    sha256 "93494fc6b3cc7966a69b43fda5d2e3d2e9c47fcaf36a91e25e8ebaaa510bf821"
-}.
-resource2: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo";
-    sha256 "2c3c67abbfdc0f4fce6ae52f847434430f4e72e063fab95d744a5f9b32b57265"
-}.
-resource3: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo";
-    sha256 "4635d9de02d69905af332edbcb5a5afc2f050196c2fc831631684edcba264fa2"
-}.
-resource4: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    sha256 "25e3687da534737898c601794b96cfd620d3d6dcbdba2b1c34cb515512426af1"
-}.
-resource5: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo";
-    sha256 "f7e5afe3fec5c4077ab4e504958b06679c87cf46685794d9f69a62ec4a564ca0"
-}.
-resource6: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo";
-    sha256 "81ec3d4c601f7f445108a041705aa04f475b2a9412c73f31df494224b725c86b"
-}.
-resource7: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo";
-    sha256 "041be69fb4f340dc02b84f1ea3f66457f89d28ba527f1945442a25f785b11216"
-}.
-resource8: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    sha256 "a3de8e5dc8b202e0a71133fb18301d3e16d7f25278135979aac59c46b955d330"
-}.
-resource9: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    sha256 "07fa744710bcf56b5efe4a0ed5ad86e8bafaa11a0854672f371c896e756ba862"
-}.
-resource10: Resource {
-    location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    sha256 "929001ba5879bcadd7630af051962edee0d55887266c8d78d2422ebc80e16e47"
-}.
-link0: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link1: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo";
-    request "packages::policy";
-    destination "p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19/lib.ebo";
-    components "0"
-}.
-link2: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link3: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link4: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::data::research";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo";
-    components "2"
-}.
-link5: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::knowledge::eligibility";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo";
-    components "2"
-}.
-link6: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::knowledge::schema";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo";
-    components "2"
-}.
-link7: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::neural::pipeline";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    components "2"
-}.
-link8: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::neural::training";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    components "2"
-}.
-link9: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link10: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo";
-    request "project::knowledge::schema";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo";
-    components "2"
-}.
-link11: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link12: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link13: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link14: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo";
-    request "src::model";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo";
-    components "1"
-}.
-link15: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link16: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    request "src::features";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo";
-    components "1"
-}.
-link17: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    request "src::model";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo";
-    components "1"
-}.
-link18: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "project::knowledge::eligibility";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo";
-    components "2"
-}.
-link19: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "project::prelude";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo";
-    components "1"
-}.
-link20: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "src::features";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo";
-    components "1"
-}.
-link21: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "src::model";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo";
-    components "1"
-}.
-link22: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "src::optimizers";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo";
-    components "1"
-}.
-link23: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "src::pipeline";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo";
-    components "1"
-}.
-link24: Link {
-    origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    request "src::training";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo";
-    components "1"
-}.
-link25: Link {
-    origin "project/main.ebo";
-    request "packages::atlas";
-    destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo";
-    components "0"
-}.
-link26: Link {
-    origin "project/main.ebo";
-    request "src::trained";
-    destination "project/trained.ebo";
-    components "1"
-}.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19: Package { name "review-policy"; version "1.2.0"; edition "2027"; entry "lib.ebo"; source "local:../atlas/vendor/policy"; revision ""; manifest "c7045b619a3b7af0c39c9e1428d307e4cd5712be32bdcf674d5db6a9ffb9c00c" }.
+p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e: Package { name "atlas"; version "1.4.0"; edition "2027"; entry "lib.ebo"; source "local:../atlas"; revision ""; manifest "4e8ebb3113d3c588c2225bc3d926dad2f07920de2634c0d47749a0342de006f6" }.
+project: Package { name "atlas-consumer"; version "1.0.0"; edition "2027"; entry "main.ebo"; source "workspace"; revision ""; manifest "1f18e0da8dded2fda2c05891fc2e6521913c928711729385e8a61b2917e6c8a3" }.
+binding0: Binding { owner p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e; alias "policy"; requirement "^1.0"; target p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19 }.
+binding1: Binding { owner project; alias "atlas"; requirement "^1.4"; target p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e }.
+resource0: Resource { location "p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19/lib.ebo"; sha256 "cbcd2708f7a8ac109fe2a7d6b701d1824ad28fbe11070ad7f5a4e508dc32fd05" }.
+resource1: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo"; sha256 "f8a9404f58dcf5d16eaaf5b577017b4ca41087bb73bc8963db21abc931595707" }.
+resource2: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; sha256 "9b88dc8c3e90f27dae23369d72d05193fe837448b4a86bda3dce7e78b08c2e3f" }.
+resource3: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo"; sha256 "b34965e9263924b5ccf587428f9e5a0873703b3e069f1b64cb871acc83e3acaf" }.
+resource4: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; sha256 "c5542d1441faa5706ea6db4ce9441093680215a7648890ae19ca2803579dc9a8" }.
+resource5: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo"; sha256 "59d892a38207ce6b1527996250404e004e553fbef2aab9146ce01e07adbdec07" }.
+resource6: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; sha256 "52ae4293748b81c414eb43bf061ee641e596f31470b7a5e5c35d8764f1f63c9c" }.
+resource7: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo"; sha256 "3e783f18b3f192632bc5f75414aa19a746d50b004302290cd7787d8f442e7f06" }.
+resource8: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; sha256 "ae1a73e699136361287eb43ad7cddaacc1b37e28226369eed68bd947a00aa62f" }.
+resource9: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; sha256 "f1362674d437eb2b5d61daa0dd7e52fe05bcd6fe0e1d0844b5649d7d45924922" }.
+resource10: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; sha256 "929001ba5879bcadd7630af051962edee0d55887266c8d78d2422ebc80e16e47" }.
+link0: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link1: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; request "packages::policy"; destination "p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19/lib.ebo"; components "0" }.
+link2: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link3: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link4: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::data::research"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo"; components "2" }.
+link5: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::knowledge::eligibility"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; components "2" }.
+link6: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::knowledge::schema"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo"; components "2" }.
+link7: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::neural::pipeline"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; components "2" }.
+link8: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::neural::training"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; components "2" }.
+link9: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link10: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo"; request "project::knowledge::schema"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/schema.ebo"; components "2" }.
+link11: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link12: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link13: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link14: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo"; request "src::model"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; components "1" }.
+link15: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link16: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; request "src::features"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo"; components "1" }.
+link17: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; request "src::model"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; components "1" }.
+link18: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "project::knowledge::eligibility"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; components "2" }.
+link19: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
+link20: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "src::features"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/features.ebo"; components "1" }.
+link21: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "src::model"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; components "1" }.
+link22: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "src::optimizers"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo"; components "1" }.
+link23: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "src::pipeline"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; components "1" }.
+link24: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; request "src::training"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; components "1" }.
+link25: Link { origin "project/main.ebo"; request "packages::atlas"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/lib.ebo"; components "0" }.
+link26: Link { origin "project/main.ebo"; request "src::trained"; destination "project/trained.ebo"; components "1" }.

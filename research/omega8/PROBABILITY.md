@@ -41,5 +41,9 @@ From the Ebo repository root, with the existing release binary:
 ```sh
 target/release/ebo apply research/omega8/probability.ebo decide \
   '[[{"prior":[2,1],"likelihood":[1,4],"loss":[[0,3],[2,0]]}]]'
-python3 research/omega8/verify_probability.py
+sh research/omega8/check.sh
 ```
+
+The check keeps the 50 original [decision vectors](decisions.json) and
+compares the entire ordered result against the digest of the independent
+integer oracle. It also checks five malformed rows and eleven factor cases.

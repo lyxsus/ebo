@@ -1,8 +1,7 @@
 # `ebo inspect limit`: call a function in a process of its own, which ends when
 # its time is over.
 ...std::prelude.
-...std::collections.
-...std::json.
+{ isNull, null } = std::json.
 { fail, ask, finish, usage, follow, isNatural, natural } = src::steps.
 
 pub resume(step, ok, answer) = follow(step, ok, answer).

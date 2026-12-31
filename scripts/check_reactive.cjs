@@ -59,12 +59,12 @@ assert.deepEqual(batches[1].added, [[iri("t1"), "hypothesize"]]);
 // Minimal DOM surface for an in-place update. A rebuild or unexpected row
 // insertion/removal fails because those operations are deliberately absent.
 const patch = { window: { addEventListener() {} } };
-const source = join(eboscope, "host/eboscope/live-stage-source-v1/live_records.js");
+const source = join(eboscope, "host/projection/rows.js");
 vm.runInNewContext(readFileSync(source, "utf8"), patch, { filename: source });
 function render(rows) {
     const node = (about, children) => ({ children, getAttribute: name => name === "about" ? about : null });
     return { children: Array.from(rows).sort().map(([id, value]) => {
-        const span = { textContent: value };
+        const span = { ...node(id + "#stage", []), textContent: value };
         const cell = { ...node(id + "#stage", []),
             querySelector: name => { assert.equal(name, "span"); return span; },
             querySelectorAll: name => { assert.equal(name, "meta"); return []; } };

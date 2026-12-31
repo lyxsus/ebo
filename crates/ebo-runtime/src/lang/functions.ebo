@@ -2,9 +2,9 @@
 # revision, or for each request to a server. A function that writes only
 # proposes an edit, which is checked and applied here.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put, uniqueKeys } = std::collections.
+{ join, matchesRegex, replaceRegex, trim } = std::text.
+{ isNull, jsonKind, null, parseJson, toJson } = std::json.
 { fail, try, ask, finish, finished, usage, isNatural, natural, numberProblem } = src::steps.
 { badNumber, has, isObject, isText, part, same, fromMap, object } = src::steps.
 {

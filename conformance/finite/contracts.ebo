@@ -1,0 +1,119 @@
+# Bounded laws for processes, observations, authority and allowed answers.
+...std::prelude.
+...std::collections.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+failure = 2.
+outcomes = d::subsets([0, 1, failure]).
+steps = d::words(outcomes, 2).
+postconditions = d::subsets([0, 1]).
+
+# An empty relation can be one successful result. An empty list of
+# execution branches, on the other hand, gives no guarantee.
+wp(step, allowed) = [
+    i for i in arange(count(step)) if count(step[i]) > 0 & !(failure in step[i]) & d::subset(step[i], allowed)
+].
+
+sequence(first, second) = {
+    resume(y) = if(y == failure | count(second[y]) == 0, [failure], second[y]).
+    [[z for y in ys for z in resume(y)] for ys in first]
+}.
+
+composes(first, second) = {
+    combined = sequence(first, second).
+    count(
+        [p for p in postconditions if wp(combined, p) != wp(first, wp(second, p))]
+    ) == 0
+}.
+
+pub test_pullback_of_a_requirement() = count(steps) * count(steps) * count(postconditions) == 16384 & count(
+    [
+        a for a in steps for b in steps if !composes(a, b)
+    ]
+) == 0 & wp([[0, failure], [1]], [0, 1]) == [1] & wp([[0, failure], [1]], [0, 1, failure]) == [1]
+    & wp(sequence([[0, 1]], [[0], []]), [0]) == [] & wp([[]], [0, 1]) == [] & wp([[[]]], [[]]) == [0].
+
+fanout(step) = {
+    equality = [[0, 0], [1, 1]].
+    shared = sequence(step, [[[0, 0]], [[1, 1]]]).
+    independent = [[[x, y] for x in ys for y in ys] for ys in step].
+    a = wp(shared, equality).
+    b = wp(independent, equality).
+    (
+        valid: a == wp(step, [0, 1]) & [i for i in a if !(i in b)] == [i for i in [0, 1] if step[i] == [0, 1]],
+        diff: a != b
+    )
+}.
+
+pub test_fanout_retains_a_single_choice() = {
+    rows = [fanout(s) for s in steps].
+    count([r for r in rows if !r::valid]) == 0 & count([r for r in rows if r::diff]) == 15
+}.
+
+worlds = [0, 1, 2].
+actions = [0, 1, 2].
+permitted = [s for s in d::subsets(actions) if s != []].
+codes = d::partitions(3).
+
+common(sets) = [a for a in actions if count([s for s in sets if !(a in s)]) == 0].
+
+canDecode(code, table) = count(
+    [
+        m for m in uniqueKeys(code) if common([table[i] for i in worlds if code[i] == m]) == []
+    ]
+) == 0.
+
+pairwise(table) = count(
+    [
+        i for i in worlds for j in worlds if i < j & common([table[i], table[j]]) == []
+    ]
+) == 0.
+
+coarser(a, b) = count(
+    [i for i in worlds for j in worlds if i < j & b[i] == b[j] & a[i] != a[j]]
+) == 0.
+
+pub test_compatible_pairs_can_be_impossible_together() = {
+    triangle = [[0, 1], [1, 2], [0, 2]].
+    tolerance = [[0], [0, 1], [1]].
+    pairwise(triangle) & !canDecode([0, 0, 0], triangle) & canDecode([0, 0, 1], triangle)
+        & canDecode([0, 0, 1], tolerance) & canDecode([0, 1, 1], tolerance) & !canDecode([0, 0, 0], tolerance)
+}.
+
+# Independent oracle. Enumerate every complete decoder for a given partition.
+decoders = [d::words(actions, n) for n in arange(4)].
+
+explicit(code, table) = count(
+    [
+        f for f in decoders[count(uniqueKeys(code))] if count([i for i in worlds if !(f[code[i]] in table[i])]) == 0
+    ]
+) > 0.
+
+minimum(ns) = ns[sortOrder(ns)[0]].
+
+analyze(table) = {
+    valid = [p for p in codes if canDecode(p, table)].
+    checked = count([p for p in codes if explicit(p, table) != (p in valid)]) == 0.
+    hitting = [
+        count(m) for m in permitted if count([s for s in table if common([s, m]) == []]) == 0
+    ].
+    optimal = minimum(hitting) == minimum([count(uniqueKeys(p)) for p in valid]).
+    coarsest = [p for p in valid if count([q for q in valid if !coarser(p, q)]) == 0].
+    (
+        valid: valid,
+        checked: checked & optimal,
+        none: coarsest == [],
+        trap: pairwise(table) & common(table) == []
+    )
+}.
+
+pub contracts() = [analyze(table) for table in d::words(permitted, 3)].
+
+pub test_all_three_world_contracts() = {
+    rows = contracts().
+    count(rows) == 343 & count(codes) == 5 & count([r for r in rows if !r::checked]) == 0 & count(
+        [
+            r for r in rows if r::none
+        ]
+    ) == 96 & count([r for r in rows if r::trap]) == 6
+}.

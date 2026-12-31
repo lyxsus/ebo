@@ -1,0 +1,11 @@
+s0 = adamw(
+    p,
+    rate: 0.035,
+    decay: 0.02,
+    beta1: 0.8,
+    beta2: 0.96,
+    epsilon: 0.000001,
+    data: [X, labels]
+).
+
+update(s, i) = adamw(s, gradient(loss, s::params)).

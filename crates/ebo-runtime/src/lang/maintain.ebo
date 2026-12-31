@@ -1,8 +1,8 @@
 # `ebo inspect maintain`: one answer for each key, computed again only when the
 # arguments of the key changed.
 ...std::prelude.
-...std::collections.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ isNull, jsonKind, null, toJson } = std::json.
 { fail, ask, finish, finished, usage, follow, isObject, same } = src::steps.
 { fromMap } = src::steps.
 

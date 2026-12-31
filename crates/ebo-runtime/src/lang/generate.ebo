@@ -1,9 +1,9 @@
 # `ebo model generate` and `ebo chat`: the loops over the model passes. The
 # host reads the checkpoint and runs one pass at a time.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, get, put, sortOrder, uniqueKeys } = std::collections.
+{ join, trim } = std::text.
+{ isNull, jsonKind, null, parseJson, toJson } = std::json.
 { arange } = std::nn.
 { floor } = std::math.
 { fail, failed, try, ask, finish, finished, usage, follow } = src::steps.
@@ -15,7 +15,7 @@ pub resume(step, ok, answer) = follow(step, ok, answer).
 MOST = 9223372036854775807.
 CHUNK = 64.
 CONSTRAINTS = ["--choices", "--record"].
-DEVICES = ["cpu", "auto", "metal"].
+DEVICES = ["cpu", "auto", "metal", "mlx"].
 NO_CONSTRAINT = (flag: "", text: "").
 
 # Ask for a number as the option's type reads it, or null.
@@ -155,7 +155,7 @@ flagValue(s, flag, value) = if {
     flag == "--device" => if(
         value in DEVICES,
         keep(s, "device", value),
-        fail("expected cpu, auto or metal")
+        fail("expected cpu, auto, metal or mlx")
     );
     flag == "--temperature" => number("f32", value, s, temperatureRead);
     flag == "--top-p" => number("f32", value, s, topPRead);
@@ -219,19 +219,13 @@ defaulted(s, one) = {
                 trace: trace,
                 output: if(count(rest) == 0, null(), rest[1])
             ).
-            ask("selectDevice", o::requested, o, deviceChosen)
+            if(
+                o::prompt,
+                ask("encode", o::input, o, tokens),
+                try("tokenIds", o::input, o, tokens, badIds)
+            )
         }
     }
-}.
-
-# Only the choice of a device may fall back, before anything runs on it.
-deviceChosen(o, found) = {
-    chosen = (...o, metal: found[0] == "metal", fallback: found[1]).
-    if(
-        chosen::prompt,
-        ask("encode", chosen::input, chosen, tokens),
-        try("tokenIds", chosen::input, chosen, tokens, badIds)
-    )
 }.
 
 badIds(o, message) = fail(concat("expected JSON token IDs: ", message)).
@@ -329,7 +323,34 @@ program(s, source) = ask(
     linked
 ).
 
-linked(s, hidden) = ask("checkpoint", s::t::o::a[1], s, loaded).
+linked(s, hidden) = {
+    o = s::t::o.
+    ask(
+        "selectDevice",
+        (
+            requested: o::requested,
+            root: o::a[1],
+            cached: o::cached,
+            constrained: !isNull(s::ch),
+            inspect: o::plan | o::trace | !o::fusion,
+            context: count(s::t::tokens) + o::steps - 1,
+            batch: if(
+                o::cached,
+                if(s::width < count(s::t::tokens), s::width, count(s::t::tokens)),
+                count(s::t::tokens) + o::steps - 1
+            )
+        ),
+        s,
+        deviceChosen
+    )
+}.
+
+deviceChosen(s, found) = ask(
+    "checkpoint",
+    s::t::o::a[1],
+    (...s, device: found[0], fallback: found[1], cached: found[2]),
+    loaded
+).
 
 loaded(s, nothing) = pass(
     (
@@ -350,8 +371,8 @@ pass(g) = {
     o = s::t::o.
     step = count(g::generated).
     n = count(g::tokens).
-    start = if(o::cached, g::fed, 0).
-    catchUp = o::cached & step > 0 & n - start > 1.
+    start = if(s::cached, g::fed, 0).
+    catchUp = s::cached & step > 0 & n - start > 1.
     prefill = g::number < s::prefix.
     end = if {
         prefill => start + s::width;
@@ -371,8 +392,8 @@ pass(g) = {
             ),
             allowed: if(isNull(g::cursor), null(), choices::allowed(s::ch, g::cursor)),
             fusion: o::fusion,
-            metal: o::metal,
-            cached: o::cached,
+            metal: s::device == "metal",
+            cached: s::cached,
             vocab: s::t::vocab,
             prefill: prefill,
             catchUp: catchUp,
@@ -575,8 +596,8 @@ reported(d, text) = {
     report = object(
         [
             ["choice", if(record, "", answer)],
-            ["device", toJson(if(o::metal, "metal", "cpu"))],
-            ["fallback", toJson(o::fallback)],
+            ["device", toJson(s::device)],
+            ["fallback", toJson(s::fallback)],
             ["generated", toJson(d::generated)],
             ["plan", plan],
             ["precision", toJson("Float32")],
@@ -700,7 +721,7 @@ chatValue(c, flag, value) = if {
     flag == "--device" => if(
         value in DEVICES,
         chatKeep(c, "device", value),
-        fail("expected cpu, auto or metal")
+        fail("expected cpu, auto, metal or mlx")
     );
     flag == "--max-tokens" =>
         number("usize", value, (c: c, flag: flag, name: "maxTokens"), chatNumber);
@@ -776,7 +797,7 @@ chatTemplate(o, nothing) = {
         !isNull(o::program) => ask("readNamed", o::program, o, chatProgram);
         qwen => {
             name = if(
-                get(o::config, "quantization")::tag == "Some",
+                get(o::config, "quantization")::tag == "Some" | get(o::config, "quantization_config")::tag == "Some",
                 "qwen3-affine.ebo",
                 "qwen3-cached.ebo"
             ).
@@ -889,17 +910,30 @@ terminal(c, found) = {
         limit: if(c::limit > c::o::context, c::o::context, c::limit),
         terminal: found
     ).
-    ask("selectDevice", c::o::device, d, chatDevice)
+    ask(
+        "selectDevice",
+        (
+            requested: c::o::device,
+            root: c::o::root,
+            cached: true,
+            constrained: !isNull(d::ch),
+            inspect: false,
+            context: d::limit,
+            batch: CHUNK
+        ),
+        d,
+        chatDevice
+    )
 }.
 
 chatDevice(d, found) = {
-    chosen = (...d, metal: found[0] == "metal").
+    chosen = (...d, device: found[0]).
     if(
         isNull(found[1]),
         announced(chosen, null()),
         ask(
             "warn",
-            concat("Device auto → CPU · fallback: ", found[1]),
+            join(["Device auto → ", found[0], " · fallback: ", found[1]], ""),
             chosen,
             announced
         )
@@ -1086,7 +1120,9 @@ run(r, tokens, predict, next) = {
                 seed: if(seed > MOST, seed - MOST - 1, seed)
             ),
             allowed: if(isNull(r::cursor), null(), choices::allowed(d::ch, r::cursor)),
-            metal: d::metal,
+            metal: d::device == "metal",
+            vocab: d::vocab,
+            prefill: !predict,
             name: if {
                 predict => "eboNextId";
                 d::hidden => "hidden";
@@ -1337,7 +1373,7 @@ timed(g, now) = ask(
         time: now - g::begin,
         context: count(g::r::fed),
         limit: g::r::t::d::limit,
-        device: if(g::r::t::d::metal, "Metal", "Cpu")
+        device: g::r::t::d::device
     ),
     g,
     remembered

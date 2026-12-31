@@ -43,7 +43,7 @@ unconstrained ground graphs, freeze L's variables to fresh distinct IRIs.
 Its canonical graph supplies a counterexample. A constrained theory may
 exclude that graph, so check admissibility before using the counterexample.
 
-[The wiring probe](../conformance/check_wiring.py) covered 225 ordered
+[The wiring probe](../conformance/finite/wiring.ebo) covered 225 ordered
 comparisons. It found 107 maps and 118 separating canonical graphs. The
 512 finite graphs distinguish six membership behaviors and eleven witness
 count behaviors. For example, `0000` and `0010` always give the same key set,
@@ -63,7 +63,7 @@ T(w) = topics(w)  ∩ topics(q)
 
 The complete witnesses for that work are exactly the product `R(w) × T(w)`.
 Each reviewer yields one answer key if `T(w)` is nonempty. Share that topic
-set between keys. The [recognizer](../conformance/check_factorization.py)
+set between keys. The [recognizer](../conformance/finite/factors.ebo)
 looks only at the variable occurrences. It accepts the pattern under all
 120 atom permutations. Adding `interestedIn(r,t)` reconnects the leaves.
 The recognizer declines and leaves the general join available.
@@ -117,7 +117,7 @@ choose a read that minimizes its cost plus the conditional expected cost of
 the two residual decisions. Decline if an unresolved reachable branch has
 no legal continuation. The search can be exponential even with memoization.
 
-[The decision probe](../conformance/check_knowledge.py) gets its expression
+[The decision probe](../conformance/finite/knowledge.ebo) gets its expression
 from the review facts. There are four shared premises and two pairs of topic
 premises. With eight independent, fair, initially unknown bits and unit read
 cost, every bit affects some possible answer. An optimal adaptive decision
@@ -149,7 +149,7 @@ the minimum number of messages equals the size of a smallest set of answers
 meeting every allowed set. A decoder's range must hit every set, and any
 hitting set gives a decoder by selecting a permitted member for each input.
 
-[Exhaustive checks](../conformance/check_contracts.py) on 343 nonempty
+[Exhaustive checks](../conformance/finite/contracts.ebo) on 343 nonempty
 three-world, three-answer tables found 96 without a single coarsest valid
 partition, including six with pairwise but no joint compatibility. Approximate
 numerical agreement can also be nontransitive. Keep alternative plans and
@@ -284,7 +284,7 @@ its fact indicators. The two witnesses are `CG` and `CL`. The key indicator
 is `CG + CL − CGL` by inclusion and exclusion. Knowing only the two witness
 probabilities can lose the probability that both hold.
 
-[Symbolic checks](../conformance/check_lineage.py) give these minimum
+[Symbolic checks](../conformance/finite/lineage.ebo) give these minimum
 linear dimensions for expected observations of arbitrary mixtures.
 
 | Requested marginals | Remove only | Add only | Either |
@@ -306,7 +306,7 @@ A concrete graph, a factored distribution, a fixed edit policy or an
 interactive sender can have vastly cheaper representations. The ordinary
 M1 evaluator uses no world table or moment vector.
 
-[The symbolic oracle](../conformance/lineage.py) enumerates possible *witnesses*
+[The symbolic oracle](../conformance/finite/lineage.ebo) enumerates possible *witnesses*
 on the union graph and propagates every type-support alternative. It avoids
 enumerating the worlds for the large count. Polynomials, witnesses and even
 the compressed family counter can still grow exponentially. Keep factored
@@ -318,7 +318,7 @@ calculations and checks 6,018 review snapshots against graph recomputation.
 ## 5. Synthesize a neural message
 
 Can the compiler find the extra scalar for a pooled attention answer without
-being told to transmit a normalizer? [The search](../conformance/check_attention.py)
+being told to transmit a normalizer? [The search](../conformance/finite/attention.ebo)
 starts from a chosen family of representations. A pool is a multiset of tokens.
 A feature is a sum over tokens. A decoder is a ratio of two unknown linear
 combinations of these features. This choice makes a merge possible by adding

@@ -1,8 +1,7 @@
 # Source text to tokens, as ebo-syntax's lexer makes them. One regular
 # expression finds every token at once, so the scan itself runs natively.
 ...std::prelude.
-...std::collections.
-...std::text.
+{ join, lexRegex, matchesRegex, replaceRegex, split } = std::text.
 
 # Alternation is ordered, so an earlier rule wins. Each group is one rule.
 # `lexRegex` leaves out what its first group matches and spaces are tokens here,

@@ -1,0 +1,17 @@
+# The host chooses the module, the visible state and the budget.
+...std::prelude.
+{ invokeScoped, reflect } = std::logic.
+{ syntax } = std::rdf.
+{ parseJson } = std::json.
+
+pricing = src::"./pricing.ebo".
+request: String = observe("request").
+packet = parseJson(request).
+pub main = invokeScoped(
+    (
+        app: reflect(syntax(pricing)),
+        context: (session: (current: packet::order)),
+        cells: [(source: packet::source)],
+        fuel: 2000
+    )
+)::value.

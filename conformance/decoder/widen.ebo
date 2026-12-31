@@ -1,0 +1,5 @@
+# Reuse the small projection export. Only the weight precision changes.
+{ toFloat32 } = std::nn.
+model = src::"./bf16/model.safetensors".
+pub w = toFloat32(model::w).
+pub x = model::x.

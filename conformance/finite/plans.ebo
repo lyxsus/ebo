@@ -1,0 +1,206 @@
+# Reverse class plans are verified from the raw source before use.
+...std::prelude.
+...std::json.
+...std::text.
+...std::collections.
+...std::nn::{arange}.
+j = src::"joins.ebo".
+m = src::"membership.ebo".
+d = src::"domains.ebo".
+
+# Replay the original assertion and every following edge without
+# consulting either traversal.
+replay(ctx, subject, goal, ids) = {
+    facts = ctx::facts.
+    firstFact = facts[ids[0]].
+    reached(i) = facts[ids[i]][2].
+    verifies(i) = i == 0 | (
+        ctx::infer & facts[ids[i]][1] == j::subclass & facts[ids[i]][0] == reached(i - 1)
+    ).
+    firstFact[0] == subject & firstFact[1] == j::typeIri & count([i for i in arange(count(ids)) if !verifies(i)]) == 0
+        & reached(count(ids) - 1) == goal
+}.
+
+classes = ["a", "b", "c"].
+edges = concat(
+    [["person", j::typeIri, c] for c in classes],
+    [[a, j::subclass, b] for a in classes for b in classes]
+).
+
+pub paths() = {
+    inspect(facts) = {
+        ctx = m::context(facts, true, "original").
+        index = m::forward(ctx).
+        measure(goal) = {
+            plan = m::target(ctx, goal).
+            key = toJson(["person", j::typeIri, goal]).
+            present = m::contains(plan::members, "person").
+            ids = if(present, m::path(plan, "person"), []).
+            require(
+                m::covers(ctx, goal, plan) & present == m::contains(index, key) & (
+                    !present | (count(ids) == get(index, key)::value & replay(ctx, "person", goal, ids))
+                ),
+                count(ids),
+                message: "class traversal must agree with forward paths and replay"
+            )
+        }.
+        [measure(goal) for goal in classes]
+    }.
+    [inspect(facts) for facts in d::subsets(edges)]
+}.
+
+pub test_reverse_reachability_and_path_replay() = count(paths()) == 4096.
+
+pub test_refuse_omissions_shortcuts_and_circular_support() = {
+    facts = [
+        ["a", j::subclass, "b"],
+        ["b", j::subclass, "t"],
+        ["a", j::subclass, "t"],
+        ["c", j::subclass, "c"],
+        ["p", j::typeIri, "a"],
+        ["q", j::typeIri, "b"]
+    ].
+    ctx = m::context(facts, true, "original").
+    raw = m::context(facts, false, "original").
+    p = m::target(ctx, "t").
+    check(dist, via, members) = m::covers(ctx, "t", (...p::{ctx, goal}, dist: dist, via: via, members: members)).
+    m::covers(raw, "t", m::target(raw, "t")) & m::covers(ctx, "t", p)
+        & !m::covers(m::context(facts, true, "reopened"), "t", p) & !check(p::dist, p::via, drop(p::members, "q"))
+        & !check(drop(p::dist, "b"), drop(p::via, "b"), drop(p::members, "q")) & !check(
+            put(p::dist, "a", 2),
+            put(p::via, "a", 0),
+            put(p::members, "p", m::member("a", 2, 4))
+        ) & !check(put(p::dist, "c", 1), put(p::via, "c", 3), p::members)
+}.
+
+pub test_chain_storage() = {
+    n = 128.
+    facts = concat(
+        [
+            [format("urn:p", i), j::typeIri, format("urn:c", i)] for i in arange(n)
+        ],
+        [
+            [format("urn:c", i), j::subclass, format("urn:c", i + 1)] for i in arange(n - 1)
+        ]
+    ).
+    ctx = m::context(facts, true, "chain").
+    plan = m::target(ctx, format("urn:c", n - 1)).
+    count(entries(m::forward(ctx))) == 8256 & count(entries(plan::members)) == 128 & count(entries(plan::via)) == 127
+        & count(m::path(plan, "urn:p0")) == n
+}.
+
+# Count candidate visits, not elapsed time. The four keys represent binding
+# either, neither, or both endpoints of an atom.
+buckets(facts) = {
+    groups = groupByKey(
+        [
+            (key: toJson([s, f[1], o]), fact: f) for f in facts for s in ["", f[0]] for o in ["", f[2]]
+        ],
+        "key"
+    ).
+    add(m, i) = put(m, groups[i]::key, [x::fact for x in groups[i]::items]).
+    iterate(emptyMap(), count(groups), add)
+}.
+
+work(index, q, key, reorder) = {
+    initial = if(key == [], emptyMap(), j::binding(q::outputs, key)).
+    rows(env, i) = {
+        lookup(term) = if(
+            j::variable(term),
+            if(m::contains(env, term), get(env, term)::value, ""),
+            term
+        ).
+        found = get(index, toJson([lookup(t) for t in q::atoms[i]])).
+        if(found::tag == "Some", found::value, [])
+    }.
+    selectOne(state) = {
+        options = if(reorder, state::pending, [state::pending[0]]).
+        pick = options[sortOrder([count(rows(state::env, i)) for i in options])[0]].
+        atom = q::atoms[pick].
+        items = rows(state::env, pick).
+        pending = [i for i in state::pending if i != pick].
+        (
+            visits: count(items),
+            children: [
+                (
+                    pending: pending,
+                    env: j::extend(state::env, atom, f)
+                ) for f in items if atom[0] != atom[2] | f[0] == f[2]
+            ]
+        )
+    }.
+    advance(s, k) = {
+        plans = [selectOne(row) for row in s::rows].
+        add(n, i) = n + plans[i]::visits.
+        (
+            visits: iterate(s::visits, count(plans), add),
+            rows: [child for p in plans for child in p::children]
+        )
+    }.
+    results = iterate(
+        (visits: 0, rows: [(pending: arange(count(q::atoms)), env: initial)]),
+        count(q::atoms),
+        advance
+    ).
+    (
+        visits: results::visits,
+        bindings: uniqueKeys([toJson(j::applyTerms(q::variables, r::env)) for r in results::rows])
+    )
+}.
+
+sizes = [8, 32, 128].
+
+university(n) = {
+    rows(i) = {
+        r = format("urn:r", i).
+        w = format("urn:w", i).
+        t = format("urn:t", i).
+        q = format(j::base, "q").
+        [
+            [q, format(j::base, "optedIn"), r],
+            [q, format(j::base, "topic"), t],
+            [r, j::typeIri, format(j::base, "Researcher")],
+            [w, format(j::base, "author"), r],
+            [w, format(j::base, "topic"), t]
+        ]
+    }.
+    buckets([f for i in arange(n) for f in rows(i)])
+}.
+
+pub costs(q) = {
+    measure(n) = {
+        index = university(n).
+        a = work(index, q, [], true).
+        b = work(index, q, [], false).
+        one = work(index, q, ["urn:r0", "urn:w0"], true).
+        require(
+            a::bindings == b::bindings & count(a::bindings) == n & count(one::bindings) == 1,
+            [b::visits, a::visits, one::visits],
+            message: "different orders must preserve all bindings"
+        )
+    }.
+    [measure(n) for n in sizes]
+}.
+
+pub review(facts, q) = {
+    plan = m::target(m::context(facts, false, "review"), format(j::base, "Researcher")).
+    !m::contains(plan::members, format(j::base, "bo")) & costs(q) == [[3 * n * n + 2 * n, 5 * n, 5] for n in sizes]
+}.
+
+pub test_greedy_is_not_a_universal_law() = {
+    q = j::query(["?x"], [["q", "A", "?x"], ["q", "B", "?y"], ["q", "C", "?y"]]).
+    connected = j::query(q::outputs, [q::atoms[1], q::atoms[2], q::atoms[0]]).
+    check(n) = {
+        index = buckets(
+            concat(
+                [["q", "A", format(i)] for i in arange(n)],
+                [["q", "B", format(i)] for i in arange(n + 1)],
+                [["q", "C", format(i + n)] for i in arange(n + 2)]
+            )
+        ).
+        a = work(index, q, [], true).
+        b = work(index, connected, [], false).
+        a::bindings == b::bindings & count(a::bindings) == n & a::visits == n * n + 3 * n & b::visits == 2 * n + 2
+    }.
+    count([n for n in sizes if !check(n)]) == 0
+}.

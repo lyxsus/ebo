@@ -1,0 +1,13 @@
+[package]
+name = "ebo-reference"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Deliberately independent of the CLI and its tensor implementation.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tempfile = "3"

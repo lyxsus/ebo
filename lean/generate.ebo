@@ -1,0 +1,24 @@
+# Independently keyed cases permit deterministic replay across batch boundaries.
+...std::prelude.
+...std::random.
+...std::math.
+...std::text.
+...std::collections.
+{ arange } = std::nn.
+expressions = src::"generator/expressions.ebo".
+queries = src::"generator/queries.ebo".
+tensors = src::"generator/tensors.ebo".
+
+one(seed, i) = {
+    stream = substream(random(seed), format(i)).
+    kind = i - 3 * floor(i / 3).
+    if {
+        kind == 0 => expressions::program(stream);
+        kind == 1 => queries::program(stream);
+        else => tensors::program(stream)
+    }
+}.
+
+pub programs(options) = [one(options::seed, i) for i in arange(options::start, options::end, 1)].
+
+pub test_batches() = programs((seed: 3, start: 1, end: 3)) == [one(3, 1), one(3, 2)].

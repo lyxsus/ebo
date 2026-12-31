@@ -411,5 +411,67 @@ class BinaryGrammarTests(unittest.TestCase):
                 parse(source)
 
 
+class NamespaceTests(unittest.TestCase):
+    def test_layout_and_triple_boundaries(self):
+        compact = "::=<urn:r:>. org::=<urn:o:>. ::bo:org::Researcher{employer org::lab}."
+        spaced = (
+            ":: = <urn:r:> . org :: = <urn:o:> . ::bo : org::Researcher { employer org::lab } ."
+        )
+        for mode in ("dataset", "program"):
+            tree = parse(compact, mode)
+            self.assertEqual(tree, parse(spaced, mode))
+            self.assertEqual(tree, parse(spaced.replace(" ", "\n"), mode))
+        triple = parse("a ::b ::c.", "dataset")
+        self.assertEqual(
+            [str(ref.children[0]) for ref in triple.find_data("ref")], ["::b", "::c", "a"]
+        )
+        self.assertEqual(parse("a::b::c.", "program").children[0].data, "ref")
+        self.assertEqual(parse("::bo: ::Person.", "dataset").children[0].data, "fact")
+
+    def test_iri_values_imports_and_lookup(self):
+        tree = parse(
+            'src = <urn:repo>. org = vocabulary(src). people = import("./people.ebo").'
+            "v = org::(key). f(math, x) = math::norm(x). result = ::."
+        )
+        for node in ("import_value", "lookup", "default_namespace"):
+            self.assertEqual(len(list(tree.find_data(node))), 1)
+        self.assertEqual(parse("ns::(name)", "expression"), parse("ns :: ( name )", "expression"))
+        parse("std::tensor::inverse(A)", "expression")
+        parse("v:: = <urn:v:>. v::bo v::p v::graph.", "dataset")
+        parse("square(x) = x*x.")
+
+    def test_data_boundary_and_invalid_bindings(self):
+        for source in (
+            'a = import("./x").',
+            "ns = vocabulary(<urn:test:>).",
+            "::.",
+            "a::(key).",
+            "bo: ns::(key).",
+            "a::b::c.",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "dataset")
+        for source in (
+            ':: = import("x").',
+            'org:: = "url".',
+            "a::b:: = <urn:x>.",
+            "a:: = <urn:a>. a = 3.",
+            ":: = <urn:a>. :: = <urn:b>.",
+            'namespace a "urn:x". a:: = <urn:y>.',
+            "org::lab = x.",
+            "f(ns::key) = key.",
+            "ns::().",
+            "a:::b.",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source)
+
+    def test_legacy_spellings_remain_readable(self):
+        parse('namespace "urn:x". namespace p "urn:p:". p::a: T.', "dataset")
+        parse('import {A, B} from "./x". import "./y" as people.')
+        with self.assertRaises(SyntaxError):
+            parse('import "./x" as p. p:: = <urn:p:>.')
+
+
 if __name__ == "__main__":
     unittest.main()

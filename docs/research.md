@@ -10,7 +10,7 @@ performance on unseen models or production workloads.
 
 ## Reproduce from source
 
-Use a clean checkout, stable Rust, uv and Python 3.12 on Linux or macOS.
+Use a clean checkout with stable Rust, jq and timeout on Linux or macOS.
 Record the commit and tool versions alongside the output. No external model
 weights, private data or API keys are required. The initial setup downloads dependencies.
 
@@ -18,14 +18,11 @@ weights, private data or API keys are required. The initial setup downloads depe
 set -e
 git rev-parse HEAD
 rustc -Vv
-uv sync --locked --python 3.12 --group inference --group binary
-.venv/bin/python -c 'import sys, torch; print(sys.version, torch.__version__)'
 cargo build --locked --workspace
 cargo test --locked -p ebo-cli --test adapters
-export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""
-.venv/bin/python -m conformance.compare_adapters target/debug/ebo
-.venv/bin/python -m conformance.compare_causal_training target/debug/ebo
-.venv/bin/python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo adapters
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo causal_training
+sh conformance/process/skill.sh target/debug/ebo target/debug/ebo-skill-verify
 ```
 
 The results below are local observations. Select a CI run for the exact revision,
@@ -39,10 +36,10 @@ input and Int4 quantizer with two explicit backward rules. Both produce
 `[-14, 0, 4]` and the zero rule yields `[0, 0, 0]`. These are chosen
 surrogate rules. Neither result proves differentiability of rounding.
 
-- [Adapter comparison](../conformance/compare_adapters.py) — 6 adapter and 4
+- [Adapter comparison](../conformance/oracle/README.md) — 6 adapter and 4
   surrogate runs matched PyTorch after five steps. Packed codes and bytes
   matched exactly on 4 model matrices and 4 boundary matrices.
-- [Causal training](../conformance/compare_causal_training.py) — all 33 states
+- [Causal training](../conformance/oracle/README.md) — all 33 states
   of the [small causal model](../examples/training/causal.ebo) matched the
   independent CPU reference for both losses, four matrices, gradients and
   AdamW moments. This includes initialization and 32 updates. The scripts
@@ -65,7 +62,7 @@ bank. The WebAssembly runtime executes the Ebo source for comparison.
 3. Corrupt one route. Checking all rows detects row zero even when a selected
    trajectory skips it. The edit affects only a disposable copy.
 
-The [native packing comparison](../conformance/compare_packing.py) tests a
+The [native packing comparison](../conformance/finite/packing.ebo) tests a
 different representation of the same controller. Across 203 partitions of
 the output fields, the smallest searched record layout used 32 data bytes
 and two records per lookup. The checker covered 64 transitions, 1,024 route

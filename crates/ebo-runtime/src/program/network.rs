@@ -21,6 +21,20 @@ pub type Sender = fn(&Request) -> Result<Response, String>;
 
 static SENDER: std::sync::OnceLock<Sender> = std::sync::OnceLock::new();
 
+/// A single-use decision about bytes the host already received. No caller
+/// can choose a server, a storage key or replacement response bytes here.
+pub type CacheDecision = Box<dyn FnOnce(bool) -> &'static str>;
+type Pending = fn(&str, &str) -> Option<CacheDecision>;
+static PENDING: std::sync::OnceLock<Pending> = std::sync::OnceLock::new();
+
+pub fn allow_response_cache(pending: Pending) {
+    let _ = PENDING.set(pending);
+}
+
+pub(super) fn pending(id: &str, digest: &str) -> Option<CacheDecision> {
+    PENDING.get()?(id, digest)
+}
+
 /// Let programs of this process make requests.
 pub fn allow(sender: Sender) {
     let _ = SENDER.set(sender);

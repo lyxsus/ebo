@@ -1,9 +1,9 @@
 # `ebo app state`, `transaction`, `serve` and `subscribe`: one writer keeps a
 # folder with a file for each revision of an application's state.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ codepoints, join, matchesRegex, parseInt, replaceRegex, trim } = std::text.
+{ isNull, jsonKind, null, toJson } = std::json.
 
 { fail, try, ask, finish, finished, usage, follow } = src::steps.
 { has, isObject, isText, fromMap, toMap, isNatural, natural, badNumber } = src::steps.

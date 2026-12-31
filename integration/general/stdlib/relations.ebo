@@ -1,7 +1,7 @@
 # Join and compare lists of records.
 
 ...std::prelude.
-...src::collections.
+{ any, contains, distinct, filter, reduceRows } = src::collections.
 
 # Preserve input occurrences and both witnesses.
 pub pairs(left, right, lk, rk) = {

@@ -1,4 +1,4 @@
-# The offline driver supplies Ebobo's investigation/engine.ebo next to this file.
+# The offline driver binds engine to the published investigation package.
 # Each missed lookup opens one case. Only an issued probe gets a reply.
 ...std::prelude.
 ...std::rdf::prelude.

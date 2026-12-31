@@ -1,0 +1,29 @@
+# Finite domains shared by the independent contract checks.
+...std::prelude.
+...std::collections.
+...std::nn::{arange}.
+
+pub subsets(items) = {
+    extend(sets, i) = concat(sets, [concat(s, [items[i]]) for s in sets]).
+    iterate([[]], count(items), extend)
+}.
+
+pub words(items, n) = {
+    extend(rows, i) = [concat(row, [x]) for row in rows for x in items].
+    iterate([[]], n, extend)
+}.
+
+# Restricted growth strings enumerate each unlabeled partition once.
+pub partitions(n) = {
+    extend(rows, i) = [
+        concat(row, [x]) for row in rows for x in arange(count(uniqueKeys(row)) + 1)
+    ].
+    iterate([[]], n, extend)
+}.
+
+pub subset(xs, ys) = count([x for x in xs if !(x in ys)]) == 0.
+
+pub orders(items, n) = {
+    extend(rows, i) = [concat(row, [x]) for row in rows for x in items if !(x in row)].
+    iterate([[]], n, extend)
+}.

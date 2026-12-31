@@ -1,0 +1,1 @@
+test = [toList(q::codes), toHex(tensorBytes(q::codes)), toList(q::scales)].

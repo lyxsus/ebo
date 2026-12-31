@@ -2,9 +2,9 @@
 # with one part of the data. A folder has the progress: `prefix-NN.json` is the
 # state after NN events, so a later run can go on where this one stopped.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ entries } = std::collections.
+{ join, matchesRegex } = std::text.
+{ isNull, jsonKind, null, toJson } = std::json.
 {
     fail, try, ask, finish, usage, follow, isNatural, natural, has, same
 } = src::steps.

@@ -1,0 +1,345 @@
+# Generate external, checked CLI programs and compute independent scalar
+# answers. The data file freezes the original seeds 722, 724 and 729.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json::{toJson}.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+
+batches(rows, size, n) = {
+    batch(i) = {
+        start = size * i.
+        selected = [rows[start + j] for j in arange(size) if start + j < count(rows)].
+        (
+            source: join([r::source for r in selected], "\n"),
+            expected: [r::expected for r in selected]
+        )
+    }.
+    [batch(i) for i in arange(n)]
+}.
+
+pub incidence() = {
+    words = d::words([false, true], 9).
+    works = arange(3).
+    one(flags, i) = {
+        a = [[flags[j] for j in works]].
+        b = [[flags[3 + 2 * j + t] for t in [0, 1]] for j in works].
+        witnesses = [[w for w in works if a[0][w] & b[w][t]] for t in [0, 1]].
+        source = format(
+            "a",
+            i,
+            "=weighted([0],[1,2,3],",
+            toJson(a),
+            ",Boolean). b",
+            i,
+            "=weighted([1,2,3],[4,5],",
+            toJson(b),
+            ",Boolean). support",
+            i,
+            "=comparePlans(a",
+            i,
+            ",b",
+            i,
+            ",Boolean). count",
+            i,
+            "=comparePlans(a",
+            i,
+            ",b",
+            i,
+            ",Natural). works",
+            i,
+            "=comparePlans(asNat(a",
+            i,
+            "),asNat(anyOver([4,5],b",
+            i,
+            ")),Natural)."
+        ).
+        (
+            source: source,
+            expected: (
+                id: i,
+                support: [[xs != [] for xs in witnesses]],
+                count: [[count(xs) for xs in witnesses]],
+                works: [count(uniqueKeys(concat(witnesses[0], witnesses[1])))]
+            )
+        )
+    }.
+    batches([one(words[i], i) for i in arange(count(words))], 32, 16)
+}.
+
+range(n) = [i for i in arange(n)].
+
+pub weighted(data) = {
+    dimensions = [
+        [m, k, n, r] for m in [1, 2, 4] for k in [1, 3, 7] for n in [1, 2, 4] for r in [1, 2, 5]
+    ].
+    one(i) = {
+        a = data::batches[i][0].
+        b = data::batches[i][1].
+        x = data::batches[i][2].
+        m = count(a).
+        k = count(b).
+        n = count(b[0]).
+        r = count(x).
+        matrix = [
+            [sum([a[u][w] * b[w][t] for w in range(k)]) for t in range(n)] for u in range(m)
+        ].
+        results = [
+            [
+                sum([a[u][w] * b[w][t] * v[t] for w in range(k) for t in range(n)]) for u in range(m)
+            ] for v in x
+        ].
+        cache = m * k * n + r * m * n < r * (m * k + k * n).
+        vectors = join(
+            [format("keyed(", toJson(range(n)), ",", toJson(v), ")") for v in x],
+            ","
+        ).
+        source = format(
+            "a",
+            i,
+            "=weighted(",
+            toJson(range(m)),
+            ",",
+            toJson(range(k)),
+            ",",
+            toJson(a),
+            ",Natural). b",
+            i,
+            "=weighted(",
+            toJson(range(k)),
+            ",",
+            toJson(range(n)),
+            ",",
+            toJson(b),
+            ",Natural). v",
+            i,
+            "=comparePlans(a",
+            i,
+            ",b",
+            i,
+            ",Natural). d",
+            i,
+            "=applyMany(a",
+            i,
+            ",b",
+            i,
+            ",[",
+            vectors,
+            "]). e",
+            i,
+            "=applyMany(a",
+            i,
+            ",b",
+            i,
+            ",[",
+            vectors,
+            "],optimize:false)."
+        ).
+        require(
+            dimensions[i] == [m, k, n, r],
+            (
+                source: source,
+                expected: (id: i, matrix: matrix, results: results, cache: cache)
+            ),
+            message: "matrix fixture shape"
+        )
+    }.
+    require(
+        count(data::batches) == 81,
+        batches([one(i) for i in range(81)], 16, 6),
+        message: "weighted cases missing"
+    )
+}.
+
+# Represent Gaussian integers as real/imaginary integer pairs. Avoid use
+# of the native complex dot product and conjugate transpose in the oracle.
+mul(a, b) = [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]].
+
+add(a, b) = [a[0] + b[0], a[1] + b[1]].
+
+conj(a) = [a[0], -a[1]].
+
+dot(x, y) = add(mul(x[0], y[0]), mul(x[1], y[1])).
+
+display(z) = {
+    a = z[0].
+    b = z[1].
+    magnitude = if(b < 0, -b, b).
+    if(
+        b == 0,
+        a,
+        format(
+            if(a == 0, "", format(a)),
+            if(b < 0, "-", if(a != 0, "+", "")),
+            if(magnitude == 1, "", format(magnitude)),
+            "i"
+        )
+    )
+}.
+
+vector(xs) = concat(
+    "[",
+    join([format("(", z[0], "+(", z[1], ")*i)") for z in xs], ","),
+    "]"
+).
+
+pub gaussian(data) = {
+    one(i) = {
+        system = data::systems[i].
+        a = system[0].
+        b = system[1].
+        x = system[2].
+        y = system[3].
+        back = [dot([conj(a[j]), conj(b[j])], y) for j in [0, 1]].
+        lhs = dot([conj(dot(a, x)), conj(dot(b, x))], y).
+        source = format(
+            "A",
+            i,
+            "=matrix([",
+            vector(a),
+            ",",
+            vector(b),
+            "]). x",
+            i,
+            "=vec(",
+            vector(x),
+            "). y",
+            i,
+            "=vec(",
+            vector(y),
+            "). v",
+            i,
+            "=A",
+            i,
+            " @ x",
+            i,
+            ". l",
+            i,
+            "=inner(v",
+            i,
+            ",y",
+            i,
+            "). r",
+            i,
+            "=inner(x",
+            i,
+            ",adjoint(A",
+            i,
+            ") @ y",
+            i,
+            "). g",
+            i,
+            "=pullback(A",
+            i,
+            ",y",
+            i,
+            "). s",
+            i,
+            "=solve((A",
+            i,
+            " @ ?w) == v",
+            i,
+            "). inv",
+            i,
+            "=inverse(A",
+            i,
+            ") @ v",
+            i,
+            "."
+        ).
+        require(
+            mul(a[0], b[1]) != mul(a[1], b[0]) & count([z for z in concat(a, b) if z[1] != 0]) > 0,
+            (
+                source: source,
+                expected: (
+                    id: i,
+                    x: [display(z) for z in x],
+                    back: [display(z) for z in back],
+                    lhs: display(lhs)
+                )
+            ),
+            message: "invalid complex fixture"
+        )
+    }.
+    require(
+        count(data::systems) == 64,
+        batches([one(i) for i in range(64)], 16, 4),
+        message: "complex cases missing"
+    )
+}.
+
+pub paths(data) = {
+    people = ["u2", "u0", "u1", "extra"].
+    topics = ["t1", "t0", "outside"].
+    triple(a, p, b) = format(":", a, " :", p, " :", b, " .").
+    works = [format("w", i) for i in range(12)].
+    lines = uniqueKeys(
+        concat(
+            [
+                t for pair in data::wrote for t in [
+                    triple(people[pair[1]], "wrote", works[pair[0]]),
+                    triple(works[pair[0]], "author", people[pair[1]])
+                ]
+            ],
+            [
+                t for pair in data::has for t in [
+                    triple(works[pair[0]], "has", topics[pair[1]]),
+                    triple(topics[pair[1]], "about", works[pair[0]])
+                ]
+            ]
+        )
+    ).
+    ttl = join(
+        concat(["@prefix : <urn:test:> ."], lines, [lines[i] for i in range(10)]),
+        "\n"
+    ).
+    options = [
+        concat(right, " ", left) for left in ["?x { wrote ?w }.", "?w { author ?x }."]
+            for right in ["?w { has ?y }.", "?y { about ?w }."]
+    ].
+    header = ":: = <urn:test:>. ctx=snapshot(load(\"graph.ttl\")). rows=[u2,u0,u1]. cols=[t1,t0].".
+    query(i) = format(
+        "p",
+        i,
+        "=pattern(?x,?y) { ",
+        options[i],
+        " }. q",
+        i,
+        "=match(ctx,p",
+        i,
+        "). r",
+        i,
+        "=tabulate(ctx,p",
+        i,
+        ",rows,cols,Provenance). b",
+        i,
+        "=tabulate(ctx,p",
+        i,
+        ",rows,cols,Boolean,optimize:false)."
+    ).
+    witnesses = [
+        [i, j, concat("urn:test:", works[w])] for i in range(3) for j in range(2) for w in range(12)
+            if [w, i] in data::wrote & [w, j] in data::has
+    ].
+    pairs = [
+        [
+            (
+                person: concat("urn:test:", people[i]),
+                topic: concat("urn:test:", topics[j]),
+                present: count([w for w in witnesses if w[0] == i & w[1] == j]) > 0
+            ) for j in range(2)
+        ] for i in range(3)
+    ].
+    require(
+        count(witnesses) == 23,
+        [
+            (
+                source: join(concat([header], [query(i) for i in range(4)]), "\n"),
+                ttl: ttl,
+                expected: (paths: witnesses, pairs: pairs)
+            )
+        ],
+        message: "RDF fixture mismatch"
+    )
+}.

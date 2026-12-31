@@ -328,9 +328,7 @@ fn sort_index(columns: &[Value]) -> Checked<Value> {
     pack("Int64", rows)
 }
 
-pub(super) fn record<'a>(fields: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
-    Value::Record(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
+pub(super) use super::host_values::record;
 
 /// Where each wanted value sits in its own ascending part of a column.
 fn equal_range(sorted: &Value, wanted: &Side, from: &Side, to: &Side) -> Checked<Value> {

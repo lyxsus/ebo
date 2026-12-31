@@ -1,16 +1,7 @@
 :: = <ebo:lock/>.
-lock: Lock {
-    format "ebo-lock/1";
-    stdlib "ebo-std/1";
-    resolver "semver-highest-compatible/1";
-    root project
-}.
-project: Package {
-    name "ebo-json-schema";
-    version "0.1.0";
-    edition "2027";
-    entry "lib.ebo";
-    source "workspace";
-    revision "";
-    manifest "77ed792bbc857acf61ba7f8c7e3e3508758ef7fa76a09fd5711a98c1357d6848"
-}.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+pa4b1ebac3febaf669c3ce6f92810b52f2b97831c4d704b0efd5e4e5218dfcd3a: Package { name "ebo-json-schema"; version "0.1.3"; edition "2027"; entry "lib.ebo"; source "pkg:ebo-json-schema@0.1.3"; revision ""; manifest "1d54c7908255eb2523db4c900ccd87ec5912cb50efb6a808ac0b31f1f0021ed6" }.
+project: Package { name "verify-json-schema"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "workspace"; revision ""; manifest "8f9b504c78eea142409924b2a8fa070392ee8cf3a768fe30e4853b2f534318fd" }.
+binding0: Binding { owner project; alias "schema"; requirement "^0.1.3"; target pa4b1ebac3febaf669c3ce6f92810b52f2b97831c4d704b0efd5e4e5218dfcd3a }.
+resource0: Resource { location "pa4b1ebac3febaf669c3ce6f92810b52f2b97831c4d704b0efd5e4e5218dfcd3a/lib.ebo"; sha256 "a667ad7d1415dc08c2db50039eb2f2174a549fd69315cc15ac3fb67c640b7026" }.
+link0: Link { origin "project/lib.ebo"; request "packages::schema"; destination "pa4b1ebac3febaf669c3ce6f92810b52f2b97831c4d704b0efd5e4e5218dfcd3a/lib.ebo"; components "0" }.

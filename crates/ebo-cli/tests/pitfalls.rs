@@ -25,14 +25,29 @@ fn at_gives_the_element_of_a_list() {
 }
 
 #[test]
+fn plus_joins_two_strings() {
+    let said = run(
+        "strings",
+        "add(a, b) = a + b.\na = \"a\" + \"b\".\nc = add(\"a\", \"b\").\n",
+    );
+    assert_eq!(said, "a = \"ab\"\nc = \"ab\"\n");
+}
+
+#[test]
 fn errors_say_what_to_write_instead() {
     let said = run("field", "r = (key: 1, items: [2]).\nv = r::values.\n");
-    assert!(said.contains("missing field values: the record has"), "{said}");
+    assert!(
+        said.contains("missing field values: the record has"),
+        "{said}"
+    );
     assert!(said.contains("items") && said.contains("key"), "{said}");
-    let said = run("join", "a = \"a\" + \"b\".\n");
+    let said = run("join", "a = \"a\" + 2.\n");
     assert!(said.contains("concat(a, b)"), "{said}");
-    let said = run("joined", "add(a, b) = a + b.\nc = add(\"a\", \"b\").\n");
+    let said = run("joined", "add(a, b) = a + b.\nc = add(\"a\", 2).\n");
     assert!(said.contains("concat(a, b)"), "{said}");
     let said = run("escape", "w = \"\\d\".\n");
-    assert!(said.contains("write a backslash of a pattern twice"), "{said}");
+    assert!(
+        said.contains("write a backslash of a pattern twice"),
+        "{said}"
+    );
 }

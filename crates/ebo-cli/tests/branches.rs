@@ -38,18 +38,20 @@ fn rectangular_suffix_and_explicit_budget() {
     assert_eq!(v["values"]["answer"], serde_json::json!([[[2.], [2.5]]]));
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("big.ebo");
-    std::fs::write(
-        &path,
-        "x=repeatAxis(Float32[2],1048577,0). answer=mean(square(x)).",
-    )
-    .unwrap();
-    for (args, ok) in [
-        (vec![], true),
-        (vec!["--tensor-cells", "1048576"], false),
-        (vec!["--memory-limit", "16M"], false),
+    // Exceed each limit by one cell, independent of temporary allocations.
+    for (cells, args, ok) in [
+        (1_048_577, vec![], true),
+        (1_048_577, vec!["--tensor-cells", "1048576"], false),
+        (4_194_305, vec![], true),
+        (4_194_305, vec!["--memory-limit", "16M"], false),
     ] {
+        std::fs::write(
+            &path,
+            format!("x=repeatAxis(Float32[2],{cells},0). answer=mean(square(x))."),
+        )
+        .unwrap();
         let r = cli()
-            .args(args)
+            .args(&args)
             .args(["run", "--select", "answer"])
             .arg(&path)
             .output()
@@ -57,8 +59,15 @@ fn rectangular_suffix_and_explicit_budget() {
         assert_eq!(
             r.status.success(),
             ok,
-            "{}",
+            "{cells} cells with {args:?}: {}",
             String::from_utf8_lossy(&r.stderr)
         );
+        if !ok {
+            let error = String::from_utf8_lossy(&r.stderr);
+            assert!(
+                error.contains("oversized axis repeat") || error.contains("M009"),
+                "{error}"
+            );
+        }
     }
 }

@@ -1,72 +1,58 @@
-#!/usr/bin/env python3
-"""Check staged Ebo blobs, or format the full working tree with --write."""
-import os
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args])
-
-
-def process(name):
-    path = Path(name)
-    if write:
-        if path.is_symlink() or not path.exists():
-            return "skipped"
-        if name.startswith(frozen) or (path.parent == Path("lean/cases") and path.stem in fragments):
-            return "protected"
-        source = path.read_bytes()
-    else:
-        if git("ls-files", "--stage", "-z", "--", ":(literal)" + name).startswith(b"120000 "):
-            return "skipped"
-        source = git("show", ":" + name)
-    for kind in ("program", "dataset", "expression"):
-        result = subprocess.run(
-            ["ebo", "fmt", "--start", kind, "-"], input=source, capture_output=True
-        )
-        if kind == "program":
-            diagnostic = result.stderr.decode(errors="replace").strip()
-        if result.returncode:
-            continue
-        if source == result.stdout:
-            return "clean"
-        if not write:
-            return "unformatted"
-        subprocess.run(
-            ["ebo", "fmt", "--start", kind, "--check", "-"],
-            input=result.stdout, check=True,
-        )
-        if path.read_bytes() != source:
-            return "changed during formatting"
-        path.write_bytes(result.stdout)
-        return "formatted"
-    return diagnostic or "formatter failed"
-
-
-if __name__ == "__main__":
-    write = sys.argv[1:] == ["--write"]
-    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
-    frozen = ("examples/invalid/",)
-    # Lean reads these as collections of independent test fragments.
-    fragments = {"answers", "answers_infer", "failures", "patterns",
-                 "patterns_rejected", "rejected", "tensors", "unsupported"}
-    args = (["ls-files", "--cached", "--others", "--exclude-standard"] if write else
-            ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT"])
-    names = sorted(set(os.fsdecode(git(*args, "-z", "--", "*.ebo")).split("\0")) - {""})
-    failures = 0
-    counts = {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for name, status in zip(names, pool.map(process, names)):
-            if status not in ("clean", "formatted", "protected", "skipped"):
-                print(f"{name}: {status}", file=sys.stderr)
-                failures += 1
-            else:
-                counts[status] = counts.get(status, 0) + 1
-    if write:
-        print(counts, "failed", failures)
-    elif failures:
-        print("Run .githooks/pre-commit --write, review and re-stage your edits.", file=sys.stderr)
-    sys.exit(bool(failures))
+#!/usr/bin/env bash
+# Standalone Git adapter for ebo fmt. Keep staged blobs independent of worktree edits.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+work=$(mktemp -d)
+trap 'rm -f "$work"/{paths,input,output,errors}; rmdir "$work"' EXIT
+case "${1:-}" in
+  --write) git ls-files -z --cached --others --exclude-standard -- '*.ebo' > "$work/paths" ;;
+  '') git diff --cached --name-only -z --no-renames --diff-filter=AMT -- '*.ebo' > "$work/paths" ;;
+  *) exit 2 ;;
+esac
+failures=0
+while IFS= read -r -d '' name; do
+  # The resolver verifies its own canonical serialization.
+  [[ ${name##*/} != package.lock.ebo ]] || continue
+  if [[ ${1:-} == --write ]]; then
+    [[ -f ./$name && ! -L ./$name ]] || continue
+    case "$name" in
+      examples/invalid/*|lean/cases/answers.ebo|lean/cases/answers_infer.ebo|lean/cases/failures.ebo|lean/cases/patterns.ebo|lean/cases/patterns_rejected.ebo|lean/cases/rejected.ebo|lean/cases/tensors.ebo|lean/cases/unsupported.ebo) continue ;;
+    esac
+    cat "./$name" > "$work/input"
+  else
+    mode=$(git ls-files --stage -- ":(literal)$name")
+    [[ $mode != '120000 '* ]] || continue
+    git show ":$name" > "$work/input"
+  fi
+  # Preserve only the exact historical source pinned by the E183 manifest
+  # and trace. Reformatting it invalidates both the packer and its tests.
+  if [[ $name == crates/ebo-cli/tests/fixtures/e183/skill.ebo ]]; then
+    if [[ $(git hash-object "$work/input") == 1e653137b12ebbfd1223737534cce711caa8e935 ]]; then
+      continue
+    fi
+    echo "$name: frozen E183 source digest changed" >&2
+    failures=1
+    continue
+  fi
+  for kind in program dataset expression; do
+    if ebo fmt --start "$kind" - < "$work/input" > "$work/output" 2> "$work/errors"; then
+      if cmp -s "$work/input" "$work/output"; then continue 2; fi
+      if [[ ${1:-} == --write ]]; then
+        ebo fmt --start "$kind" --check - < "$work/output"
+        if [[ ! -L ./$name ]] && cmp -s "$work/input" "./$name"; then
+          cat "$work/output" > "./$name"
+          printf 'Formatted %s\n' "$name"
+          continue 2
+        fi
+        diagnostic="changed during formatting"
+      else
+        diagnostic="unformatted (run .githooks/pre-commit --write and re-stage)"
+      fi
+      break
+    fi
+    if [[ $kind == program ]]; then diagnostic=$(cat "$work/errors"); fi
+  done
+  printf '%s: %s\n' "$name" "${diagnostic:-formatter failed}" >&2
+  failures=1
+done < "$work/paths"
+exit "$failures"

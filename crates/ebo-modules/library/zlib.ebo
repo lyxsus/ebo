@@ -1,0 +1,29 @@
+# Documentation of std::zlib.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:zlib>: ebo::Module {
+    rdfs::label "std::zlib";
+    rdfs::comment "Compress and decompress RFC 1950 zlib streams"
+}.
+
+<urn:ebo:std:zlib#compress>: ebo::Function {
+    rdfs::label "compress";
+    rdfs::comment
+        "Wrap a byte buffer in a zlib stream with a checksum. The compressed representation can vary across library \
+            versions.";
+    dcterms::isPartOf <urn:ebo:std:zlib>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "compress(bytes) → Bytes"
+}.
+
+<urn:ebo:std:zlib#decompress>: ebo::Function {
+    rdfs::label "decompress";
+    rdfs::comment
+        "Decode one complete zlib stream and verify its checksum. Reject truncated input, preset dictionaries and \
+            trailing bytes. The optional nonnegative output limit is inclusive. Ebo memory limits also apply.";
+    dcterms::isPartOf <urn:ebo:std:zlib>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "decompress(bytes[, maxBytes]) → Bytes"
+}.

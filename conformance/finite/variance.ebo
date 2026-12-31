@@ -1,0 +1,107 @@
+# Choose a small observable space from suffix measurements and independently
+# search its bilinear merge forms for additive coordinates.
+...std::prelude.
+...std::collections.
+...std::math::{min, max}.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+l = src::"exact.ebo".
+
+variance(xs) = (count(xs) * sum([x * x for x in xs]) - sum(xs) ^ 2) / (count(xs) ^ 2).
+
+lift(xs, k) = count(xs) ^ k * variance(xs).
+
+sample = [xs for n in [1, 2, 3] for xs in d::words([0, 1, -1], n)].
+
+lifting(k) = {
+    suffixes = concat([[]], sample).
+    fixed = [[1 for x in sample], [count(x) for x in sample]].
+    rows = concat(fixed, [[lift(concat(x, y), k) for x in sample] for y in suffixes]).
+    basis = l::basis(rows).
+    (
+        dimension: count(basis),
+        suffixes: [suffixes[b::index - 2] for b in basis if b::index >= 2]
+    )
+}.
+
+additive(forms) = {
+    n = count(forms).
+    ix = arange(n).
+    equal(c, i, j) = sum([c[k] * forms[k][i][j] for k in ix]) == if(i == 0, c[j], 0) + if(j == 0, c[i], 0).
+    valid(c) = count([i for i in ix for j in ix if !equal(c, i, j)]) == 0.
+    nonzero(c) = [i for i in ix if c[i] != 0].
+    choose(c) = {
+        nz = nonzero(c).
+        nz != [] & c[max(nz)] == 1 & valid(c)
+    }.
+    score(c) = {
+        nz = nonzero(c).
+        count(nz) * n * n + (max(nz) - min(nz)) * n + min(nz)
+    }.
+    choices = [
+        concat([0], c) for c in d::words([-1, 0, 1], n - 1) if choose(concat([0], c))
+    ].
+    orderedRows = [choices[i] for i in sortOrder([score(c) for c in choices])].
+    [orderedRows[p::index] for p in l::basis(orderedRows)]
+}.
+
+quadratic(xs) = {
+    ix = arange(count(xs)).
+    concat([1], xs, [xs[i] * xs[j] for i in ix for j in ix if i <= j])
+}.
+
+pub test_closed_observables() = {
+    choices = [lifting(k) for k in arange(4)].
+    dims = [c::dimension for c in choices].
+    power = sortOrder(dims)[0].
+    suffixes = choices[power]::suffixes.
+    state(xs) = concat([1, count(xs)], [lift(concat(xs, y), power) for y in suffixes]).
+    singles = [state(x) for x in sample].
+    anchor = l::anchors(singles).
+    inverse = anchor::inverse.
+    pairs = [[state(concat(x, y)) for y in sample] for x in sample].
+    fit(k) = {
+        square = [[pairs[i][j][k] for j in anchor::indices] for i in anchor::indices].
+        l::product(l::product(inverse, square), l::transposed(inverse))
+    }.
+    forms = [fit(k) for k in arange(count(inverse))].
+    code = additive(forms).
+    encode(xs) = l::times(code, state(xs)).
+    basis = [quadratic(encode(x)) for x in sample].
+    decoderPoints = l::anchors(basis).
+    decoder = l::times(decoderPoints::inverse, [singles[i][2] for i in decoderPoints::indices]).
+    ix = arange(count(sample)).
+    valid(xs, cut) = {
+        left = state([xs[i] for i in arange(5) if i < cut]).
+        right = state([xs[i] for i in arange(5) if i >= cut]).
+        a = l::times(code, left).
+        b = l::times(code, right).
+        joined = [a[i] + b[i] for i in arange(3)].
+        l::merge(forms, left, right) == state(xs) & joined == encode(xs) & joined == [
+            count(xs),
+            sum(
+                [
+                    x * x for x in xs
+                ]
+            ),
+            count(xs) - 2 * sum(xs)
+        ] & l::dot(decoder, quadratic(joined)) / (count(xs) ^ power) == variance(xs)
+    }.
+    held = d::words([-3, -1, 0, 1, 2], 5).
+    dims == [10, 10, 5, 8] & suffixes == [[], [0], [1]] & l::associative(forms) & count(
+        [
+            i for i in ix for j in ix if l::merge(forms, singles[i], singles[j]) != pairs[i][j]
+        ]
+    ) == 0 & code == [[0, 1, 0, 0, 0], [0, 0, -1, 1, 0], [0, 0, 0, -1, 1]]
+        & decoder == [0, 0, 0, 0, -1 / 4, 1, 1 / 2, 0, 0, -1 / 4] & count(
+            [
+                i for i in ix if l::dot(decoder, basis[i]) != singles[i][2]
+            ]
+        ) == 0 & count(held) * 4 == 12500 & count([xs for xs in held for cut in [1, 2, 3, 4] if !valid(xs, cut)]) == 0
+}.
+
+pub test_direct_observation_rank() = {
+    sequence(i, j) = concat([0 for x in arange(i + 1)], [1 for x in arange(j + 1)]).
+    rows = [[variance(sequence(i, j)) for j in arange(10)] for i in arange(10)].
+    count(l::basis(rows)) == 10
+}.

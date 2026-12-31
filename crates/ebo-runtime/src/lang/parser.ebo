@@ -7,8 +7,8 @@
 # token list restores them. The text inside << >> is the one exception, a leaf
 # (node: "QuotedText", at: from, kids: [to]) over all tokens.
 ...std::prelude.
-...std::collections.
-...std::text.
+{ sortOrder } = std::collections.
+{ join, split } = std::text.
 { lex } = src::lexer.
 
 leaf(i) = (node: "", at: i, kids: []).

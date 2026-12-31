@@ -27,6 +27,19 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into()
 }
 
+fn diagnostic(output: &Output, code: &str, line: usize, column: usize) -> Value {
+    let error: Value =
+        serde_json::from_slice(&output.stderr).unwrap_or_else(|_| panic!("{}", stderr(output)));
+    assert_eq!(error["code"], code, "{error}");
+    assert_eq!(error["line"], line, "{error}");
+    assert_eq!(error["column"], column, "{error}");
+    assert!(
+        Path::new(error["file"].as_str().unwrap()).ends_with("case.ebo"),
+        "{error}"
+    );
+    error
+}
+
 fn document(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{}", stderr(output)))
 }
@@ -78,8 +91,12 @@ fn no_support_is_a_completed_query_with_an_absent_selection() {
     fs::write(dir.path().join("review.ttl"), TTL).unwrap();
     let output = run(dir.path(), &SOURCE.replace("subclass", "none"));
     assert!(output.status.success());
-    assert!(stderr(&output).contains(":11:1 [E003] no matching row"));
-    assert!(stderr(&output).contains("bo"));
+    let error = diagnostic(&output, "E003", 11, 1);
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("no matching row") && message.contains("bo"),
+        "{error}"
+    );
     let data = document(&output);
     assert_eq!(data["keys"].as_array().unwrap().len(), 5);
     assert_eq!(data["witnesses"], json!([]));
@@ -95,7 +112,7 @@ fn unmet_output_promises_preserve_candidates_but_fail_checked_execution() {
         .replace("?r: Researcher.", "");
     let output = run(dir.path(), &source);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains(":4:21 [E004]"));
+    diagnostic(&output, "E004", 4, 21);
     let data = document(&output);
     assert_eq!(data["keys"].as_array().unwrap().len(), 7);
     assert_eq!(
@@ -117,23 +134,20 @@ fn invalid_programs_fail_before_reading_and_bad_turtle_never_publishes_a_prefix(
         (SOURCE.replace("ctx =", "ctx = . ctx ="), "S001"),
         (
             SOURCE.replace("rows =", "ignored = nope(ctx). rows ="),
-            "R001",
+            "M003",
         ),
         (SOURCE.replace("w: b1", "r: b1"), "R003"),
     ] {
         let output = run(dir.path(), &source);
         assert_eq!(output.status.code(), Some(1));
-        assert!(stderr(&output).contains(code), "{}", stderr(&output));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], code, "{error}");
         assert!(!stderr(&output).contains("E001"));
         assert!(output.stdout.is_empty());
     }
     let missing = run(dir.path(), SOURCE);
     assert_eq!(missing.status.code(), Some(2));
-    assert!(
-        stderr(&missing).contains(":2:21 [E001]"),
-        "{}",
-        stderr(&missing)
-    );
+    diagnostic(&missing, "E001", 2, 21);
     assert!(stderr(&missing).contains("./review.ttl"));
     for command in ["check", "inspect tree", "inspect symbols"] {
         let args: Vec<_> = command.split(' ').chain(["case.ebo"]).collect();
@@ -142,7 +156,7 @@ fn invalid_programs_fail_before_reading_and_bad_turtle_never_publishes_a_prefix(
     fs::write(dir.path().join("review.ttl"), format!("{TTL}<urn:bad>")).unwrap();
     let invalid = run(dir.path(), SOURCE);
     assert_eq!(invalid.status.code(), Some(1));
-    assert!(stderr(&invalid).contains(":2:21 [E002]"));
+    diagnostic(&invalid, "E002", 2, 21);
     assert!(invalid.stdout.is_empty());
 }
 

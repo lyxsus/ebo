@@ -1,0 +1,97 @@
+# Exact multilinear expressions on optional assertion occurrences.
+# A monomial's sorted list of indices is a set. Thus x*x = x.
+...std::prelude.
+...std::collections.
+...std::math.
+...std::json.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+
+pub term(bits, c) = (bits: bits, c: c).
+
+pub unit = [term([], 1)].
+
+pub terms(xs) = {
+    groups = groupByKey([(key: toJson(x::bits), value: x::c) for x in xs], "key").
+    rows = [
+        term(parseJson(g::key), sum([x::value for x in g::items])) for g in groups
+    ].
+    [r for r in rows if r::c != 0]
+}.
+
+pub relevant(p) = uniqueKeys([i for t in p for i in t::bits]).
+
+pub both(p, q) = terms(
+    [
+        term(uniqueKeys(concat(a::bits, b::bits)), a::c * b::c) for a in p for b in q
+    ]
+).
+
+pub either(p, q) = terms(concat(p, q, [term(t::bits, 0 - t::c) for t in both(p, q)])).
+
+pub allOf(ps) = {
+    multiply(acc, i) = both(acc, ps[i]).
+    iterate(unit, count(ps), multiply)
+}.
+
+pub anyOf(ps) = {
+    add(acc, i) = either(acc, ps[i]).
+    iterate([], count(ps), add)
+}.
+
+pub without(bits, i) = [b for b in bits if b != i].
+
+pub restrict(p, i, present) = terms(
+    [term(without(t::bits, i), t::c) for t in p if present | !(i in t::bits)]
+).
+
+pub evaluate(p, world) = sum([t::c for t in p if d::subset(t::bits, world)]).
+
+pub complement(p) = require(
+    count([t for t in p if count(t::bits) > 12]) == 0,
+    terms(
+        [
+            term(s, t::c * ((0 - 1) ^ count(s))) for t in p for s in d::subsets(t::bits)
+        ]
+    ),
+    message: "expand the expression only within the monomial budget"
+).
+
+pub distinct(sets) = [parseJson(s) for s in uniqueKeys([toJson(t) for t in sets])].
+
+# Count a union of power sets by splitting on an index that distinguishes
+# two maximal generators. Never materialize the full 27-fact world table.
+size = remember(
+    family => {
+        maximal = [
+            x for x in family if count([y for y in family if count(x) < count(y) & d::subset(x, y)]) == 0
+        ].
+        if(
+            count(maximal) == 1,
+            2 ^ count(maximal[0]),
+            {
+                bit = first([i for i in maximal[0] if !(i in maximal[1])]).
+                size(distinct([without(x, bit) for x in maximal])) + size(
+                    distinct(
+                        [
+                            without(x, bit) for x in maximal if bit in x
+                        ]
+                    )
+                )
+            }
+        )
+    }
+).
+
+pub downset(sets) = size(distinct(concat(sets, [[]]))).
+
+pub dimensions(polys) = {
+    masks(ps) = distinct([t::bits for p in ps for t in p if t::bits != []]).
+    positive = masks(polys).
+    negative = masks([complement(p) for p in polys]).
+    (
+        remove: count(positive),
+        add: count(negative),
+        mutable: downset(positive) - 1
+    )
+}.

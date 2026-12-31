@@ -104,13 +104,13 @@ fn a_repeated_check_notices_every_change() {
     fs::write(at("other.ebo"), "pub y = 5.\n").unwrap();
     look(true);
     look(false);
-    fs::write(at("other.ebo"), "pub y = \"a\".\n").unwrap();
+    fs::write(at("other.ebo"), "pub y = true.\n").unwrap();
     look(true);
     fs::write(at("other.ebo"), "pub { y } = src::third.\n").unwrap();
     look(true);
     fs::write(at("third.ebo"), "pub y = 5.\n").unwrap();
     look(true);
-    fs::write(&main, "{ y } = src::other.\nx = y + \"a\".\nx.\n").unwrap();
+    fs::write(&main, "{ y } = src::other.\nx = y + true.\nx.\n").unwrap();
     look(true);
     fs::remove_file(at("third.ebo")).unwrap();
     look(true);

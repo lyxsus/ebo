@@ -2,9 +2,9 @@
 # host reads sources, runs the optimizer written in Ebo, and checks closed
 # equations against the syntax. Open equations are checked here.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ entries } = std::collections.
+{ join } = std::text.
+{ isNull, jsonKind, null, parseJson, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, finish, follow, part, has, object } = src::steps.
 

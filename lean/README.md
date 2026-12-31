@@ -489,10 +489,15 @@ the definitions against it:
 python3 lean/programs.py
 ```
 
-For a quick check, name the files: `python3 lean/programs.py lean/cases/answers.ebo`.
+For a quick check, run `python3 lean/programs.py lean/cases/answers.ebo`.
+Run `python3 lean/programs.py --only rejections` to check the comparator itself.
+[rejections.ebo](rejections.ebo) supplies 15 expected observations and 12
+adversarial controls for the rejected-row fixture. This check only needs the CLI.
 
 It takes the programs in [cases](cases), the examples and random programs from
-[generate.py](generate.py). For each it compares the syntax tree in the Lean file
+[generate.ebo](generate.ebo). The native generator uses keyed Ebo random streams.
+A seed and index reproduce a case independently of batch size. Historical Python
+seeds used a different stream. For each program the runner compares the syntax tree in the Lean file
 with the graph that `ebo proof lean --graph` prints, every proved answer with
 `ebo run`, and every proved error with an error of `ebo run`. A program that fails
 while Lean has all of its answers is a problem, and so is the opposite. The report
@@ -535,7 +540,7 @@ Install [Lean](https://lean-lang.org/install/). It reads the version from
 (cd lean && lake build)
 cargo build --locked -p ebo-cli --bins
 cargo build --locked -p ebo-runtime --example kernel_cases
-python3 lean/check.py
+bash lean/check.sh
 ```
 
 To check one certificate of your own program:
@@ -549,7 +554,7 @@ lean/.lake/build/bin/ebo-lean-check target/review.cases
 ### What is compared
 
 The theorems are about Lean definitions that follow the Rust code. They say
-nothing about the Rust code by themselves. `check.py` runs both on the same
+nothing about the Rust code by themselves. `check.sh` runs both on the same
 input and stops at the first difference:
 
 - 16,016 generated kernel questions, half of them damaged on purpose, with both
@@ -593,7 +598,7 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Answers.lean](Ebo/Answers.lean) | The commands `#certify` and `#answers` |
 | [translate.ebo](translate.ebo) | Writes a program's graph as Lean |
 | [cases](cases) | Programs that both must answer, both must fail, or Lean must leave open |
-| [programs.py](programs.py), [generate.py](generate.py) | Compare Lean with `ebo run` |
+| [programs.py](programs.py), [generate.ebo](generate.ebo) | Compare Lean with `ebo run` |
 | [Main.lean](Main.lean) | Reads cases and compares answers |
 | [obligation.rs](../crates/ebo-runtime/src/obligation.rs) | Writes kernel cases |
 | [kernel_cases.rs](../crates/ebo-runtime/examples/kernel_cases.rs) | Generates kernel cases |

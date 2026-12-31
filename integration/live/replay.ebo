@@ -1,0 +1,302 @@
+# Independent schedule and decision oracle for the four live investigators.
+...std::prelude.
+...std::collections.
+...std::math.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+keys4 = ["a", "b", "c", "d"].
+stages = ["decodeMessage", "classifyMessage", "handle"].
+
+eligible(t, k) = k == "a" | k == "b" | t == 0 | (k == "c" & t >= 4) | (k == "d" & t >= 6 & t <= 8).
+
+revision(t, k) = count([i for i in arange(t + 1) if eligible(i, k)]).
+
+width(k) = if(k == "b" | k == "d", 2, 3).
+
+answer(k) = if {
+    k == "a" => "cold-cache";
+    k == "b" => "stale-index";
+    k == "c" => "missing-source";
+    else => ""
+}.
+
+reading(k, i) = if(
+    i == 0,
+    if {
+        k == "b" => "hit";
+        k == "d" => "unknown";
+        else => "miss"
+    },
+    if(k == "a", "present", "absent")
+).
+
+message(r) = format("urn:msg:", r).
+
+step(k, i, r) = {
+    action = if(i == 0, "cache", "source").
+    (
+        action: action,
+        cost: if(i == 0, 1, 3),
+        observation: (
+            id: message(r),
+            scope: k,
+            revision: r - 1,
+            kind: "observation",
+            index: i,
+            actionId: action,
+            value: reading(k, i)
+        )
+    )
+}.
+
+commit(t, k, r) = {
+    n = width(k).
+    j = r - 1 - n * floor((r - 1) / n).
+    done = j == n - 1.
+    solved = done & k != "d".
+    findings = if(k == "d", 0, floor(r / n)).
+    spent = [0, 1, 4][j].
+    status = if {
+        solved => "consensus";
+        done => "outside-model";
+        else => "experiment"
+    }.
+    decision = (
+        status: status,
+        actionId: if(done, "", if(j == 0, "cache", "source")),
+        answer: if(solved, answer(k), ""),
+        spent: spent,
+        remaining: 4 - spent,
+        steps: [step(k, i, r - j + i + 1) for i in arange(j)]
+    ).
+    (
+        kind: "commit",
+        round: t,
+        owner: k,
+        revision: r,
+        id: message(r),
+        action: ["prediction-failure", "cache", "source"][j],
+        value: if(j == 0, "lookup-missed", reading(k, j - 1)),
+        packet: format("urn:decision:", k, ":", r),
+        status_iri: format("urn:status:", status),
+        previous: r - 1,
+        published: r,
+        output: (
+            scope: k,
+            findings: findings,
+            lastFinding: if(findings == 0, null(), (scope: k, answer: answer(k))),
+            decision: decision
+        )
+    )
+}.
+
+ack(k, r) = (kind: "ack", owner: k, revision: r).
+
+service(t, s, k) = {
+    row = (kind: "step", round: t, stage: s, owner: k).
+    r = revision(t, k).
+    if(
+        s != "handle",
+        [row],
+        concat(
+            [row, commit(t, k, r)],
+            if(t == 0 | (t == 8 & k == "d"), [], [ack(k, r)])
+        )
+    )
+}.
+
+tailEvents(t) = if {
+    t == 0 => [
+        ack("a", 1),
+        ack("b", 1),
+        (kind: "isolation", foreign_attempts: 12, swapped_replies: 2, aborted_edits: 2)
+    ];
+    t == 3 => [ack("c", 1)];
+    t == 5 => [
+        ack("d", 1),
+        (kind: "retry", owner: "d", revision: 1, stale_rejected: true)
+    ];
+    t == 8 => [
+        (
+            kind: "cancel",
+            owner: "d",
+            committed: 4,
+            acknowledged: 3,
+            late_rejected: true
+        )
+    ];
+    else => []
+}.
+
+turn(t) = concat(
+    [
+        e for s in stages for k in keys4 for e in if(eligible(t, k), service(t, s, k), [])
+    ],
+    tailEvents(t)
+).
+
+schedule() = concat(
+    [e for t in arange(12) for e in turn(t)],
+    [(kind: "serial", owner: k, revisions: revision(11, k)) for k in keys4]
+).
+
+# The implementation may publish other diagnostics, which are outside the oracle.
+projection(row) = if(
+    row::kind != "commit",
+    row,
+    {
+        o = row::output.
+        d = o::decision.
+        steps = [
+            (
+                ...s::{action, cost},
+                observation: s::observation::{id, scope, revision, kind, index, actionId, value}
+            ) for s in d::steps
+        ].
+        (
+            ...row::{
+                kind, round, owner, revision, id, action, value, packet, status_iri, previous, published
+            },
+            output: (
+                ...o::{scope, findings, lastFinding},
+                decision: (...d::{status, actionId, answer, spent, remaining}, steps: steps)
+            )
+        )
+    }
+).
+
+integer(x) = matchesRegex(toJson(x), "^[0-9]+$").
+
+matchesEvent(row, e) = if(
+    row::kind != e::kind,
+    false,
+    {
+        value = projection(row).
+        valid = if {
+            e::kind == "step" => integer(row::elapsed_ns);
+            e::kind == "commit" => integer(row::bytes) & row::bytes > 0 & row::bytes <= 4096;
+            else => true
+        }.
+        valid & count([p for p in entries(e) if value::(p::key) != p::value]) == 0
+    }
+).
+
+accept(rows, expected) = if(
+    count(rows) != count(expected),
+    false,
+    count(
+        [
+            i for i in arange(count(rows)) if !matchesEvent(rows[i], expected[i])
+        ]
+    ) == 0
+).
+
+owner(k, steps) = {
+    n = revision(11, k).
+    slots = [i for i in arange(count(steps)) if steps[i]::owner == k].
+    gaps = [
+        slots[i + 1] - slots[i] - 1 for i in arange(count(slots) - 1)
+            if steps[slots[i + 1]]::round - steps[slots[i]]::round <= 1
+    ].
+    (
+        commits: n,
+        acknowledged: if(k == "d", n - 1, n),
+        findings: if(k == "d", 0, floor(n / width(k))),
+        refusals: if(k == "d", floor(n / 2), 0),
+        max_intervening_callbacks: max(gaps)
+    )
+}.
+
+pub replay(rows) = {
+    expected = schedule().
+    steps = [r for r in rows if r::kind == "step"].
+    sizes = [r::bytes for r in rows if r::kind == "commit"].
+    stage(s) = {
+        ns = [r::elapsed_ns for r in steps if r::stage == s].
+        (count: count(ns), total: sum(ns), max: max(ns))
+    }.
+    owners = (
+        a: owner("a", steps),
+        b: owner("b", steps),
+        c: owner("c", steps),
+        d: owner("d", steps)
+    ).
+    require(
+        accept(rows, expected),
+        (
+            negative_controls_rejected: controls(rows, expected),
+            steps: count(steps),
+            commits: count(sizes),
+            acks: count([r for r in rows if r::kind == "ack"]),
+            max_batch_bytes: max(sizes),
+            peak_per_owner: 1,
+            max_intervening_callbacks: max([owners::(k)::max_intervening_callbacks for k in keys4]),
+            owners: owners,
+            stage_ns: (
+                decodeMessage: stage(stages[0]),
+                classifyMessage: stage(stages[1]),
+                handle: stage(stages[2])
+            )
+        ),
+        message: "trace rejected"
+    )
+}.
+
+pub test_schedule() = count(schedule()) == 191.
+
+# Probe the same acceptance predicate with one damaged property per run.
+replaceField(row, k, v) = parseJson(
+    format(
+        "{",
+        join(
+            [
+                format(toJson(e::key), ":", toJson(if(e::key == k, v, e::value))) for e in entries(row)
+            ],
+            ","
+        ),
+        "}"
+    )
+).
+
+controls(rows, expected) = {
+    ids = arange(count(rows)).
+    pos = first(
+        [
+            i for i in ids if rows[i]::kind == "commit" & rows[i]::owner == "a" & rows[i]::round == 2
+        ]
+    ).
+    locate(k) = first([i for i in ids if rows[i]::kind == k]).
+    edit(i, row) = [if(j == i, row, rows[j]) for j in ids].
+    change(i, k, v) = edit(i, replaceField(rows[i], k, v)).
+    out = rows[pos]::output.
+    d = out::decision.
+    decision(k, v) = change(pos, "output", replaceField(out, "decision", replaceField(d, k, v))).
+    obs(i, k, v) = {
+        steps = d::steps.
+        item = steps[i].
+        replaced = replaceField(item, "observation", replaceField(item::observation, k, v)).
+        decision("steps", [if(i == j, replaced, steps[j]) for j in [0, 1]])
+    }.
+    checks = [
+        ["scope_leak", obs(0, "scope", "b")],
+        ["missing_service", [rows[j] for j in ids if j != 0]],
+        [
+            "duplicate_commit",
+            [rows[i] for j in ids for i in if(j == pos, [j, j], [j])]
+        ],
+        ["wrong_goal", decision("answer", "stale-index")],
+        ["reused_receipt", obs(1, "id", d::steps[0]::observation::id)],
+        ["reordered_service", [rows[if(i < 2, 1 - i, i)] for i in ids]],
+        ["invalid_time", change(0, "elapsed_ns", -1)],
+        ["foreign_ack", change(locate("ack"), "owner", "c")],
+        ["wrong_packet", change(pos, "packet", "urn:decision:d:3")],
+        ["over_budget", change(pos, "bytes", 4097)],
+        ["late_settlement", change(locate("cancel"), "acknowledged", 4)],
+        ["stale_worker", change(locate("retry"), "stale_rejected", false)],
+        ["truncated", [rows[i] for i in ids if i < count(rows) - 1]]
+    ].
+    [
+        require(!accept(c[1], expected), c[0], message: "accepted altered trace") for c in checks
+    ]
+}.

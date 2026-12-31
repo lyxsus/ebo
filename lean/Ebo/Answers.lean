@@ -174,10 +174,10 @@ def Rdf.RowReason.json : Rdf.RowReason → Json
       ("column", column), ("required", required), ("count", groups.length),
       ("groups", toJson (groups.map fun (term, witnesses) =>
         Json.mkObj [("value", term.shown),
-          ("witnesses", toJson (witnesses.map (·.map Rdf.Term.shown)))]))]
+          ("witnesses", toJson (witnesses.map (List.map Rdf.Term.shown)))]))]
   | .excluded columns witnesses =>
     Json.mkObj [("kind", "excluded"), ("columns", toJson columns),
-      ("witnesses", toJson (witnesses.map (·.map Rdf.Term.shown)))]
+      ("witnesses", toJson (witnesses.map (List.map Rdf.Term.shown)))]
 
 def Rdf.RejectedRow.json (row : Rdf.RejectedRow) : Json :=
   Json.mkObj [("key", toJson (row.key.map Rdf.Term.shown)), ("reason", row.reason.json)]

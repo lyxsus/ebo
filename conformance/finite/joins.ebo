@@ -1,0 +1,53 @@
+# Independent relational evaluator for the small ground query fragment.
+...std::prelude.
+...std::collections.
+...std::text.
+pub base = "https://example.org/review/".
+pub typeIri = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".
+pub subclass = "http://www.w3.org/2000/01/rdf-schema#subClassOf".
+
+pub variable(term) = matchesRegex(term, "^[?]").
+
+pub query(outputs, atoms) = {
+    variables = uniqueKeys([t for atom in atoms for t in atom if variable(t)]).
+    require(
+        count([a for a in atoms if count(a) != 3 | variable(a[1])]) == 0 & count(uniqueKeys(outputs)) == count(outputs)
+            & count([v for v in outputs if !(v in variables)]) == 0,
+        (outputs: outputs, atoms: atoms, promises: [], variables: variables),
+        message: "fixed predicates and distinct bound output variables required"
+    )
+}.
+
+pub lookup(binding, term) = {
+    value = get(binding, term).
+    if(value::tag == "Some", value::value, term)
+}.
+
+pub applyTerms(atom, binding) = [lookup(binding, t) for t in atom].
+
+pub extend(env, atom, fact) = {
+    bind(row, term, value) = if(variable(term), put(row, term, value), row).
+    bind(bind(env, atom[0], fact[0]), atom[2], fact[2])
+}.
+
+# Do not count identical facts twice. A witness records a binding for each
+# variable, including any variables that will disappear during projection.
+pub witnesses(q, facts) = {
+    unique = [
+        g::items[0]::fact for g in groupByKey([(key: std::json::toJson(f), fact: f) for f in facts], "key")
+    ].
+    step(rows, i) = {
+        atom = q::atoms[i].
+        accepts(env, t, v) = if(variable(t), get(env, t)::tag == "None" | lookup(env, t) == v, t == v).
+        [
+            extend(env, atom, f) for env in rows for f in unique if atom[1] == f[1] & accepts(env, atom[0], f[0])
+                & accepts(env, atom[2], f[2]) & (atom[0] != atom[2] | f[0] == f[2])
+        ]
+    }.
+    iterate([emptyMap()], count(q::atoms), step)
+}.
+
+pub binding(keys, values) = {
+    add(env, i) = put(env, keys[i], values[i]).
+    iterate(emptyMap(), count(keys), add)
+}.

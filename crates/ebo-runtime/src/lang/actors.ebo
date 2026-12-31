@@ -1,9 +1,9 @@
 # `ebo app actors`: a mailbox for each key. Messages to one key run in order,
 # and the replies keep the order of the input.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ get, groupByKey, put, sortOrder } = std::collections.
+{ matchesRegex } = std::text.
+{ jsonKind, null, parseJson, toJson } = std::json.
 
 { fail, ask, finish, finished, follow, usage, natural, has, toMap, fromMap } = src::steps.
 

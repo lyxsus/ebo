@@ -6,6 +6,9 @@ use ebo_modules::{KindOfBinding, Program, Source};
 use ebo_syntax::Node;
 use std::{collections::BTreeMap, rc::Rc};
 
+#[path = "scoped.rs"]
+pub(super) mod scoped;
+
 type Result<T> = std::result::Result<T, String>;
 pub(super) const ITEMS: usize = 16_384;
 pub(super) const TRANSFER_BYTES: usize = 1_048_576;

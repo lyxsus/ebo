@@ -1,0 +1,3 @@
+s0 = sgd(p, rate: 0.035, decay: 0.02, momentum: 0.7, data: [X, labels]).
+
+update(s, i) = sgd(s, gradient(loss, s::params)).

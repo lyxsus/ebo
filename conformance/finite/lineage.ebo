@@ -1,0 +1,197 @@
+# The union graph is joined once. Keep every type derivation, including
+# repeated assertions and longer paths.
+...std::prelude.
+...std::collections.
+...std::math.
+...std::text.
+...std::json.
+...std::nn::{arange}.
+p = src::"polynomial.ebo".
+m = src::"membership.ebo".
+j = src::"joins.ebo".
+d = src::"domains.ebo".
+
+support(facts) = {
+    insert(table, key, value) = {
+        old = get(table, key).
+        put(table, key, if(old::tag == "Some", p::either(old::value, value), value))
+    }.
+    direct(table, i) = insert(table, toJson(facts[i]), [p::term([i], 1)]).
+    initial = iterate(emptyMap(), count(facts), direct).
+    rows(table) = [(fact: parseJson(e::key), poly: e::value) for e in entries(table)].
+    edges = [x for x in rows(initial) if x::fact[1] == j::subclass].
+    expand(table, k) = {
+        derived = [
+            (
+                key: toJson([t::fact[0], j::typeIri, e::fact[2]]),
+                value: p::both(t::poly, e::poly)
+            ) for t in rows(table) for e in edges if t::fact[1] == j::typeIri & t::fact[2] == e::fact[0]
+        ].
+        add(acc, i) = insert(acc, derived[i]::key, derived[i]::value).
+        iterate(table, count(derived), add)
+    }.
+    iterate(initial, count(edges), expand)
+}.
+
+pub derive(facts, q) = {
+    table = support(facts).
+    rows = j::witnesses(q, [parseJson(e::key) for e in entries(table)]).
+    proof(row) = p::allOf([get(table, toJson(j::applyTerms(a, row)))::value for a in q::atoms]).
+    groups = groupByKey(
+        [
+            (key: toJson(j::applyTerms(q::outputs, r)), proof: proof(r)) for r in rows
+        ],
+        "key"
+    ).
+    pack(g) = {
+        ps = [r::proof for r in g::items].
+        (key: g::key, witnesses: ps, projected: p::anyOf(ps))
+    }.
+    require(
+        q::promises == [],
+        [pack(g) for g in groups],
+        message: "output obligations are a separate observation"
+    )
+}.
+
+pub bo(rows) = first(
+    [
+        r for r in rows if parseJson(r::key) == [format(j::base, "bo"), format(j::base, "b1")]
+    ]
+).
+
+pub checkWorld(facts, q, rows, world) = {
+    source = [facts[i] for i in world].
+    closure = m::forward(m::context(source, true, "recompute")).
+    expanded = concat(source, [parseJson(e::key) for e in entries(closure)]).
+    keys = [
+        toJson(j::applyTerms(q::outputs, row)) for row in j::witnesses(q, expanded)
+    ].
+    count(uniqueKeys(keys)) == count([r for r in rows if p::evaluate(r::projected, world) == 1]) & count(
+        [
+            r for r in rows if (r::key in keys) != (p::evaluate(r::projected, world) == 1)
+                | sum([p::evaluate(poly, world) for poly in r::witnesses]) != count(
+                    [
+                        key for key in keys if key == r::key
+                    ]
+                )
+        ]
+    ) == 0
+}.
+
+pub test_duplicate_origins_alternative_paths_and_cycle() = {
+    t = j::typeIri.
+    s = j::subclass.
+    facts = [
+        ["bo", t, "f"],
+        ["bo", t, "f"],
+        ["f", s, "r"],
+        ["r", s, "f"],
+        ["bo", t, "r"],
+        ["f", s, "c"],
+        ["c", s, "r"]
+    ].
+    q = j::query(["?x"], [["?x", t, "r"]]).
+    rows = derive(facts, q).
+    p::relevant(rows[0]::projected) == [0, 1, 2, 4, 5, 6] & count(
+        [
+            w for w in d::subsets(arange(7)) if !checkWorld(facts, q, rows, w)
+        ]
+    ) == 0
+}.
+
+# Interpolation and a separate exact row reduction for all edits on three
+# facts. The rank check uses values alone, independent of the monomials.
+bits = [0, 1, 2].
+worlds = d::subsets(bits).
+
+interpolate(table) = {
+    add(poly, i) = {
+        c = table[i] - p::evaluate(poly, worlds[i]).
+        if(c == 0, poly, concat(poly, [p::term(worlds[i], c)]))
+    }.
+    iterate([], 8, add)
+}.
+
+linear = src::"exact.ebo".
+
+edits(actions) = {
+    index(w, e) = sum([2 ^ i for i in bits if e[i] == 1 | (e[i] == 2 & i in w)]).
+    [[index(w, e) for w in worlds] for e in d::words(actions, 3)]
+}.
+
+removeEdits = edits([2, 0]).
+addEdits = edits([2, 1]).
+allEdits = edits([2, 0, 1]).
+
+pub observations() = {
+    check(table) = {
+        poly = interpolate(table).
+        absent = p::complement(poly).
+        explicit(ed) = count(
+            linear::basis(
+                concat(
+                    [[1, 1, 1, 1, 1, 1, 1, 1]],
+                    [[table[i] for i in row] for row in ed]
+                )
+            )
+        ) - 1.
+        dims = p::dimensions([poly]).
+        require(
+            dims == (
+                remove: explicit(removeEdits),
+                add: explicit(addEdits),
+                mutable: explicit(allEdits)
+            ) & [p::evaluate(absent, [i for i in bits if !(i in w)]) for w in worlds] == table,
+            dims,
+            message: "symbolic dimensions must agree with explicit edit ranks"
+        )
+    }.
+    [check(table) for table in d::words([0, 1], 8)]
+}.
+
+pub test_all_boolean_observations() = count(observations()) == 256.
+
+pub rejectExpansion(rows) = p::complement(p::allOf([r::projected for r in rows])).
+
+pub dimensions(rows) = {
+    row = bo(rows).
+    witnesses = [w for r in rows for w in r::witnesses].
+    projected = [r::projected for r in rows].
+    sets = p::distinct([t::bits for poly in projected for t in poly]).
+    relevant = uniqueKeys([i for s in sets for i in s]).
+    joint = [t::bits for t in p::allOf(projected)].
+    (
+        boWitnesses: p::dimensions(row::witnesses),
+        boRow: p::dimensions([row::projected]),
+        witnesses: p::dimensions(witnesses),
+        rows: p::dimensions(projected),
+        enumerated: count(p::distinct([sub for s in sets for sub in d::subsets(s)])),
+        relevant: count(relevant),
+        joint: relevant in joint,
+        size: p::downset(joint) - 1
+    )
+}.
+
+pub review(facts, q) = {
+    rows = derive(facts, q).
+    indexes = arange(count(facts)).
+    pairs = [[i, k] for i in indexes for k in indexes if i < k].
+    changes = concat(
+        [[]],
+        [[i] for i in indexes],
+        pairs,
+        [concat(pair, [k]) for pair in pairs for k in indexes if pair[1] < k]
+    ).
+    verifies(edit) = checkWorld(facts, q, rows, [i for i in indexes if !(i in edit)]).
+    count(facts) == 33 & count(changes) == 6018 & dimensions(rows) == (
+        boWitnesses: (remove: 2, add: 111, mutable: 111),
+        boRow: (remove: 3, add: 159, mutable: 255),
+        witnesses: (remove: 9, add: 326, mutable: 326),
+        rows: (remove: 11, add: 408, mutable: 541),
+        enumerated: 542,
+        relevant: 27,
+        joint: true,
+        size: 134217727
+    ) & count([edit for edit in changes if !verifies(edit)]) == 0
+}.

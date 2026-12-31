@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, rc::Rc};
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
-        "executeCode" | "parseProgram" => (1, &[]),
+        "executeCode" | "parseProgram" | "invokeScoped" => (1, &[]),
         "reviseProgram" => (2, &[]),
         "invokeGraph" => (4, &[]),
         "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
@@ -158,6 +158,7 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("parseProgram", [Value::String(text)]) => {
             Value::ResourceSyntax(Rc::new(crate::syntax_graph::ResourceSyntax::program(text)?))
         }
+        ("invokeScoped", [Value::Record(request)]) => super::invoke_scoped(request)?,
         ("reviseProgram", [Value::Graph(graph), Value::List(edits)]) => {
             Value::Graph(Rc::new(super::graph_program::revise(graph, edits)?))
         }

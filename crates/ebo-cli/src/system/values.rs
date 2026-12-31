@@ -7,32 +7,7 @@ pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-pub fn text(value: impl Into<String>) -> Value {
-    Value::String(value.into().into())
-}
-
-pub fn list(items: impl Iterator<Item = Value>) -> Value {
-    Value::List(items.collect::<Vec<_>>().into())
-}
-
-pub fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
-    Value::Record(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
-pub fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value> {
-    match value {
-        Value::Record(fields) => fields.get(name),
-        _ => None,
-    }
-    .ok_or_else(|| format!("missing {name}"))
-}
-
-pub fn word(value: &Value) -> Result<&str> {
-    match value {
-        Value::String(text) => Ok(text.as_str()),
-        _ => Err("expected a text".into()),
-    }
-}
+pub use ebo_runtime::program::host_values::{field, list, record, text, word};
 
 pub fn size(value: &Value) -> Result<usize> {
     match value {

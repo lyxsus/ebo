@@ -1,0 +1,191 @@
+# Synchronous propagation, projection and exclusion outcomes for CLI tests.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+
+vertices = [0, 1, 2].
+links = [[i, j] for i in vertices for j in vertices if i != j].
+graphs = d::subsets(links).
+locals = d::words(["", "urn:test:X", "urn:test:Y"], 3).
+
+propagate(edges, initial) = {
+    step(xs, round) = [
+        uniqueKeys(
+            concat(xs[i], [s for edge in edges for s in xs[edge[1]] if edge[0] == i])
+        ) for i in vertices
+    ].
+    result = iterate(initial, 2, step).
+    require(step(result, 2) == result, result, message: "propagation did not stabilize")
+}.
+
+network(edges) = {
+    adjacent(i, j) = [i, j] in edges.
+    reaches(i, j) = i == j | adjacent(i, j) | count([k for k in vertices if adjacent(i, k) & adjacent(k, j)]) > 0.
+    closure = [[j for j in vertices if reaches(i, j)] for i in vertices].
+    exports(row) = {
+        initial = [if(x == "", [], [x]) for x in row].
+        actual = propagate(edges, initial).
+        expected = [uniqueKeys([row[j] for j in group if row[j] != ""]) for group in closure].
+        require(actual == expected, actual, message: "propagation differs from reachability")
+    }.
+    (
+        all: [exports(row) for row in locals],
+        cyclic: count([group for group in closure if count(group) != 3]) == 0
+    )
+}.
+
+pub test_namespace_graphs() = {
+    networks = [network(edges) for edges in graphs].
+    counts(ns) = [
+        count([row for n in ns for row in n::all if count(row[0]) == i]) for i in vertices
+    ].
+    count(networks) == 64 & count(locals) == 27 & counts(networks) == [224, 1024, 480] & counts(
+        [
+            n for n in networks if n::cyclic
+        ]
+    ) == [18, 252, 216]
+}.
+
+pub namespaces() = {
+    moduleText(edges, i) = join(
+        concat(
+            [
+                format(
+                    "m",
+                    edge[1],
+                    " = import(\"./m",
+                    edge[1],
+                    ".ebo\"). reexport(m",
+                    edge[1],
+                    ")."
+                ) for edge in edges if edge[0] == i
+            ],
+            [
+                format("x", k, " = <", locals[k][i], ">.") for k in arange(count(locals)) if locals[k][i] != ""
+            ]
+        ),
+        "\n"
+    ).
+    [
+        (
+            sources: [moduleText(edges, i) for i in vertices],
+            expected: network(edges)::all
+        ) for edges in graphs
+    ]
+}.
+
+atoms = ["author bo", "topic graphs", "topic logic"].
+
+witnessCase(bits, i) = {
+    facts = join(
+        [
+            format("w", j, " ", atoms[k], ".") for j in vertices for k in vertices if 3 * j + k in bits
+        ],
+        " "
+    ).
+    works(topic) = [format("urn:t:w", j) for j in vertices if 3 * j in bits & 3 * j + topic in bits].
+    a = works(1).
+    b = works(2).
+    together = [[x, x] for x in a if x in b].
+    separate = [[x, y] for x in a for y in b].
+    query(name) = format(name, i, " = match(g", i, ", ", name, "). why(", name, i, ", r: bo).").
+    (
+        source: join(
+            [
+                format("g", i, " = snapshot(graph { ", facts, " })."),
+                query("same"),
+                query("separate")
+            ],
+            "\n"
+        ),
+        cases: [
+            (name: format("same", i), rows: together),
+            (name: format("separate", i), rows: separate)
+        ]
+    )
+}.
+
+pub witnesses() = {
+    graphs = d::subsets(arange(9)).
+    rows = [witnessCase(graphs[i], i) for i in arange(count(graphs))].
+    prelude =
+        ":: = <urn:t:>. lib = import(\"./lib.ebo\"). a = lib::onTopic(graphs). b = lib::onTopic(logic). same = project(a & b, ?r). separate = project(a, ?r) & project(b, ?r).".
+    batch(i) = {
+        selected = [rows[32 * i + j] for j in arange(32)].
+        (
+            source: join(concat([prelude], [r::source for r in selected]), "\n"),
+            expected: [c for r in selected for c in r::cases]
+        )
+    }.
+    counts = [
+        count([r for r in rows if count([c for c in r::cases if c::rows != []]) == k]) for k in vertices
+    ].
+    require(
+        counts == [307, 36, 169],
+        [batch(i) for i in arange(16)],
+        message: "wrong projection counts"
+    )
+}.
+
+facts = [
+    "q optedIn bo.",
+    "bo: Researcher.",
+    "a1 author bo.",
+    "a2 author bo.",
+    "q author ada.",
+    "ada employer lab.",
+    "bo employer lab.",
+    "q author bo."
+].
+sets = d::subsets(arange(count(facts))).
+
+outcome(flags, closed) = if {
+    !(0 in flags & 1 in flags) => "missing_positive_evidence";
+    count([i for i in [2, 3, 7] if i in flags]) < 2 => "insufficient_count";
+    7 in flags | (4 in flags & 5 in flags & 6 in flags) => "excluded";
+    count(closed) != 2 => "incomplete";
+    else => "present"
+}.
+
+pub shortlist(raw) = {
+    policy = split(split(raw, "colleague(p) =")[1], "rows = match")[0].
+    header = "...std::rdf::prelude. :: = <https://example.org/review/>. lib = src::\"./library.ebo\".\ncolleague(p) =".
+    batch(closed) = {
+        line(i) = {
+            body = join([facts[j] for j in sets[i]], " ").
+            format(
+                "ctx",
+                i,
+                " = snapshot(graph { q topic t. a1 topic t. a2 topic t. ",
+                body,
+                " }, complete: [",
+                join(closed, ", "),
+                "]).\nr",
+                i,
+                " = match(ctx",
+                i,
+                ", eligible(::q, 2)). whyNot(r",
+                i,
+                ",r: ::bo)."
+            )
+        }.
+        (
+            source: concat(header, policy, join([line(i) for i in arange(count(sets))], "\n")),
+            expected: [outcome(flags, closed) for flags in sets]
+        )
+    }.
+    rows = [batch(closed) for closed in d::subsets(["::author", "::employer"])].
+    reasons = [
+        "missing_positive_evidence",
+        "insufficient_count",
+        "excluded",
+        "incomplete",
+        "present"
+    ].
+    counts = [
+        count([actual for r in rows for actual in r::expected if actual == reason]) for reason in reasons
+    ].
+    require(counts == [768, 128, 100, 21, 7], rows, message: "wrong shortlist counts")
+}.

@@ -112,5 +112,5 @@ limits bound replay and bank size. Larger profiles require explicit changes.
 ```sh
 cargo test --locked -p ebo-skill
 cargo test --locked -p ebo-cli --test skill
-uv run --locked python -m conformance.compare_skill target/debug/ebo target/debug/ebo-skill-verify
+sh conformance/process/skill.sh target/debug/ebo target/debug/ebo-skill-verify
 ```

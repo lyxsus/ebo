@@ -188,7 +188,10 @@ fn rejected_obligations_report_the_call_site_and_never_print_partial_results() {
     ] {
         let file = put(dir, "bad.ebo", &format!("ok=1.\nproblem={expr}."));
         let err = failure(invoke(dir, &file, &["run", "--json"]), code);
-        assert!(err.contains("bad.ebo:2:"), "{err}");
+        let diagnostic: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(diagnostic["code"], code);
+        assert_eq!(diagnostic["line"], 2);
+        assert!(std::path::Path::new(diagnostic["file"].as_str().unwrap()).ends_with("bad.ebo"));
     }
 }
 

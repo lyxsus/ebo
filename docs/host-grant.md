@@ -20,8 +20,8 @@ The signed bytes are compact UTF-8 JSON in the fixed order below. Byte arrays ar
 
 ## Owner handoff
 
-- [E694](../../ebobo/research/g34/e694-receipt-order/README.md) uses the independently map-bound selection. Pin the original ordered witness and its inverse checks with the artifacts in the action. Require source verification in addition to grant verification. A packet shared by two valid permutations cannot select the authorized one.
-- [RCA](../../ebobo/research/rca/game-checkers-interface-v1/SOURCE-HANDOFF.md) retains the G2 refusal. Fixture integrity, source role, dispatch and training are separate. Do not reinterpret a fixture signature as a grant. The source owner must independently authorize the exact plan and the controller must verify the live owner, private sink, action menu, reset, spending and stop conditions.
+- E694 uses the independently map-bound selection. Pin the original ordered witness and its inverse checks with the artifacts in the action. Require source verification in addition to grant verification. A packet shared by two valid permutations cannot select the authorized one.
+- RCA retains the G2 refusal. Fixture integrity, source role, dispatch and training are separate. Do not reinterpret a fixture signature as a grant. The source owner must independently authorize the exact plan and the controller must verify the live owner, private sink, action menu, reset, spending and stop conditions.
 - [Ebonest](../../ebonest/notes/graph-query-qualification.md) binds the exact endpoint, dataset, request, transport and response policy in its own approved schema. Check each required authority before traffic. Missing permission remains a hard refusal even under SILENT. Response completeness, revision and cancellation are separate checks.
 
 The synthetic consumer uses a fixed test-only Ed25519 public key and a local atomic flag. It checks a separately encoded Python vector with Rust ring 0.17.14. This demonstrates host integration in one process. Durable replay protection, external issuer identity, key lifecycle, real source custody and application adoption remain unverified.

@@ -40,3 +40,9 @@ pub range(start, count) = {
     step(a, i) = concat(a, [start + i]).
     iterate([], count, step)
 }.
+
+# Preserve explicit null, false and zero. Only absence selects the fallback.
+pub lookup(record, key, fallback) = {
+    found = std::collections::get(record, key).
+    if(found::tag == "Some", found::value, fallback)
+}.

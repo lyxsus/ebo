@@ -1,0 +1,4 @@
+{"decode_tps":11.284692915815945,"device":"cpu","format":"bfloat16","ids":[12095,13,576,6722,315],"mlx":null,"model":"qwen3","rep":0,"wall_s":16.820783875}
+{"decode_tps":9.235591260843934,"device":"metal","format":"bfloat16","ids":[12095,13,576,6722,315],"mlx":null,"model":"qwen3","rep":0,"wall_s":14.844454666}
+{"decode_tps":36.86141899764918,"device":"mlx","format":"bfloat16","ids":[12095,13,576,6722,315],"mlx":{"cache_bytes":25507300,"loaded_bytes":4063727616,"peak_bytes":4087091072},"model":"qwen3","rep":0,"wall_s":2.357595917}
+{"decode_tps":41.88874640082728,"device":"standalone","format":"bfloat16","ids":[12095,13,576,6722,315],"mlx":{"cache_bytes":32030968,"loaded_bytes":4063727616,"peak_bytes":4091621480},"model":"qwen3","rep":0,"wall_s":1.930777125}

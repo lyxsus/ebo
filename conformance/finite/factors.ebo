@@ -1,0 +1,162 @@
+# Recognize a two-leaf star from occurrences, then factor each center's
+# witnesses as a Cartesian product of two independently filtered domains.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+j = src::"joins.ebo".
+m = src::"membership.ebo".
+
+ports(atom) = uniqueKeys([v for v in atom if j::variable(v)]).
+
+center(q) = {
+    pairs = [ports(a) for a in q::atoms if count(ports(a)) == 2].
+    connects(v) = count([p for p in pairs if !(v in p)]) == 0 & uniqueKeys(
+        [
+            t for p in pairs for t in p
+        ]
+    ) == q::variables.
+    choices = [v for v in q::outputs if connects(v)].
+    if(
+        count(q::outputs) == 2 & count(q::variables) == 3 & q::promises == [] & count(choices) == 1 & count(
+            [
+                a for a in q::atoms if ports(a) == [] | (a[1] == j::typeIri & j::variable(a[2]))
+            ]
+        ) == 0,
+        choices[0],
+        null()
+    )
+}.
+
+intersection(sets) = [x for x in sets[0] if count([s for s in sets if !(x in s)]) == 0].
+
+unary(ctx, a) = {
+    v = ports(a)[0].
+    if(
+        a[1] == j::typeIri,
+        {
+            plan = m::target(ctx, a[2]).
+            require(
+                m::covers(ctx, a[2], plan),
+                [item::key for item in entries(plan::members)],
+                message: "uncertified membership"
+            )
+        },
+        uniqueKeys(
+            [
+                if(a[0] == v, f[0], f[2]) for f in ctx::facts if f[1] == a[1] & (a[0] == v | f[0] == a[0]) & (
+                    a[2] == v | f[2] == a[2]
+                ) & (a[0] != a[2] | f[0] == f[2])
+            ]
+        )
+    )
+}.
+
+factor(ctx, q) = {
+    pivot = center(q).
+    require(
+        !isNull(pivot),
+        {
+            visible = first([v for v in q::outputs if v != pivot]).
+            hidden = first([v for v in q::variables if !(v in q::outputs)]).
+            filters = [
+                (v: ports(a)[0], domain: unary(ctx, a)) for a in q::atoms if count(ports(a)) == 1
+            ].
+            domains(v) = [f::domain for f in filters if f::v == v].
+            index(a) = {
+                c = if(a[0] == pivot, 0, 2).
+                rows = [(k: f[c], v: f[2 - c]) for f in ctx::facts if f[1] == a[1]].
+                (leaf: a[2 - c], centers: uniqueKeys([r::k for r in rows]), rows: rows)
+            }.
+            buckets = [index(a) for a in q::atoms if count(ports(a)) == 2].
+            centers = intersection(concat([b::centers for b in buckets], domains(pivot))).
+            values(v, k) = intersection(
+                concat(
+                    [
+                        uniqueKeys([r::v for r in b::rows if r::k == k]) for b in buckets if b::leaf == v
+                    ],
+                    domains(v)
+                )
+            ).
+            group(k) = {
+                keys = [
+                    if(q::outputs[0] == pivot, [k, x], [x, k]) for x in values(visible, k)
+                ].
+                (keys: keys, support: values(hidden, k))
+            }.
+            groups = [group(k) for k in centers].
+            [g for g in groups if g::support != [] & g::keys != []]
+        },
+        message: "use general joins"
+    )
+}.
+
+flatten(ctx, q) = uniqueKeys(
+    [
+        toJson(concat(key, [x])) for g in factor(ctx, q) for key in g::keys for x in g::support
+    ]
+).
+
+oracle(ctx, q) = {
+    inferred = if(ctx::infer, [parseJson(e::key) for e in entries(m::forward(ctx))], []).
+    order = concat(q::outputs, [v for v in q::variables if !(v in q::outputs)]).
+    uniqueKeys(
+        [
+            toJson(j::applyTerms(order, row)) for row in j::witnesses(q, concat(ctx::facts, inferred))
+        ]
+    )
+}.
+
+star = j::query(["?p", "?x"], [["?x", "a", "?p"], ["?p", "b", "?y"]]).
+
+cross(q) = j::query(q::outputs, concat(q::atoms, [["?r", "urn:interestedIn", "?t"]])).
+
+pub rejectCross(q) = factor(m::context([], false, "cross"), cross(q)).
+
+pub stars() = {
+    names = ["one", "two"].
+    rows = [[a, p, b] for a in names for p in ["a", "b"] for b in names].
+    inspect(facts) = {
+        ctx = m::context(facts, false, "star").
+        result = flatten(ctx, star).
+        require(
+            result == oracle(ctx, star),
+            result,
+            message: "star must match an unfactored join"
+        )
+    }.
+    [inspect(facts) for facts in d::subsets(rows)]
+}.
+
+pub test_every_two_by_two_star() = count(stars()) == 256.
+
+pub test_shared_support() = {
+    n = 1024.
+    q = j::query(["?x", "?p"], star::atoms).
+    facts = concat(
+        [[format(i), "a", "paper"] for i in arange(n)],
+        [["paper", "b", format(i)] for i in arange(n)]
+    ).
+    groups = factor(m::context(facts, false, "large"), q).
+    count(groups) == 1 & count(groups[0]::keys) == n & count(groups[0]::support) == n
+        & count(groups[0]::keys) * count(groups[0]::support) == n * n
+}.
+
+pub review(facts, q) = {
+    ctx = m::context(facts, true, "review").
+    expected = oracle(ctx, q).
+    orders = d::orders(q::atoms, count(q::atoms)).
+    without(i, infer) = m::context([facts[k] for k in arange(count(facts)) if k != i], infer, i).
+    checked(other) = flatten(other, q) == oracle(other, q).
+    center(q) == "?w" & count(orders) == 120 & isNull(center(cross(q))) & count(
+        [
+            a for a in orders if flatten(ctx, j::query(q::outputs, a)) != expected
+        ]
+    ) == 0 & count(
+        [
+            i for infer in [false, true] for i in arange(count(facts)) if !checked(without(i, infer))
+        ]
+    ) == 0
+}.

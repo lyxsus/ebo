@@ -1,9 +1,9 @@
 # `ebo app stream`: a job for each line of the input, done by a team of workers
 # in turns. A job is a program that asks for outside values.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put } = std::collections.
+{ join, matchesRegex, replaceRegex } = std::text.
+{ isNull, jsonKind, null, parseJson, toJson } = std::json.
 { fail, try, ask, finish, usage, follow, natural, isNatural } = src::steps.
 { has, isObject, isText, part, same, fromMap } = src::steps.
 

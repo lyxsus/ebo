@@ -3,7 +3,7 @@
 The [GPT-2](../examples/transformers/gpt2.ebo) and
 [Qwen3](../examples/transformers/qwen3.ebo) programs define the forward pass
 from token IDs to vocabulary logits. Run either program directly through
-the native Rust CLI. Python is optional for independent comparisons.
+the native Rust CLI. The optional MLX backend uses the native C++ API.
 
 ## A decoder in one Ebo file
 
@@ -163,11 +163,88 @@ compute the derivatives, then seven more for the new scores. The prefix
 remains fixed. Changing the prompt or any earlier layer needs a fresh
 preparation.
 
+### Automatic backend selection on Apple Silicon
+
+On Apple Silicon, Cargo builds MLX support into `ebo` when it finds MLX
+and nlohmann/json headers and the MLX library. The build uses a C++20
+compiler. With Homebrew install `mlx` and `nlohmann-json`. Set `MLX_PREFIX`
+for a prefix outside `/opt/homebrew`. Set `EBO_MLX=1` at build time to
+require those dependencies or `EBO_MLX=0` to omit MLX. At runtime only
+the CLI and the installed MLX library are needed for MLX inference.
+
+```sh
+cargo build --release --locked -p ebo-cli --bin ebo
+target/release/ebo model generate examples/transformers/qwen3-cached.ebo "$QWEN" '[785,6722,315,9625,374]' --steps 5
+target/release/ebo model generate examples/transformers/qwen3-cached-4bit.ebo "$QWEN4" '[785,6722,315,9625,374]' --steps 5
+target/release/ebo chat "$QWEN4" --stats
+```
+
+Both commands default to `--device auto`. After linking the decoder, Ebo
+tries its in-process MLX backend for compatible programs. It checks the
+weakly linked MLX library, GPU access, memory budget and checkpoint.
+If MLX is unavailable, Ebo tries native Metal and then CPU. Explicit
+`--device mlx`, `--device metal` and `--device cpu` are strict. Once the
+first pass starts, execution errors stop the command. The generation JSON
+reports `requestedDevice`, `device` and `fallback`. Chat prints fallback
+reasons to stderr and includes the active device in `--stats`.
+
+Automatic MLX selection estimates checkpoint file bytes, two copies of
+the FP32 KV cache for the requested context, prompt workspace and 512 MiB
+of headroom. It uses the smaller of 40% of physical memory and the MLX
+memory limit, and skips MLX on a critical macOS pressure signal when
+available. Set `EBO_MLX_MAX_MIB` to lower this budget for auto selection.
+This heuristic cannot guarantee physical residency. Explicit MLX bypasses
+the heuristic. BF16 rounding can change predictions between devices.
+
+Use your own local program in place of either example. The [Rust translator](../crates/ebo-cli/src/system/model/mlx/lower.rs)
+starts at the linked `logits` definition. It inlines first-order calls,
+shares arguments and global bindings, resolves numeric config and static
+weight keys, and expands `iterate` with a static count and local step
+function. Ebo passes the graph once to the [C++ bridge](../crates/ebo-cli/mlx/bridge.cpp).
+The [Rust session](../crates/ebo-cli/src/system/model/mlx/native.rs) calls
+MLX through a C ABI with direct buffers for token IDs and logits.
+It keeps weights and attention history resident, rewinding the cache to the
+shared prefix on chat turns. It returns a greedy ID or the final logit row
+for Ebo's seeded sampler.
+Ebo manages prompts, tokenization, chunks and stopping. Use `--logits` to
+export prompt rows, including chunked prefill.
+
+Supported expressions include scalar arithmetic, shape lists, indexing,
+matrix products, addmm, gather with tokens or arange, transpose, reshape,
+chunk, concatLast, repeatAxis, meanLast, layerNorm, activations, softmax,
+causalMask and cachedAttention. Auto detects cachedAttention in lowered
+graphs. Use `--kv-cache` for explicit MLX with cached attention and for
+`--prefill-chunk`. Each cache layer needs a distinct integer key.
+The output must be a Float32 matrix with one row per input token and one
+column per vocabulary entry. The compiler limits expansion to 4,096
+iterations per loop, 100,000 expression visits and depth 128.
+
+Dense BF16 checkpoint matrices stay BF16. For a projection with a BF16
+right operand the backend rounds the input to BF16, multiplies and widens
+the result to FP32. Norm vectors, gathered rows and decoder logits use
+FP32. The CLI precision field describes the output. Native Ebo can use
+FP32 arithmetic with the same BF16 weights, so results can differ.
+
+For affine 4-bit checkpoints, the [packed decoder](../examples/transformers/qwen3-cached-4bit.ebo)
+binds UInt32 codes, scales and offsets with `quantizedWeight` and
+`groupSize: 64`. Each group uses eight UInt32 words. The MLX backend
+executes `linear` with quantized_matmul. A packed `gather` selects the
+requested rows before dequantizing. Tied output heads share all three
+embedding arrays when the checkpoint omits the head. Use the same program
+on CPU and Metal. The more general affine policy program uses nested
+blocks outside the MLX translator's subset.
+
+Auto uses native CPU or Metal for unsupported language constructs,
+constraints, traces, planning and disabling fusion.
+Cache growth concatenates keys and values.
+
+See the [comparison protocol](../conformance/decoder-benchmark.md#mlx-generation-comparison) and [measured results](mlx-generation.md).
+
 ### Metal matrix products
 
 On macOS put `--device metal` after `--steps N`. Matrix products and projections
 run on Metal, with CPU softmax, normalization and token handling. Device or
-dispatch failure stops generation. The default for `model generate` and `chat` is Auto: try Metal before loading and use the CPU if unavailable, recording the fallback. `--device cpu` skips the probe and `--device metal` refuses if unavailable.
+dispatch failure stops generation. `--device cpu` skips the GPU probe.
 
 FP32 and BF16 checkpoint matrices stay in the private file mapping, and Metal
 reads them there. No weight is copied after the snapshot, and the mapping adds
@@ -204,9 +281,11 @@ The checkpoint supplies its chat template, stop tokens and sampling defaults.
 `--temperature 0` selects greedy replies and `--seed` makes sampled ones
 repeatable. Qwen3 checkpoints, dense or in MLX four-bit form, use the bundled
 [dense](../examples/transformers/qwen3-cached.ebo) or
-[affine](../examples/transformers/qwen3-affine.ebo) program. For another
+[affine](../examples/transformers/qwen3-affine.ebo) program. MLX uses the
+[first-order packed decoder](../examples/transformers/qwen3-cached-4bit.ebo)
+for bundled four-bit chat. For another
 architecture pass `--program FILE` with a cached decoder that binds `hidden`
-and `logits`. Metal is the default device on macOS.
+and `logits`.
 
 One KV cache spans the conversation. When the template rewrites an earlier
 turn, as Qwen3 does by dropping its reasoning, the host keeps the shared token
@@ -328,30 +407,22 @@ adds its terms from left to right, without fused multiply-add, so the bits do
 not depend on the vector width or thread count. Set `RAYON_NUM_THREADS` to
 use fewer threads.
 
-## Python reference runner
+## Local reference checkpoints
 
-The [Python tensor runner](../tensor_run.py) parses the same model source
-with Ebo's Python grammar and executes it using PyTorch CPU operators.
-
-From the Ebo checkout with Python 3.12 and uv, set GPT and QWEN to local
-snapshot directories. Each needs config.json, tokenizer.json and either
-model.safetensors or model.safetensors.index.json and its shards.
+Use local snapshot directories for pretrained comparisons. Each needs
+config.json, tokenizer.json and either model.safetensors or
+model.safetensors.index.json and its shards. The CLI runs the forward
+pass directly. Only the optional eager comparison uses Transformers.
 
 ```sh
 hub="${HF_HUB_CACHE:-$HOME/.cache/huggingface/hub}"
 GPT="$hub/models--gpt2/snapshots/607a30d783dfa663caf39e06633721c8d4cfcd7e"
 QWEN="$hub/models--Qwen--Qwen3-1.7B/snapshots/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
-uv run --locked --group inference python tensor_run.py examples/transformers/gpt2.ebo "$GPT" "The capital of France is" --steps 3
-uv run --locked --group inference python tensor_run.py examples/transformers/qwen3.ebo "$QWEN" "The capital of France is" --steps 2
 ```
 
 The host tokenizes raw text without a chat template, greedily selects
 the last position's top token and stops on EOS or the step limit.
-It recomputes the whole prefix each step. Use short prompts. Attention
-storage grows quadratically, and logits cover every position. There is no
-batching, padding, KV cache, training, quantization or GPU dispatch.
-The runner reads local files and converts requested tensors to FP32.
-Only use trusted programs and checkpoints. There is no resource sandbox.
+Only use trusted programs and checkpoints.
 
 ## Change the architecture
 
@@ -363,19 +434,18 @@ zero-based indices up to n exclusive. The program chooses the layer count,
 functions, parameter sharing, projections, normalizations, residual paths,
 head layout, attention equations, positions and output head. The runner
 implements dense matrix multiplication with `@` and elementwise arithmetic
-with broadcasting. See OPS in tensor_run.py for the primitive operations.
+with broadcasting.
 
 To remove attention's contribution, copy a program and replace
 `finish(x + mix(` with `finish(x + 0 * mix(`. Run the copy with the same
 prompt and weights. The test below checks that this edit changes logits.
-For intermediate values use `Program.run(ids, weights, weights.config, select="stack")`
-within a Checkpoint context.
+Use [native traces](#inspect-native-hidden-states) to inspect intermediate states.
 
 The examples target the two layouts above. GPT-2 expects unprefixed keys
 and tied output embeddings. Qwen3 expects a stored lm_head.weight, unscaled
 RoPE with top-level rope_theta, bias-free projections and full attention.
 Check the configuration before adapting another checkpoint. The host does
-not infer architectural variants or enforce their context limits.
+not infer architectural variants.
 
 ## Reproduce the comparisons
 
@@ -385,8 +455,8 @@ prompt logit, each position's top ID and the greedy continuation.
 
 ```sh
 cargo test --locked -p ebo-cli --test transformer
-uv run --locked --group parity python -m conformance.compare_native_decoder target/release/ebo examples/transformers/gpt2.ebo "$GPT" --steps 3
-uv run --locked --group parity python -m conformance.compare_native_decoder target/release/ebo examples/transformers/qwen3.ebo "$QWEN" --steps 2
+uv run --locked --group parity sh conformance/process/decoder.sh target/release/ebo examples/transformers/gpt2.ebo "$GPT" --steps 3
+uv run --locked --group parity sh conformance/process/decoder.sh target/release/ebo examples/transformers/qwen3.ebo "$QWEN" --steps 2
 ```
 
 For the five-token prompt `The capital of France is` on the snapshots
@@ -398,21 +468,27 @@ GPT-2 continued with IDs `[262,3139,286]` and Qwen3 with `[12095,13]`.
 These are short CPU checks. The comparison uses absolute tolerance 0.002
 and relative tolerance 0.0001.
 
-### Python runner checks
+### Offline regression checks
 
 ```sh
-uv run --locked --group parity python -m conformance.check_transformers
-uv run --locked --group parity python verify_transformer.py examples/transformers/gpt2.ebo "$GPT"
-uv run --locked --group parity python verify_transformer.py examples/transformers/qwen3.ebo "$QWEN"
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/release/ebo transformers
 ```
 
-The first command builds two small seeded models locally, checks logits
-against eager Transformers, changes a future token and tests the attention
-edit. The other commands load the pretrained reference separately. Allow
-memory for its full FP32 weights. Each comparison checks every block input,
-the final normalized state and every vocabulary logit at every position,
-with absolute tolerance 0.0001, relative tolerance 0.00001 and exact top-1
-agreement. These tests share PyTorch kernels and check architecture wiring.
+This uses two small [seeded checkpoints](../conformance/oracle/README.md)
+and frozen eager outputs. It checks every prompt logit and hidden state,
+exact top IDs, the effect of changing a future token, the attention edit
+and refusal of a fractional reshape dimension. No pretrained weights
+or Python installation are required.
+
+For a local pretrained model, the decoder commands above run the prompt and
+three additional ID traces of lengths 1, 4 and 9. Use `--prompt-only` or
+`--ids-only` to restrict the run. The ID checks also work without a tokenizer.
+Each check covers every
+block input, the final normalized state and every vocabulary logit.
+The historical same-kernel comparison used absolute tolerance 0.0001 and
+relative tolerance 0.00001. Pass `--strict` to the decoder script to apply
+those bounds to the three ID traces. Native accumulation can exceed the
+same-kernel bounds. The table below records the historical Python runs.
 
 On the snapshots above with PyTorch 2.15.0, Transformers 5.27.0 and four
 CPU threads, sequences of lengths 1, 4 and 9 gave the following results.

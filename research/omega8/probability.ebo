@@ -1,8 +1,8 @@
 # Exact finite, nonnegative factors. Axes are semantic names and every
 # stored cell supplies one key per axis. Missing cells have zero weight.
 ...std::prelude.
-...std::collections.
-...std::math.
+{ sortOrder } = std::collections.
+{ floor } = std::math.
 
 indices(n) = sortOrder([0 for _ in std::nn::arange(n)]).
 

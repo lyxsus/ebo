@@ -1,39 +1,64 @@
-# Qwen3 with MLX affine Q4 group-64 embeddings, projections and output.
-# The CLI supplies the root bindings at the bottom. A session can instead
-# bind the exported decoder to an immutable local SafeTensors resource.
+# Generated from ebo-qwen3-affine by tools/standalone.py.
 ...std::prelude.
 ...std::nn::prelude.
+{ floor } = std::math.
+
 { format } = std::text.
 
-pub decoder(w, cfg) = {
+pub decoderWithPolicy(w, cfg, chunked) = {
     heads = cfg::("num_attention_heads").
     kvHeads = cfg::("num_key_value_heads").
     dim = cfg::("head_dim").
     eps = cfg::("rms_norm_eps").
     layers = cfg::("num_hidden_layers").
-    path(i, name) = format("model.layers.", i, ".", name).
-    param(i, name) = w::(format(path(i, name), ".weight")).
-    packed(name) = quantizedWeight(
+    pub path(i, name) = format("model.layers.", i, ".", name).
+    pub param(i, name) = w::(format(path(i, name), ".weight")).
+    pub packed(name) = quantizedWeight(
         w::(format(name, ".weight")),
         w::(format(name, ".scales")),
         offsets: w::(format(name, ".biases")),
         groupSize: 64
     ).
-    embedding = packed("model.embed_tokens").
-    dense(x, i, name) = linear(x, packed(path(i, name))).
-    norm(x, weight) = toFloat32(weight) * (x * rsqrt(meanLast(x * x) + eps)).
-    inv = 1 / (cfg::("rope_theta") ^ (toFloat32(arange(0, dim, 2)) / dim)).
-    rotate(parts) = concatLast(-parts[1], parts[0]).
+    pub embedding = packed("model.embed_tokens").
+    # Row-separable affine projections, split only along the token axis.
+    # 64 rows <= original packed-product budget for this checkpoint.
+    pub linearRows(x, w) = {
+        n = shapeOf(x)[0].
+        rows = 64.
+        if(
+            !chunked | n <= rows,
+            linear(x, w),
+            {
+                first = linear(gather(x, arange(0, rows, 1)), w).
+                append(acc, j) = concatLast(
+                    acc,
+                    transpose(
+                        linear(
+                            gather(x, arange((j + 1) * rows, min(n, (j + 2) * rows), 1)),
+                            w
+                        ),
+                        0,
+                        1
+                    )
+                ).
+                transpose(iterate(transpose(first, 0, 1), floor((n - 1) / rows), append), 0, 1)
+            }
+        )
+    }.
+    pub dense(x, i, name) = linearRows(x, packed(path(i, name))).
+    pub norm(x, weight) = toFloat32(weight) * (x * rsqrt(meanLast(x * x) + eps)).
+    pub inv = 1 / (cfg::("rope_theta") ^ (toFloat32(arange(0, dim, 2)) / dim)).
+    pub rotate(parts) = concatLast(-parts[1], parts[0]).
     expand(x) = repeatAxis(x, heads / kvHeads, 0).
     attend(q, k, v) = softmax(
         causalMask((q @ transpose(expand(k), 1, 2)) * rsqrt(toFloat32([dim])))
     ) @ expand(v).
-    mlp(x, i) = dense(
+    pub mlp(x, i) = dense(
         silu(dense(x, i, "mlp.gate_proj")) * dense(x, i, "mlp.up_proj"),
         i,
         "mlp.down_proj"
     ).
-    finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
+    pub finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
 
     # p supplies an optional final-layer query/value adapter.
     sequence(ids, start, cached) = {
@@ -104,6 +129,10 @@ pub decoder(w, cfg) = {
     }.
     pub scores(ids, table, adapter) = prepare(ids, table)::scores(adapter).
 }.
+
+pub decoder(w, cfg) = decoderWithPolicy(w, cfg, false).
+
+pub contextDecoder(w, cfg) = decoderWithPolicy(w, cfg, true).
 
 model = decoder(weights, config).
 hidden = model::prefill(tokens, position).

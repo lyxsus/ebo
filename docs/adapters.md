@@ -104,11 +104,11 @@ even if a masked logit exceeds all visible scores.
 ```sh
 cargo test --locked -p ebo-cli --test adapters
 cargo build --locked -p ebo-cli
-uv run --locked --group inference python -m conformance.compare_adapters target/debug/ebo
-uv run --locked --group inference python -m conformance.compare_causal_training target/debug/ebo
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo adapters
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- target/debug/ebo causal_training
 ```
 
-Independent PyTorch CPU programs check raw packed bytes, predictions,
+Frozen independent PyTorch CPU results check raw packed bytes, predictions,
 input and adapter gradients, merged weights, resumed and surrogate
 updates. The causal check compares the two losses, four matrices,
 gradients and AdamW moments at initialization and after each of 32 steps.

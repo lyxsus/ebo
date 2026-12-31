@@ -3,7 +3,8 @@
 ...std::text.
 ...std::json.
 { plan, accept, problems } = src::"./contract.ebo".
-{ mapping, unclear, fromJson, fromGraph, inStock } = src::"./offers.ebo".
+api = packages::openapi.
+{ mapping, unclear, fromJson, fromGraph, inStock, mappedView, shippingKg } = src::"./offers.ebo".
 { data } = src::"./stock.ebo".
 reader = src::main.
 
@@ -13,7 +14,7 @@ contract(offer) = parseJson(
         "\"get\":{\"operationId\":\"listOffers\",\"parameters\":[{\"name\":\"shop\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"maxLength\":5}},",
         "{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"type\":\"integer\",\"maximum\":100}}],\"responses\":{\"200\":{\"content\":{\"application/json\":{\"schema\":",
         "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Offer\"}}}}}}},",
-        "\"post\":{\"operationId\":\"createOffer\"}}},\"components\":{\"schemas\":{\"Offer\":",
+        "\"post\":{\"operationId\":\"createOffer\",\"parameters\":[{\"name\":\"shop\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\"}}],\"responses\":{\"204\":{\"description\":\"No content\"}}}}},\"components\":{\"schemas\":{\"Offer\":",
         offer,
         "}}}"
     )
@@ -80,11 +81,11 @@ pub test_bad_inputs() = [
 refused(price) = plan(contract(offer("", price)), "listOffers", (shop: "a1"))::reasons.
 
 pub test_unsupported_schema() = [
-    refused("\"type\":\"number\",\"multipleOf\":0.01"),
+    refused("\"type\":\"number\",\"customAssertion\":0.01"),
     refused("\"$ref\":\"https://parts.example/money.json\""),
     refused("\"$ref\":\"#/components/schemas/Money\"")
 ] == [
-    ["schema[].price: unsupported keyword multipleOf"],
+    ["schema[].price: unsupported keyword customAssertion"],
     ["schema[].price: unsupported reference https://parts.example/money.json"],
     ["schema[].price: missing reference #/components/schemas/Money"]
 ].
@@ -110,12 +111,55 @@ rows =
     "[{\"sku\":\"cable\",\"price\":0.1,\"currency\":\"EUR\",\"available\":0},{\"sku\":\"hinge\",\"price\":12345678901234567.89,\"currency\":\"USD\",\"available\":null},{\"sku\":\"kit\",\"price\":20.5,\"currency\":\"EUR\",\"available\":3}]".
 
 pub test_same_view_from_rdf() = {
-    offers = fromJson(accept(good, ready, rows)::value).
+    fixture = parseJson(replace(toJson(good), "\"maxLength\":5", "\"maxLength\":20")).
+    reply = accept(fixture, plan(fixture, "listOffers", (shop: "tbilisi", limit: 5)), rows).
+    offers = mappedView(reply)::offers.
     [
-        offers == fromGraph(data),
+        offers == fromGraph(data) & offers == fromJson("tbilisi", parseJson(rows)),
         count(inStock(offers, "EUR")),
         count(inStock(offers, "USD"))
     ] == [true, 1, 0]
 }.
 
 pub test_reader_entry() = reader::request("a1")::kind == "Read".
+
+weighted = parseJson(
+    replace(
+        toJson(good),
+        "\"sku\":{\"type\":\"string\"}",
+        "\"sku\":{\"type\":\"string\"},\"weight\":{\"type\":\"number\"}"
+    )
+).
+sample = replace(rows, "\"available\":3", "\"available\":3,\"weight\":1.5").
+
+checked(shop) = accept(weighted, plan(weighted, "listOffers", (shop: shop)), sample).
+
+pub test_source_terms_and_unknown_unit() = {
+    original = checked("a1").
+    view = mappedView(original).
+    weight = api::field(original, [2, "weight"]).
+    fields = [
+        api::field(original, [2, k]) for k in ["sku", "price", "currency", "available", "weight"]
+    ].
+    declared = [t::iri for t in original::ontology::terms].
+    count([f for f in fields if f::iri in declared]) == 5
+        & weight::declaration == "#/components/schemas/Offer/properties/weight" & weight::value == 1.5
+        & weight::unit == "Unknown" & view::observation::value[2]::weight == 1.5
+        & shippingKg(view, 2)::reasons == ["weight: unknown unit"] & count(inStock(view::offers, "EUR")) == 1
+}.
+
+pub test_scoped_mapping() = {
+    a = mappedView(checked("a1")).
+    b = mappedView(checked("b2")).
+    a::offers[2]::id != b::offers[2]::id & a::observation::ontology == b::observation::ontology
+        & a::observation::provenance::url != b::observation::provenance::url
+        & a::revision == "urn:shop:offer-mapping:v1"
+}.
+
+pub test_presence() = {
+    obs = checked("a1").
+    zero = api::field(obs, [0, "available"]).
+    absent = api::field(obs, [0, "weight"]).
+    zero::tag == "Present" & zero::value == 0 & api::field(obs, [1, "available"])::tag == "Null"
+        & absent::tag == "Missing" & absent::iri == api::field(obs, [2, "weight"])::iri
+}.

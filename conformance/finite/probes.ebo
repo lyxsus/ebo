@@ -1,0 +1,77 @@
+# Separate information available in a probe from the grammar's ability
+# to recover it. Search all unordered pairs of probes with replacement.
+...std::prelude.
+...std::collections.
+...std::math::{min, max}.
+...std::nn::{arange}.
+e = src::"expressions.ebo".
+letters = [[t, v] for t in [0, 1] for v in [-1, 0, 1]].
+
+combine(op, a, b) = if {
+    op == "min" => min(a, b);
+    op == "max" => max(a, b);
+    op == "left" => a;
+    op == "right" => b;
+    op == "xor" => if(a == b, 0, 1);
+    else => e::operation(op, a, b)
+}.
+
+merges(values, n) = {
+    ix = arange(n).
+    binary = count([v for v in values if v != 0 & v != 1]) == 0.
+    ops = concat(e::ops, ["min", "max", "left", "right"], if(binary, ["xor"], [])).
+    valid(op) = (op != "/" | count([i for i in ix if values[i] == 0]) == 0) & count(
+        [
+            i for i in ix for j in ix if combine(op, values[i], values[j]) != values[n + i * n + j]
+        ]
+    ) == 0.
+    [op for op in ops if valid(op)]
+}.
+
+pub find(i, j, extra) = {
+    observe(xs, probe) = e::pool(concat(xs, probe)).
+    seeds = e::seeds(letters, observe, [letters[i]], [letters[j]], extra).
+    levels = e::levels(seeds, 3).
+    laws = [
+        (xs: c::values, ops: merges(c::values, 6)) for level in levels for c in level
+    ].
+    candidates = [item for item in laws if item::ops != []].
+    m = seeds[0]::values.
+    valid(a, b, op) = (op != "/" | !(0 in b)) & count(
+        [
+            k for k in arange(count(m)) if e::operation(op, a[k], b[k]) != m[k]
+        ]
+    ) == 0.
+    fits = [
+        [a::ops, op, b::ops] for a in candidates for b in candidates for op in e::ops if valid(a::xs, b::xs, op)
+    ].
+    (sizes: [count(level) for level in levels], fits: fits)
+}.
+
+pub test_probes() = {
+    ix = arange(6).
+    found = [[i, j] for i in ix for j in ix if i <= j & find(i, j, false)::fits != []].
+    example = find(1, 2, false).
+    example::sizes == [5, 32, 230, 2157] & example::fits != [] & count(
+        [
+            f for f in example::fits if f != [["+"], "/", ["+"]]
+        ]
+    ) == 0 & count(found) == 4 & count(
+        [
+            pair for pair in found if letters[pair[0]][0] != letters[pair[1]][0] | pair[0] == pair[1]
+        ]
+    ) == 0 & count(
+        [
+            i for i in [0, 3] if [i, i + 2] in found | find(i, i + 2, true)::fits == []
+        ]
+    ) == 0
+}.
+
+pub test_operations() = {
+    check(op) = {
+        inputs = if(op == "xor", [0, 1], [1, 2, 3]).
+        samples = concat(inputs, [combine(op, a, b) for a in inputs for b in inputs]).
+        merges(samples, count(inputs)) == [op]
+    }.
+    count([op for op in ["max", "*", "right", "xor"] if !check(op)]) == 0
+}.

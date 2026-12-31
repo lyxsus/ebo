@@ -6,16 +6,26 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:http>: ebo::Module {
     rdfs::label "std::http";
-    rdfs::comment "HTTP requests, for programs run with --allow-net"
+    rdfs::comment "HTTP requests for programs run with --allow-net or --http-grants"
 }.
 
 <urn:ebo:std:http#httpRequest>: ebo::Function {
     rdfs::label "httpRequest";
     rdfs::comment
         "Send one request and return status, headers and body, the body as Bytes. Headers are [name, value] pairs. \
-            Needs ebo run --allow-net.";
+            Needs ebo run --allow-net or a matching --http-grants entry.";
     dcterms::isPartOf <urn:ebo:std:http>;
     dcterms::subject <urn:ebo:topic:text-and-portable-data>;
     ebo::signature "httpRequest(method, url, headers, body) → record";
     ebo::example <urn:ebo:example:scopes/fetch>
+}.
+
+<urn:ebo:std:http#cacheResponse>: ebo::Function {
+    rdfs::label "cacheResponse";
+    rdfs::comment
+        "Decide whether to cache the last granted HTTP reply. The host holds the original bytes. Only a matching \
+            pending reply evaluates the Boolean check. A failed check leaves the original response uncached.";
+    dcterms::isPartOf <urn:ebo:std:http>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "cacheResponse(requestId, responseSha256, accepted) → String"
 }.

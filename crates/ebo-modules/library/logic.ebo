@@ -234,6 +234,17 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:logic/graph-program>
 }.
 
+<urn:ebo:std:logic#invokeScoped>: ebo::Function {
+    rdfs::label "invokeScoped";
+    rdfs::comment
+        "Run bounded Ebo cells over a supplied context and optional in-memory application modules. The result keeps \
+            native values. File, network, observation and nested execution are denied.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "invokeScoped(request) → Record";
+    ebo::example <urn:ebo:example:logic/scoped>
+}.
+
 <urn:ebo:std:logic#invokeGraph>: ebo::Function {
     rdfs::label "invokeGraph";
     rdfs::comment

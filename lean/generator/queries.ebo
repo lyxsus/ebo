@@ -1,0 +1,211 @@
+...std::prelude.
+...std::collections.
+...std::text.
+...std::random.
+{ arange } = std::nn.
+{ child, draw, below, some, chance } = src::"draw.ebo".
+
+nodes = ["a", "b", "c", "d"].
+predicates = ["p", "q", "r"].
+literals = [
+    "1",
+    "01",
+    "\"1\"",
+    "\"x\"",
+    "\"x\"@en",
+    "\"x\"@EN",
+    "true",
+    "1.5",
+    "-2",
+    "\"x\"^^<urn:t>"
+].
+columns = ["?x", "?y", "?z"].
+blanks = ["_:m", "_:n"].
+
+thing(r, d) = {
+    k = below(r, 0, 100).
+    if {
+        k < 50 => draw(r, 1, nodes);
+        k < 65 => draw(r, 1, blanks);
+        k < 85 | d == 0 => draw(r, 1, literals);
+        k < 93 => format("{ ", draw(r, 1, predicates), " ", thing(child(r, 2), d - 1), " }");
+        k < 97 => format(
+            "[",
+            join(
+                [thing(child(r, 2 + i), d - 1) for i in arange(below(r, 1, 4))],
+                ", "
+            ),
+            "]"
+        );
+        else => format(
+            "<<(",
+            draw(r, 1, nodes),
+            " ",
+            draw(r, 2, predicates),
+            " ",
+            draw(r, 3, nodes),
+            ")>>"
+        )
+    }
+}.
+
+fact(r) = {
+    s = draw(r, 1, concat(nodes, blanks)).
+    if(
+        chance(r, 2, 10),
+        format(s, ": K."),
+        format(
+            s,
+            " { ",
+            draw(r, 3, predicates),
+            " ",
+            join(
+                [thing(child(r, i + 5), 2) for i in arange(1 + below(r, 4, 2))],
+                ", "
+            ),
+            " }."
+        )
+    )
+}.
+
+graphText(r) = format(
+    "graph { ",
+    join([fact(child(r, i + 1)) for i in arange(below(r, 0, 8))], " "),
+    " }"
+).
+
+atom(r, names) = {
+    s = draw(r, 1, concat(names, ["?x", draw(r, 2, nodes)])).
+    o = draw(
+        r,
+        3,
+        concat(
+            concat(names, names),
+            [draw(r, 4, nodes), draw(r, 5, literals), "$cap"]
+        )
+    ).
+    if(
+        chance(r, 6, 10),
+        format(s, ": K."),
+        format(s, " ", draw(r, 7, predicates), " ", o, ".")
+    )
+}.
+
+clause(r, cols, wrong) = {
+    names = concat(cols, some(r, 0, ["?u", "?v"], below(r, 1, 3))).
+    text = join(
+        [atom(child(r, i + 3), names) for i in arange(1 + below(r, 2, 3))],
+        " "
+    ).
+    bound = split(replace(text, ".", ""), " ").
+    extra = if(
+        wrong,
+        "",
+        join([format(" ?x p ", c, ".") for c in cols if !(c in bound)], "")
+    ).
+    format("pattern(", join(cols, ", "), ") { ", text, extra, " }")
+}.
+
+plan(r, requested, d, wrong) = {
+    k = if(d == 0, 0, below(r, 0, 100)).
+    cols = if(
+        wrong & chance(r, 1, 15),
+        some(r, 2, columns, 1 + below(r, 3, 2)),
+        requested
+    ).
+    inner(i, xs) = plan(child(r, i), xs, d - 1, wrong).
+    projectText(x) = format("project(", join(concat([x], cols), ", "), ")").
+    missing = [c for c in columns if !(c in cols)].
+    if {
+        k < 35 => clause(child(r, 4), cols, wrong);
+        k < 55 => format(
+            "(",
+            inner(4, cols),
+            draw(r, 5, [" | ", " | ", " & "]),
+            inner(6, cols),
+            ")"
+        );
+        k < 65 => {
+            more = some(r, 4, columns, 1 + below(r, 5, 3)).
+            less = [c for c in cols if !(c in more)].
+            projectText(format("(", inner(6, more), " & ", inner(7, less), ")"))
+        };
+        k < 80 => {
+            more = if(
+                count(missing) > 0 & chance(r, 4, 50),
+                concat(cols, [first(missing)]),
+                cols
+            ).
+            projectText(inner(5, shuffle(child(r, 6), more)))
+        };
+        k < 90 & count(missing) > 0 => {
+            extra = first(missing).
+            limit = if(wrong, below(r, 4, 3), 1 + below(r, 4, 2)).
+            format(
+                "atLeast(",
+                inner(5, concat(cols, [extra])),
+                ", ",
+                limit,
+                ", by: [",
+                join(cols, ", "),
+                "], distinct: ",
+                extra,
+                ")"
+            )
+        };
+        else => format(
+            "(",
+            inner(4, cols),
+            " - ",
+            inner(5, some(r, 6, cols, below(r, 7, count(cols) + 1))),
+            ")"
+        )
+    }
+}.
+
+query(r, i, wrong) = {
+    cols = some(r, 0, columns, below(r, 1, 4)).
+    closed = draw(r, 2, ["complete: true", "complete: true", "complete: [::p, ::q]"]).
+    view = draw(
+        r,
+        3,
+        [
+            "g",
+            "h",
+            format("snapshot(g, ", closed, ")"),
+            format("snapshot(h, ", closed, ")")
+        ]
+    ).
+    format(
+        "P",
+        i,
+        " = ",
+        plan(child(r, 4), cols, 3, wrong),
+        ".\nmatch(",
+        view,
+        ", P",
+        i,
+        ").\n"
+    )
+}.
+
+pub program(r) = {
+    wrong = chance(r, 0, 15).
+    cap = draw(r, 1, if(wrong, ["::a", "1", "g", "[1]"], ["::a", "::b", "1"])).
+    format(
+        "...std::prelude.\n...std::collections.\n...std::rdf::prelude.\n:: = <urn:x:>.\ng = ",
+        graphText(child(r, 2)),
+        ".\nh = ",
+        graphText(child(r, 3)),
+        ".\ncap = ",
+        cap,
+        ".\n",
+        join(
+            [query(child(r, i + 4), i, wrong) for i in arange(if(wrong, 1, 4))],
+            ""
+        ),
+        "g == h.\ncount(g).\n"
+    )
+}.
+
+pub test_query() = matchesRegex(program(random(1)), "match\\(").

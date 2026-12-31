@@ -1,0 +1,3 @@
+...std::prelude.
+
+pub total(order) = order::quantity * order::price.

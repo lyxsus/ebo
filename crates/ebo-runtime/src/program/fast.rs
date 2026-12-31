@@ -2284,7 +2284,10 @@ impl Run<'_, '_> {
         let Inline {
             callee, args, at, ..
         } = call;
-        if self.traced || self.watched {
+        if self.traced
+            || self.watched
+            || (self.metered && self.host.as_ref().is_some_and(|h| h.scope_calls.is_some()))
+        {
             let step = self.enter(callee, frame, args, at)?;
             return self.finish(step);
         }
@@ -2453,6 +2456,12 @@ impl Run<'_, '_> {
 
     /// Check the arguments in a new frame.
     fn check(&mut self, body: &Body, frame: &Frame, at: &At) -> Option<()> {
+        if self.metered
+            && let Some(binding) = body.id
+            && let Some(host) = self.host.as_mut()
+        {
+            host.count_scope_call(binding);
+        }
         if let Some(binding) = body.id
             && self
                 .host

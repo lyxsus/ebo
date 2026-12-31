@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -14,7 +15,8 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-NET = ROOT.parent / "ebobo/research/ebonet"
+# External offline capture data only. Do not import code from a capture.
+NET = Path(os.environ.get("EBONET_CAPTURE_ROOT", ROOT / "target" / "ebonet-captures")).resolve()
 EVIDENCE = NET / "epoch/evidence"
 TRACE = "e203c0f1715ecc5ca66efb210eda389bcb0de4fd4cb72e4f4d52dee0e233a8e8"
 FROZEN = "fa187c71ba00a84bf1e67b0db70d2a255cd45a6d6f0fb516191e05182474bcac"

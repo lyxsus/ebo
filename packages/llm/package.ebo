@@ -1,19 +1,9 @@
 :: = <ebo:project/>.
-
 project: Package {
-    name "ebo-llm";
+    name "verify-llm";
     version "0.1.0";
     edition "2027";
     entry "lib.ebo";
-    dependencies [http, schema]
+    dependencies [llm]
 }.
-
-http: Dependency {
-    source <pkg:ebo-http>;
-    version "^0.1"
-}.
-
-schema: Dependency {
-    source <pkg:ebo-json-schema>;
-    version "^0.1"
-}.
+llm: Dependency { source <pkg:ebo-llm>; version "^0.2" }.

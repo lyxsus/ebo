@@ -2,11 +2,11 @@
 # `document`, `tokenize`, `investigate` and `quantize`. The host reads the
 # formats and runs the model. What happens with the results is here.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
-...std::path.
-...std::encoding.
+{ entries, uniqueKeys } = std::collections.
+{ findRegex, join, lower, matchesRegex, trim, words } = std::text.
+{ isNull, jsonKind, null, toJson } = std::json.
+{ extension } = std::path.
+{ sha256, toUtf8 } = std::encoding.
 { byteLength } = std::binary.
 { arange } = std::nn.
 { floor } = std::math.

@@ -1,0 +1,14 @@
+# The driver places this loader beside the unmodified review.ttl in a
+# disposable directory. Only the runner can read files.
+...std::prelude.
+...std::rdf::prelude.
+{ triples, termInfo } = std::rdf.
+
+iri(term) = {
+    info = termInfo(term).
+    require(info::kind == "iri", info::value, message: "review requires ground IRI terms")
+}.
+
+facts = [
+    [iri(t::subject), iri(t::predicate), iri(t::object)] for t in triples(load("./review.ttl"))
+].

@@ -2,9 +2,9 @@
 # version that fits is used if all that it needs can be resolved too. Then the
 # program is linked, never run, to find every file that it reads.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, put } = std::collections.
+{ join, matchesRegex, split } = std::text.
+{ isNull, jsonKind, null } = std::json.
 { same } = src::steps.
 { guard, act, refuse, deliver, passOn, prefixed } = src::calls.
 { remove, relative, inside, parent, within, portable } = src::names.

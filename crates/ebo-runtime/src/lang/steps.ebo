@@ -1,9 +1,9 @@
 # What the commands written in Ebo share: the steps that ask the host for one
 # primitive each, and records with names that are known only while they run.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ emptyMap, entries, get, put, sortOrder } = std::collections.
+{ join, matchesRegex, replaceRegex } = std::text.
+{ jsonKind, null, parseJson, toJson } = std::json.
 
 # What the host does next. It then calls `next` with the state and the answer,
 # or `otherwise` with the state and the message of a failure. Both are functions

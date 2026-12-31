@@ -1,0 +1,118 @@
+# Expected projections for cases/patterns_rejected.ebo. No evaluator imports.
+...std::prelude.
+...std::collections.
+...std::json.
+{ setField } = src::"certificates.ebo".
+a = "urn:x:a".
+b = "urn:x:b".
+c = "urn:x:c".
+x = "?x".
+y = "?y".
+pairs = [[a, b], [a, c], [b, c]].
+
+rows(cols, ks, n, rejected) = (kind: "rows", columns: cols, keys: ks, witness_count: n, rejected: rejected).
+
+insufficient(k, groups) = (
+    key: [k],
+    reason: (
+        kind: "insufficient_count",
+        columns: [x, y],
+        column: y,
+        required: 2,
+        count: count(groups),
+        groups: groups
+    )
+).
+
+shortfall(k, v, ws) = insufficient(k, [(value: v, witnesses: ws)]).
+
+exclusion(k, ws) = (key: k, reason: (kind: "excluded", columns: [x, y], witnesses: ws)).
+
+group = shortfall(b, c, [[b, c]]).
+doubled = rows([x], [[a]], 1, [shortfall(b, c, [[b, c], [b, c]])]).
+excluded = rows([x, y], [], 0, [exclusion(k, [k]) for k in pairs]).
+fallback = rows([x], [[a]], 1, [group, insufficient(c, [])]).
+missing = rows(
+    [x],
+    [],
+    0,
+    [
+        (key: [k], reason: (kind: "missing_positive_evidence")) for k in [a, b, c]
+    ]
+).
+
+blank(k) = rows(
+    [x],
+    [["_:proof_first"]],
+    1,
+    [shortfall("_:proof_second", b, [[k, b]])]
+).
+
+literal(v) = rows([x], [[b]], 1, [shortfall(a, v, [[a, v]])]).
+
+expected = [
+    [doubled],
+    [
+        rows([x], [[a]], 1, [group]),
+        rows([], [[]], 1, []),
+        rows([x], [[a], [b]], 4, [])
+    ],
+    [
+        rows([x, y], [], 0, [exclusion(k, [k, k]) for k in pairs]),
+        rows(
+            [x],
+            [],
+            0,
+            [exclusion([a], [[a, b]]), exclusion([b], [[b, c]])]
+        )
+    ],
+    [excluded, rows([x, y], pairs, 3, []), excluded],
+    [fallback, fallback, missing, missing],
+    [blank("_:proof_second")],
+    [literal("\"_:literal\"")]
+].
+
+# Keep all unrelated evidence, including the second proof of the same value.
+change(row, reason) = setField(row, "rejected", [setField(row::rejected[0], "reason", reason)]).
+
+pub controls(native) = {
+    row = native[0][0].
+    reason = row::rejected[0]::reason.
+    g = reason::groups[0].
+    ws = g::witnesses.
+    body = ws[0][0].
+    trace = body::derivations[0].
+    step = trace::steps[0].
+    wrong(r) = [change(row, r), doubled].
+    altered(v) = wrong(setField(reason, "groups", [v])).
+    proof(p) = altered(setField(g, "witnesses", [[p], ws[1]])).
+    derivation(t) = proof(setField(body, "derivations", [t])).
+    falseRoot = setField(setField(step, "id", 999), "triple", [a, "urn:x:p", c]).
+    noOrigin = (id: step::id, rule: step::rule, triple: step::triple).
+    ex = native[2][0].
+    lost = setField(
+        ex::rejected[0],
+        "reason",
+        setField(ex::rejected[0]::reason, "witnesses", [])
+    ).
+    (
+        expected: expected,
+        negative: [
+            wrong(setField(reason, "required", 3)),
+            altered(setField(g, "value", a)),
+            altered(setField(g, "witnesses", [ws[0]])),
+            proof(setField(body, "bindings", setField(body::bindings, y, b))),
+            derivation(setField(trace, "roots", [999])),
+            derivation(setField(setField(trace, "steps", [step, falseRoot]), "roots", [999])),
+            proof(setField(body, "paths", [[[b, "urn:wrong", c]]])),
+            derivation(setField(trace, "steps", [noOrigin])),
+            [setField(row, "rejected", []), doubled],
+            [
+                setField(ex, "rejected", [lost, ex::rejected[1], ex::rejected[2]]),
+                expected[2][0]
+            ],
+            [native[5][0], blank("_:proof_first")],
+            [native[6][0], literal("\"_:different\"")]
+        ]
+    )
+}.

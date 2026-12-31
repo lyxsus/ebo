@@ -1,0 +1,34 @@
+...std::prelude.
+{ parseJson } = std::json.
+
+graphs = "https://example.org/review/graphs".
+logic = "https://example.org/review/logic".
+
+topics(xs) = xs == [graphs, logic] | xs == [logic, graphs].
+
+review(r) = count(r::keys) == 7 & r::selected == ["https://example.org/review/bo", "https://example.org/review/b1"]
+    & topics([w::terms::("?t") for w in r::witnesses]).
+
+# Match the CPU fixture's original relative and absolute tolerances.
+losses(a, b) = {
+    start = 0.6931471805599453.
+    limit = 0.000000001 * if(a > start, a, start).
+    a >= start - limit & a <= start + limit & b >= 0.10371947 - 0.000001 & b <= 0.10371947 + 0.000001
+}.
+
+resume(xs) = count(xs) == 4 & losses(xs[0], xs[1]) & xs[2] == 8 & xs[3] == true.
+
+pub verify(version, installed, starter, hello, pairs, rebuilt, training) = {
+    fit = parseJson(training).
+    installed == concat("ebo ", version) & parseJson(starter)::values::answer == 49
+        & parseJson(hello)::values::result == "Hello, world!" & review(parseJson(pairs))
+        & parseJson(rebuilt)::values::answer == 16 & fit::device[0]::selected == "cpu" & resume(fit::values::test)
+}.
+
+pub test_topics() = topics([logic, graphs]) & topics([graphs, logic]) & topics([graphs, graphs]) == false
+    & topics([logic, graphs, graphs]) == false.
+
+pub test_training() = resume([0.6931471805599453, 0.10371946918581278, 8, true])
+    & resume([0.6931471805599453, 0.10371947, 8, 1]) == false
+    & resume([0.6931471805599453, 0.10371947, 9, true]) == false & losses(0.69314718, 0.10371947)
+    & losses(0.69314717, 0.10371947) == false & losses(0.69314718, 0.10372048) == false.

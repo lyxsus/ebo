@@ -1,0 +1,94 @@
+# The filesystem host supplies checked package/version pairs. Sort each
+# package by semantic version and name the highest compatible requirement.
+...std::prelude.
+...std::collections.
+...std::text.
+
+newer(a, b) = {
+    x = map(parseInt, split(a, ".")).
+    y = map(parseInt, split(b, ".")).
+    x[0] > y[0] | (
+        x[0] == y[0] & (x[1] > y[1] | (x[1] == y[1] & x[2] > y[2]))
+    )
+}.
+
+pub index(pairs) = {
+    names = uniqueKeys([p[0] for p in pairs]).
+    line(name) = {
+        versions = [p[1] for p in pairs if p[0] == name].
+        ranks = [count([other for other in versions if newer(other, v)]) for v in versions].
+        ordered = [versions[i] for i in sortOrder(ranks)].
+        links = join(
+            [format("[", v, "](", name, "/", v, "/README.md)") for v in ordered],
+            ", "
+        ).
+        alias = if(
+            name == "ebo-json-schema",
+            "schema",
+            replace(replaceRegex(name, "^ebo-", ""), "-", "_")
+        ).
+        parts = split(ordered[0], ".").
+        format(
+            "| `",
+            name,
+            "` | ",
+            links,
+            " | `ebo add ",
+            alias,
+            " --source pkg:",
+            name,
+            " --version '^",
+            parts[0],
+            ".",
+            parts[1],
+            "'` |"
+        )
+    }.
+    header = [
+        "# Ebo workspace registry",
+        "",
+        "Set `EBO_REGISTRY` to the absolute path of this directory. In a project with",
+        "a `package.ebo`, choose a dependency below. Each link opens its guide.",
+        "",
+        "| Source | Versions | Add to the project |",
+        "| --- | --- | --- |"
+    ].
+    footer = [
+        "",
+        "Import the alias as `packages::alias` in `main.ebo`, then run",
+        "",
+        "    ebo package fetch --offline main.ebo",
+        "    ebo check --locked --offline main.ebo",
+        "",
+        "Keep `package.lock.ebo`. Check this directory with `shasum -a 256 -c SHA256SUMS`."
+    ].
+    api = [
+        "",
+        "Live OpenAPI requests require the Ebo CLI with `run --http-grants FILE`.",
+        "No credentials or grants are included."
+    ].
+    worksheets = [
+        "",
+        "This workspace contains private application sources. Keep the registry",
+        "and its archives local. Original licenses and notices remain in effect."
+    ].
+    semiotics = [
+        "",
+        "`ebo-semiotics` is a private Eboscope workspace snapshot. Its source",
+        "notice is separate from the Ebo repository license. Keep it local."
+    ].
+    join(
+        concat(
+            header,
+            [line(name) for name in names],
+            footer,
+            if("ebo-openapi" in names, api, []),
+            if("ebo-worksheets" in names, worksheets, []),
+            if("ebo-semiotics" in names, semiotics, []),
+            [""]
+        ),
+        "\n"
+    )
+}.
+
+pub test_order() = newer("0.10.0", "0.2.12") & newer("1.0.0", "0.9.0") & !newer("1.0.9", "1.0.10").

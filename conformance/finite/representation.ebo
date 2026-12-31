@@ -1,0 +1,200 @@
+# Last-write-wins point assignments commute on different bits. Canonicalize
+# suffix signatures at each depth instead of materializing 3^8 histories.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+...std::nn::{arange}.
+d = src::"domains.ebo".
+b = src::"bits.ebo".
+
+classes(outputs, n, mode) = {
+    setFlags = d::subsets([i for i in arange(n)]).
+    extend(states, i) = {
+        signature(x) = {
+            off = if(i in setFlags[x], x - 2 ^ i, x).
+            on = off + 2 ^ i.
+            if(
+                mode == "snapshot",
+                [states[x]],
+                if(
+                    mode == "insert",
+                    [states[x], states[on]],
+                    [states[x], states[on], states[off]]
+                )
+            )
+        }.
+        bins = groupByKey(
+            [
+                (key: toJson(signature(x)), index: x) for x in arange(count(outputs))
+            ],
+            "key"
+        ).
+        rows = [
+            (index: item::index, id: j) for j in arange(count(bins)) for item in bins[j]::items
+        ].
+        [rows[k]::id for k in sortOrder([row::index for row in rows])]
+    }.
+    count(uniqueKeys(iterate(outputs, n, extend)))
+}.
+
+modes = ["snapshot", "insert", "mutable"].
+strategies = ["bitmap", "index", "quotient", "residual", "predictor"].
+worlds = d::subsets([0, 1, 2, 3]).
+truth = [count(w) <= 1 for w in worlds].
+
+pub sets() = {
+    letters = ["a", "b", "c", "d"].
+    rows = join(
+        [concat("[", join([letters[i] for i in w], ","), "]") for w in worlds],
+        ","
+    ).
+    header = format(
+        ":: = <https://example.org/review/>. keys=[a,b,c,d]. limit(xs)=count(xs)<=1. rows=[",
+        rows,
+        "]."
+    ).
+    one(m, s) = {
+        k = concat(m, "_", s).
+        format(
+            k,
+            "=represent(discover(limit,keys,edits:",
+            toJson(m),
+            "),strategy:",
+            toJson(s),
+            "). batch_",
+            k,
+            "=packIndex(",
+            k,
+            ",rows)."
+        )
+    }.
+    join(concat([header], [one(m, s) for m in modes for s in strategies]), "\n")
+}.
+
+zeroTail(bytes, start) = start <= 8 * count(bytes) & count(
+    [i for i in arange(8 * count(bytes)) if i >= start & b::bit(bytes, i) != 0]
+) == 0.
+
+index(bytes) = {
+    read(offset, i) = {
+        row = worlds[i].
+        positions = [b::read(bytes, offset + 3 + 2 * j, 2) for j in arange(count(row))].
+        require(
+            b::read(bytes, offset, 3) == count(row) & positions == row,
+            offset + 3 + 2 * count(row),
+            message: "incorrect index record"
+        )
+    }.
+    zeroTail(bytes, iterate(0, count(worlds), read))
+}.
+
+layout(bytes, strategy, states, width) = if(
+    strategy == "index",
+    index(bytes),
+    {
+        stride = if(strategy == "quotient", width, 4).
+        ix = arange(count(worlds)).
+        codes = [b::read(bytes, stride * i, stride) for i in ix].
+        zeroTail(bytes, stride * count(worlds)) & if(
+            strategy == "quotient",
+            count(uniqueKeys(codes)) == states & count(
+                [x for x in ix for y in ix if codes[x] == codes[y] & truth[x] != truth[y]]
+            ) == 0,
+            codes == [i for i in ix]
+        )
+    }
+).
+
+pub checkSets(result) = {
+    sizes = [classes(truth, 4, mode) for mode in modes].
+    valid(i, strategy) = {
+        name = concat(modes[i], "_", strategy).
+        contract = result::(name).
+        batch = result::(concat("batch_", name)).
+        contract::states == sizes[i] & batch::observations == truth
+            & layout(batch::payload, strategy, sizes[i], contract::width)
+    }.
+    sizes == [2, 6, 16] & count([i for i in arange(3) for strategy in strategies if !valid(i, strategy)]) == 0
+}.
+
+# The review fixture contains Bo's two topic-bearing works, and q counts
+# as another work whenever Bo is added as its author. A shared employer
+# takes precedence over direct authorship in the first exclusion reason.
+facts = [
+    "b1 topic graphs.",
+    "b1 topic logic.",
+    "b2 topic graphs.",
+    "b2 topic logic.",
+    "bo employer lab.",
+    "bo: Fellow.",
+    "q author bo.",
+    "bo employer west."
+].
+initial = [0, 1, 3, 5, 7].
+assignments = d::subsets([i for i in arange(8)]).
+
+decision(w) = {
+    n = count([present for present in [0 in w | 1 in w, 2 in w | 3 in w, 6 in w] if present]).
+    if {
+        !(5 in w) => "missing";
+        n < 2 => format("count ?w ", n, "/2");
+        4 in w | (6 in w & 7 in w) => "excluded by colleague";
+        6 in w => "excluded by authorOf";
+        else => "accepted"
+    }
+}.
+
+starts = [32 * i for i in arange(8)].
+policies = ["snapshot", "mutable"].
+
+pub query() = {
+    patch(op, source, xs) = if(
+        xs == [],
+        source,
+        format(op, "(", source, ",graph { ", join([facts[i] for i in xs], " "), " })")
+    ).
+    snapshotAt(w) = {
+        before = patch("remove", "ctx", [i for i in initial if !(i in w)]).
+        patch("add", before, [i for i in w if !(i in initial)])
+    }.
+    header = ":: = <https://example.org/review/>. lib=import(\"./compiler/execute.ebo\"). ctx=lib::ctx.".
+    rows(i) = format(
+        "rows",
+        i,
+        "=[",
+        join([snapshotAt(assignments[i + j]) for j in arange(32)], ","),
+        "]."
+    ).
+    contract(m) = format("p_", m, "=represent(lib::decide,edits:", toJson(m), ",copies:4096).").
+    batch(m, i) = format("b_", m, "_", i, "=packIndex(p_", m, ",rows", i, ").").
+    join(
+        concat(
+            [header],
+            [rows(i) for i in starts],
+            [contract(m) for m in policies],
+            [batch(m, i) for m in policies for i in starts]
+        ),
+        "\n"
+    )
+}.
+
+pub checkQuery(result) = {
+    answers = [decision(w) for w in assignments].
+    valid(m) = {
+        p = result::(concat("p_", m)).
+        correct(i) = {
+            batch = result::(format("b_", m, "_", i)).
+            batch::observations == [answers[i + j] for j in arange(32)] & batch::bytes == 4 * p::width
+        }.
+        p::states == classes(answers, 8, m) & count([i for i in starts if !correct(i)]) == 0
+    }.
+    # Pin all 256 ordered answers from the independent M11 SPARQL oracle.
+    std::encoding::sha256(
+        std::encoding::toUtf8(
+            toJson(
+                answers
+            )
+        )
+    ) == "40e061968c06dd3d084ab5eafe1f618b772c821c5e38ae49c50589e1395b0b04" & valid("snapshot") & valid("mutable")
+}.

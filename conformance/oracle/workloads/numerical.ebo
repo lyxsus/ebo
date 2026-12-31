@@ -1,0 +1,17 @@
+parts = svd(A).
+factors = qr(A).
+eig = eigen(C).
+test = [
+    rank(A),
+    toList(pinv(A)),
+    toList(leastSquares(A, b)),
+    toList(parts[0]),
+    toList(parts[1]),
+    toList(parts[2]),
+    toList(factors[0]),
+    toList(factors[1]),
+    toList(eig[0]),
+    toList(eig[1]),
+    toList(cholesky(C)),
+    toList(solve(C, b))
+].

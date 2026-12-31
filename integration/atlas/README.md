@@ -240,10 +240,10 @@ cmp "$trial/result" "$trial/check"
 
 ```sh
 cargo test --locked -p ebo-cli --test atlas
-uv run --locked --isolated python -m conformance.compare_atlas "$ebo"
+cargo run --locked --manifest-path conformance/oracle/Cargo.toml -- "$ebo" atlas
 ```
 
-Use uv for the project Python (3.12 or later). [The oracle](../../conformance/compare_atlas.py) uses independent scalar
+[The oracle](../../conformance/oracle/workloads/atlas.ebo) uses independent scalar
 arithmetic, handwritten derivatives and a separate fixture. It compares 69
 numbers at absolute tolerance 1e-12, plus exact keys, topic counts, observed
 masks, winners and direct versus optimized frames. It independently

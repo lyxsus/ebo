@@ -1,0 +1,42 @@
+# Public scalar proof and native execution must agree with every pinned case.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::encoding.
+...std::json.
+ints = [0, 1, 7, 9223372036854775807].
+literals = concat(ints, [false, true]).
+
+integer(source, result) = [source, if(result >= 2 ^ 63, format(result), result), "Int"].
+
+boolean(source, result) = [source, result, "Bool"].
+
+pair(a, b) = {
+    prefix = format("x=", toJson(a), ". y=", toJson(b), ". ").
+    eq = boolean(concat(prefix, "x == y."), a == b).
+    if(
+        a in ints & b in ints,
+        [
+            eq,
+            integer(concat(prefix, "x + y."), a + b),
+            integer(concat(prefix, "x * y."), a * b),
+            integer(concat(prefix, "x + y * x."), a + b * a),
+            boolean(concat("z = x * y. ", prefix, "z + z == x * (y + y)."), true)
+        ],
+        [eq]
+    )
+}.
+
+pub cases() = concat(
+    [row for a in literals for b in literals for row in pair(a, b)],
+    [
+        boolean("x = (001). y = (x == 1). y == false.", false),
+        boolean("true.", true),
+        integer("x = 0. # unused\n 42.", 42),
+        boolean("x = 2. doubled = x+x. (doubled * doubled) == 16.", true)
+    ]
+).
+
+# Pin every expected answer and wire type from the independent scalar oracle.
+pub test_oracle() = count(cases()) == 104
+    & sha256(toUtf8(toJson(cases()))) == "e5d4d717cac7aee522a286e4da6f29cd97d7cb24d635f6b93f7b0826398527f7".

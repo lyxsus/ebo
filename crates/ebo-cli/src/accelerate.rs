@@ -268,14 +268,8 @@ pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Ve
 }
 
 struct Worker {
-    child: std::process::Child,
+    child: ebo_host::ChildGuard,
     output: std::io::BufReader<std::process::ChildStdout>,
-}
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 impl Worker {
     fn start(target: &str) -> Result<Self> {
@@ -287,11 +281,11 @@ impl Worker {
                 .spawn()
                 .map_err(err)?;
         let output = std::io::BufReader::new(child.stdout.take().unwrap());
-        Ok(Self { child, output })
+        Ok(Self { child: ebo_host::ChildGuard(child), output })
     }
     fn product(&mut self, shape: [usize; 3], a: &[u32], b: &[u32]) -> Result<Vec<u32>> {
         use std::io::BufRead;
-        let input = self.child.stdin.as_mut().unwrap();
+        let input = self.child.0.stdin.as_mut().unwrap();
         serde_json::to_writer(&mut *input, &(shape, a, b)).map_err(err)?;
         input.write_all(b"\n").map_err(err)?;
         input.flush().map_err(err)?;

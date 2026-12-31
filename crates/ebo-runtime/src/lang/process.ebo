@@ -1,9 +1,8 @@
 # `ebo app process`: a log of pure transitions. Opening one runs them all
 # again, so an answer always follows from the program and the events.
 ...std::prelude.
-...std::collections.
-...std::json.
-...std::encoding.
+{ isNull, jsonKind, null, toJson } = std::json.
+{ sha256, toUtf8 } = std::encoding.
 { fail, try, ask, finish, finished, usage, follow } = src::steps.
 { has, isObject, isText, part, same, isNatural, natural, badNumber } = src::steps.
 { acquire } = src::grants.

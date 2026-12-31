@@ -1,8 +1,9 @@
 :: = <ebo:project/>.
-
 project: Package {
-    name "ebo-http";
+    name "verify-http";
     version "0.1.0";
     edition "2027";
-    entry "lib.ebo"
+    entry "lib.ebo";
+    dependencies [http]
 }.
+http: Dependency { source <pkg:ebo-http>; version "^0.1" }.

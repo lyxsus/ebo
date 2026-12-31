@@ -2,9 +2,9 @@
 # fields each have one. Every permitted value is a token sequence, and only a
 # token that extends one of them can be selected.
 ...std::prelude.
-...std::collections.
-...std::text.
-...std::json.
+{ drop, sortOrder, uniqueKeys } = std::collections.
+{ join, matchesRegex, replaceRegex } = std::text.
+{ null, parseJson, toJson } = std::json.
 { arange } = std::nn.
 { fail, ask, try } = src::steps.
 { guard, act, refuse, deliver } = src::calls.

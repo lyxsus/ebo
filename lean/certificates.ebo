@@ -1,0 +1,72 @@
+# Change one field of a certificate at a time. Preserve all other fields,
+# including the original source and graph identities.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::text.
+{ arange } = std::nn.
+
+pub setField(row, k, v) = parseJson(
+    format(
+        "{",
+        join(
+            [
+                format(toJson(e::key), ":", toJson(if(e::key == k, v, e::value))) for e in entries(row)
+            ],
+            ","
+        ),
+        "}"
+    )
+).
+
+replaceItem(xs, i, v) = [if(j == i, v, xs[j]) for j in arange(count(xs))].
+
+omit(xs, i) = [xs[j] for j in arange(count(xs)) if j != i].
+
+pub certificates(cert) = {
+    steps = cert::proofs[0].
+    indices = [
+        i for i in arange(count(steps)) if get(steps[i], "apply")::tag == "Some"
+    ].
+    change(i, edit) = replaceItem(steps, i, setField(steps[i], "apply", edit)).
+    rules = [
+        change(i, setField(a, "rule", a::rule + 1)) for i in indices for a in [steps[i]::apply]
+    ].
+    inputs = [
+        change(i, setField(a, "inputs", replaceItem(a::inputs, 0, i))) for i in indices for a in [steps[i]::apply]
+            if count(a::inputs) > 0
+    ].
+    lastIndex = count(steps) - 1.
+    lengths = [omit(steps, lastIndex), concat(steps, [steps[lastIndex]])].
+    [
+        setField(cert, "proofs", replaceItem(cert::proofs, 0, s)) for s in concat(concat(rules, inputs), lengths)
+    ]
+}.
+
+pub identities(cert) = {
+    proof = cert::proof.
+    xs = proof::evaluations.
+    n = count(xs).
+    d = proof::degrees.
+    edits(i) = [
+        omit(xs, i),
+        replaceItem(xs, i, setField(xs[i], "lhs", xs[i]::lhs + 1)),
+        replaceItem(xs, i, xs[if(i == 0, n - 1, i - 1)])
+    ].
+    samples = [
+        setField(proof, "evaluations", changed) for i in arange(n) for changed in edits(i)
+    ].
+    degrees = [
+        setField(proof, "degrees", replaceItem(d, i, d[i] - 1)) for i in arange(count(d))
+    ].
+    wrong = if(cert::left == "shifted", [setField(cert, "right", "coincidence")], []).
+    concat([setField(cert, "proof", p) for p in concat(samples, degrees)], wrong)
+}.
+
+pub test_mutations() = {
+    proof = parseJson(
+        "{\"proofs\":[[{\"assume\":1},{\"apply\":{\"inputs\":[0],\"rule\":0}}],[{\"assume\":2}]]}"
+    ).
+    variants = certificates(proof).
+    count(variants) == 4 & variants[1]::proofs[0][1]::apply::inputs == [1] & variants[2]::proofs[1] == proof::proofs[1]
+}.

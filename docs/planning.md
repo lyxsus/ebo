@@ -44,7 +44,7 @@ slice of those two domains. It reuses the incremental query compiler's slot
 allocation and accepts two positive, unannotated edges with one common private
 slot. It discovers possible middle terms from the first edge and orients both
 incidence matrices from the slots. Reversals, atom order and repeated RDF
-assertions are covered by the [independent comparison](../conformance/compare_planning.py).
+assertions are covered by the [independent comparison](../conformance/process/planning.sh).
 A mismatched private slot, an extra guard, unsupported structure or a
 signature obligation gives a diagnostic. Use the general `match` evaluator
 for other patterns. There is no implicit graph-wide conversion.
