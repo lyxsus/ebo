@@ -270,3 +270,51 @@ a delayed loopback partition with synthetic inputs.
 ```sh
 python3 -m conformance.compare_remote_recovery target/release/ebo-remote
 ```
+
+## Check two provisioned worker endpoints
+
+The acceptance command uses a fixed, synthetic four-definition plan. Start
+with a complete rehearsal on one Linux machine.
+
+```sh
+python3 -m conformance.qualify_remote_hosts target/release/ebo loopback.json --loopback
+```
+
+For operator-provisioned hosts, place the exact same source file on both
+workers and the coordinator. Use this command to generate it from the reviewed
+checkout in a new directory. The fixture has no trailing newline.
+
+```sh
+python3 -c 'from conformance.compare_remote import DIAMOND; print(DIAMOND, end="")' > diamond.ebo
+sha256sum diamond.ebo
+```
+
+The SHA-256 must be
+`d4062d929522ee8deae1e3048b18e1779c303bfdd3b226274d58660ecc0c95a1`.
+Review the program and pin that digest in the three grants. Set `entry` to
+`plan`, `target` to `result` and the client mode to `progress`. Give each
+worker a distinct ID and its own server certificate. Authorize one controller
+and one separate read-only identity on both workers. Use only endpoints set
+aside for this test. The observer file is the TLS object with the three
+absolute paths `ca`, `certificate` and `key`. Keep all private material outside
+the checkout. The rehearsal's temporary CA and leaf keys must stay local.
+
+Run `ebo app remote serve worker.json` on each worker. On the controller,
+supply the two approved endpoints and their matching certificate files in
+the client grant, then run the following command with a new report path.
+
+```sh
+python3 -m conformance.qualify_remote_hosts target/release/ebo hosts.json \
+  --client client.json --observer-tls reader-tls.json
+```
+
+This checks the result against independent arithmetic, four logical receipts,
+both assignments and their live events before plan completion, runtime pins,
+clock brackets, offline replay, a completed resume and refusal of the observer
+as a controller by each host. Startup to observation is measured on one
+clock. The report omits addresses, tokens and private arguments.
+
+Two endpoints can share one physical machine. Establish separate host
+placement independently, record the test network conditions and verify the
+clock uncertainty treatment under controlled skew before closing the
+multi-machine gate.
