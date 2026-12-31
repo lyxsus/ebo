@@ -257,6 +257,9 @@ impl Engine<'_> {
         {
             self.demand = super::Demand::Value;
         }
+        if let Some(trace) = &mut self.semantic_trace {
+            trace.native(node, env.instance, name);
+        }
         let value = self.builtin(env, node, name, args);
         self.demand = saved;
         if !self.symbolic {
@@ -285,6 +288,9 @@ impl Engine<'_> {
     ) -> Result<Value> {
         self.graph_charge(env, node)?;
         let target = self.call_target(env, node, target)?;
+        if let Some(trace) = &mut self.semantic_trace {
+            trace.dispatch(node, env.instance, &target);
+        }
         let (mut frame, id, group) = match target {
             relation @ (Value::Relationship(_) | Value::Pattern(_)) => {
                 let r = self.relationship(env, node, relation)?;

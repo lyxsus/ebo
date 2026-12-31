@@ -1,6 +1,7 @@
 //! The syntax of whole files as RDF in which every name leads to what it
 //! means. Nothing is evaluated. The lossless tree of one file is
 //! `syntax(module)`, which knows no meanings.
+mod semantic;
 use crate::{
     BindingId, KindOfBinding, ModuleId, Program, Target, fields::Route, library,
     resources::defines_local, scope::parameter_of, standard::Native,
@@ -11,6 +12,13 @@ use std::collections::HashMap;
 
 /// The vocabulary that `reflect` already uses for syntax.
 const NS: &str = "urn:ebo:syntax:";
+
+/// Identity map for analyses that enrich the linked RDF snapshot.
+#[derive(Default)]
+pub struct SemanticIndex {
+    pub occurrences: Vec<(ModuleId, Node, NamedNode)>,
+    pub bindings: Vec<NamedNode>,
+}
 
 enum Meaning {
     /// Declared by this node: a definition, a parameter, a loop or a file.
@@ -26,6 +34,36 @@ impl Program {
     /// declares it or a standard name, or else an `iri`. `member` holds the
     /// fields that a path then reads.
     pub fn code(&self, files: &[ModuleId]) -> Vec<Triple> {
+        self.project_code(files, None, None)
+    }
+
+    /// All linked sources, augmented by the linker and optional static checker results.
+    pub fn semantic_graph(
+        &self,
+        kinds: impl IntoIterator<Item = (BindingId, &'static str)>,
+    ) -> Vec<Triple> {
+        self.project_code(&self.files(), Some(kinds.into_iter().collect()), None)
+    }
+
+    pub fn indexed_semantics(
+        &self,
+        kinds: impl IntoIterator<Item = (BindingId, &'static str)>,
+    ) -> (Vec<Triple>, SemanticIndex) {
+        let mut ids = SemanticIndex::default();
+        let rows = self.project_code(
+            &self.files(),
+            Some(kinds.into_iter().collect()),
+            Some(&mut ids),
+        );
+        (rows, ids)
+    }
+
+    fn project_code(
+        &self,
+        files: &[ModuleId],
+        kinds: Option<HashMap<BindingId, &'static str>>,
+        ids: Option<&mut SemanticIndex>,
+    ) -> Vec<Triple> {
         let mut nodes: Vec<(ModuleId, Node)> = vec![];
         for &file in files {
             self.collect(file, self.module(file).root.clone(), &mut nodes);
@@ -33,9 +71,22 @@ impl Program {
         let index: HashMap<&Node, usize> =
             nodes.iter().enumerate().map(|(i, (_, n))| (n, i)).collect();
         let digest = files.first().map_or("", |&f| &self.module(f).digest);
-        let name = |i: usize| NamedNode::new_unchecked(format!("{NS}program:{digest}:{i}"));
+        let prefix = if kinds.is_some() {
+            semantic::prefix(self)
+        } else {
+            format!("{NS}program:{digest}")
+        };
+        let name = |i: usize| NamedNode::new_unchecked(format!("{prefix}:{i}"));
         let word = |w: &str| NamedNode::new_unchecked(format!("{NS}{w}"));
         let mut facts = vec![];
+        let graph = semantic::Graph {
+            program: self,
+            prefix: &prefix,
+            index: &index,
+        };
+        if let Some(kinds) = &kinds {
+            graph.link(&mut facts, kinds);
+        }
         for (i, (owner, node)) in nodes.iter().enumerate() {
             let mut say = |p: &str, o: Term| facts.push(Triple::new(name(i), word(p), o));
             say("kind", word(&format!("{:?}", node.kind())).into());
@@ -67,24 +118,40 @@ impl Program {
             {
                 say("value", value.into());
             }
-            let meaning = self.meaning(*owner, node);
-            if let Some((meaning, members)) = meaning.or_else(|| self.term(*owner, node)) {
+            let meaning = self
+                .meaning(*owner, node)
+                .or_else(|| self.term(*owner, node));
+            if let Some((meaning, members)) = &meaning {
                 match meaning {
                     // A file that only gives data is not among the nodes.
                     Meaning::Place(node) => {
-                        if let Some(&at) = index.get(&node) {
+                        if let Some(&at) = index.get(node) {
                             say("target", name(at).into());
                         }
                     }
                     Meaning::Standard(iri) => {
-                        say("target", NamedNode::new_unchecked(iri).into());
+                        say("target", NamedNode::new_unchecked(iri.as_str()).into());
                     }
-                    Meaning::Term(iri) => say("iri", NamedNode::new_unchecked(iri).into()),
+                    Meaning::Term(iri) => say("iri", NamedNode::new_unchecked(iri.as_str()).into()),
                 }
                 if !members.is_empty() {
-                    say("member", Literal::new_simple_literal(members).into());
+                    say(
+                        "member",
+                        Literal::new_simple_literal(members.as_str()).into(),
+                    );
                 }
             }
+            if kinds.is_some() {
+                graph.describe(&mut facts, *owner, node, meaning.as_ref());
+            }
+        }
+        if let Some(ids) = ids {
+            ids.bindings = self.bindings().map(|(id, _)| graph.binding(id)).collect();
+            ids.occurrences = nodes
+                .into_iter()
+                .enumerate()
+                .map(|(i, (m, n))| (m, n, name(i)))
+                .collect();
         }
         facts
     }

@@ -1,0 +1,1303 @@
+# Native identities are resolved by the linker before applying any policy.
+# Missing effect policies stay opaque. Positions start at zero.
+...std::prelude.
+...std::rdf::prelude.
+...std::logic::prelude.
+{ triples, fromTriples, termInfo } = std::rdf.
+{ format } = std::text.
+e:: = <urn:ebo:semantic:v1:>.
+op:: = <urn:ebo:semantic:v1:native:>.
+slot:: = <urn:ebo:semantic:v1:slot:>.
+transfer:: = <urn:ebo:semantic:v1:transfer:>.
+
+graph e::contracts {
+    # Required fields constrain a consumer. Extra fields are produced only.
+    slot::before: e::FieldKey { e::fieldName "before"; e::declaredKind "Graph" }.
+    slot::after: e::FieldKey { e::fieldName "after"; e::declaredKind "Graph" }.
+    slot::removed: e::FieldKey { e::fieldName "removed"; e::declaredKind "Graph" }.
+    slot::inserted: e::FieldKey { e::fieldName "inserted"; e::declaredKind "Graph" }.
+    slot::base: e::FieldKey { e::fieldName "base"; e::declaredKind "String" }.
+    slot::target: e::FieldKey { e::fieldName "target"; e::declaredKind "String" }.
+    op::Vocabulary: e::NativeContract { e::memberKind "IRI" }.
+    op::Record: e::NativeContract { e::callableMember "apply" }.
+    op::Module: e::NativeContract { e::callableMember "apply"; e::indexPolicy "subject" }.
+    op::Snapshot: e::NativeContract { e::indexPolicy "subject" }.
+    op::Graph: e::NativeContract { e::indexPolicy "subjectOrTriple" }.
+    op::Rows: e::NativeContract { e::indexPolicy "rowKey" }.
+    op::Axis: e::NativeContract { e::indexPolicy "term"; e::valuesKind "Term" }.
+    op::Keyed: e::NativeContract { e::valuesKind "Rational" }.
+    op::Shard: e::NativeContract { e::valuesKind "Rational" }.
+    op::Frame: e::NativeContract { e::outputKind "Int", "Float" }.
+    op::Set: e::NativeContract { e::indexPolicy "term" }.
+    op::Fixed: e::NativeContract { e::indexPolicy "term" }.
+    op::List: e::NativeContract { e::indexPolicy "sequence"; e::positionalKind "FixedList" }.
+    op::Tuple: e::NativeContract { e::indexPolicy "sequence" }.
+    op::FixedList: e::NativeContract { e::indexPolicy "sequence" }.
+    op::candidates: e::NativeContract { e::effectPolicy "member"; e::resultKind "Candidates" }.
+    op::applyMany: e::NativeContract { e::effectPolicy "local"; e::resultKind "Placement" }.
+    op::rowSums: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "Int" }.
+    op::invokeGraph: e::NativeContract {
+        e::effectPolicy "local";
+        e::contractPosition 3;
+        e::resultField "output";
+        e::outputKind "Bool", "Bytes", "Float", "Graph", "Int", "IRI", "Rational", "String", "Term"
+    }.
+    op::observeDecision: e::NativeContract { e::optionName "observe"; e::optionValue "decision"; e::answerKind "String" }.
+    op::observeWitnesses: e::NativeContract { e::optionName "observe"; e::optionValue "witnesses"; e::answerKind "Int" }.
+    op::observeMember: e::NativeContract { e::optionName "observe"; e::optionValue "member"; e::answerKind "Bool" }.
+    op::Numeric: e::NativeContract { e::acceptedKind "Int", "Rational", "Decimal", "Float", "DenseTensor" }.
+    op::StringSum: e::NativeContract {
+        e::infix "+";
+        e::firstInputKind "String";
+        e::secondInputKind "String";
+        e::resultKind "String"
+    }.
+    op::Add: e::NativeContract { e::overload "+" }.
+    op::Subtract: e::NativeContract { e::overload "-" }.
+    op::Multiply: e::NativeContract { e::overload "*" }.
+    op::Divide: e::NativeContract { e::overload "/" }.
+    op::Power: e::NativeContract { e::overload "^" }.
+    op::GraphUnion: e::NativeContract {
+        e::infix "|";
+        e::firstInputKind "Graph";
+        e::secondInputKind "Graph";
+        e::resultKind "Graph"
+    }.
+    op::GraphDifference: e::NativeContract {
+        e::infix "-";
+        e::firstInputKind "Graph";
+        e::secondInputKind "Graph";
+        e::resultKind "Graph"
+    }.
+    op::RowsJoin: e::NativeContract {
+        e::infix "&";
+        e::firstInputKind "Rows";
+        e::secondInputKind "Rows";
+        e::resultKind "Rows"
+    }.
+    op::RowsUnion: e::NativeContract {
+        e::infix "|";
+        e::firstInputKind "Rows";
+        e::secondInputKind "Rows";
+        e::resultKind "Rows"
+    }.
+    op::RowsDifference: e::NativeContract {
+        e::infix "-";
+        e::firstInputKind "Rows";
+        e::secondInputKind "Rows";
+        e::resultKind "Rows"
+    }.
+    op::PatternJoin: e::NativeContract {
+        e::infix "&";
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Pattern";
+        e::resultKind "Pattern"
+    }.
+    op::PatternUnion: e::NativeContract {
+        e::infix "|";
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Pattern";
+        e::resultKind "Pattern"
+    }.
+    op::PatternDifference: e::NativeContract {
+        e::infix "-";
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Pattern";
+        e::resultKind "Pattern"
+    }.
+    op::DenseProduct: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "DenseTensor";
+        e::secondInputKind "DenseTensor";
+        e::resultKind "DenseTensor";
+        e::resultPolicy "product"
+    }.
+    op::TensorByTensor: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Tensor";
+        e::secondInputKind "Tensor";
+        e::resultKind "Tensor"
+    }.
+    op::MatrixByVector: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Matrix";
+        e::secondInputKind "Vector";
+        e::resultKind "Vector"
+    }.
+    op::MatrixByMatrix: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Matrix";
+        e::secondInputKind "Matrix";
+        e::resultKind "Matrix"
+    }.
+    op::PatternByPattern: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Pattern";
+        e::resultKind "Relationship"
+    }.
+    op::PatternByRelationship: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Relationship";
+        e::resultKind "Relationship"
+    }.
+    op::RelationshipByPattern: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Relationship";
+        e::secondInputKind "Pattern";
+        e::resultKind "Relationship"
+    }.
+    op::RelationshipByRelationship: e::NativeContract {
+        e::infix "@";
+        e::firstInputKind "Relationship";
+        e::secondInputKind "Relationship";
+        e::resultKind "Relationship"
+    }.
+    op::Relationship: e::NativeContract { e::applicationInput "Path"; e::resultKind "Path"; e::effectPolicy "local" }.
+    op::caseOf: e::NativeContract { e::handlerPosition 2 }.
+    <urn:ebo:semantic:v1:native:incremental::replay>: e::NativeContract { e::callbackPosition 3 }.
+    op::comparePlans: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::anyOver: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::lossAfter: e::NativeContract { e::resultKind "Float"; e::effectPolicy "local" }.
+    op::lossBefore: e::NativeContract { e::resultKind "Float"; e::effectPolicy "local" }.
+    op::parameterGradients: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "local" }.
+    op::featureGradients: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "local" }.
+    op::frame: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "local" }.
+    op::columnKeys: e::NativeContract { e::resultKind "Axis"; e::effectPolicy "local" }.
+    op::editor: e::NativeContract { e::effectPolicy "local" }.
+    op::describe: e::NativeContract { e::effectPolicy "local" }.
+    op::validators: e::NativeContract { e::resultKind "Graph"; e::effectPolicy "local" }.
+    op::numericFields: e::NativeContract { e::resultKind "List"; e::elementKind "IRI"; e::effectPolicy "local" }.
+    op::properties: e::NativeContract { e::resultKind "List"; e::elementKind "IRI"; e::effectPolicy "local" }.
+    op::pullback: e::NativeContract { e::resultKind "Vector"; e::effectPolicy "local" }.
+    op::Ask: e::NativeContract { e::requestTag true }.
+    op::Clock: e::NativeContract { e::requestTag true }.
+    op::Close: e::NativeContract { e::requestTag true }.
+    op::Get: e::NativeContract { e::requestTag true }.
+    op::Open: e::NativeContract { e::requestTag true }.
+    op::Process: e::NativeContract { e::requestTag true }.
+    op::ReadLine: e::NativeContract { e::requestTag true }.
+    op::batchMean: e::NativeContract { e::resultPolicy "batchMean"; e::sizeOption "chunkSize"; e::callbackPosition 0 }.
+    op::checkRefinement: e::NativeContract { e::callbackPosition 1 }.
+    op::checkTraining: e::NativeContract { e::callbackPosition 0, 1; e::resultKind "TrainingCheck" }.
+    op::discover: e::NativeContract { e::callbackPosition 0; e::resultKind "CountPlan" }.
+    op::expectation: e::NativeContract { e::resultPolicy "expectation"; e::drawPosition 0; e::callbackPosition 1 }.
+    op::featurize: e::NativeContract { e::resultPolicy "features"; e::projectionPosition 1 }.
+    op::fixpoint: e::NativeContract { e::callbackPosition 0 }.
+    op::forall: e::NativeContract {
+        e::elementPosition 0;
+        e::callbackPosition 1;
+        e::listDomainResult "Bool";
+        e::typeDomainResult "Claim"
+    }.
+    op::gradient: e::NativeContract { e::resultPolicy "gradient"; e::callbackPosition 0; e::deferUnary true }.
+    op::hessian: e::NativeContract { e::resultPolicy "hessian"; e::callbackPosition 0; e::deferUnary true }.
+    op::hvp: e::NativeContract { e::resultPolicy "hvp"; e::callbackPosition 0 }.
+    op::iterate: e::NativeContract {
+        e::resultPolicy "iterate";
+        e::callbackPosition 2;
+        e::positionDomain "OrdinalIndex"
+    }.
+    op::MatrixIndex: e::NativeContract {
+        e::acceptedKind "List", "FixedList", "Tuple", "DenseTensor", "Mapped";
+        e::valueCheck "each selected factor must be a floating matrix"
+    }.
+    op::OrdinalIndex: e::NativeContract {
+        e::acceptedKind
+            "List",
+            "FixedList",
+            "Tuple",
+            "Bytes",
+            "Axis",
+            "Graph",
+            "Rows",
+            "Set",
+            "Fixed",
+            "DenseTensor",
+            "Mapped";
+        e::valueCheck "a valid position in the receiver at every visited step"
+    }.
+    op::jacobian: e::NativeContract { e::resultPolicy "jacobian"; e::callbackPosition 0; e::deferUnary true }.
+    op::jvp: e::NativeContract { e::resultPolicy "forward"; e::callbackPosition 0 }.
+    op::map: e::NativeContract {
+        e::resultPolicy "map";
+        e::elementPosition 1;
+        e::callbackPosition 0;
+        e::acceptedKind "Path", "Mapped";
+        e::axisResult "Mapped"
+    }.
+    op::Mapped: e::NativeContract { e::indexPolicy "axisKey" }.
+    op::recompute: e::NativeContract { e::callbackPosition 0 }.
+    op::refine: e::NativeContract { e::callbackPosition 1 }.
+    op::refreshFeatures: e::NativeContract { e::projectionPosition 2 }.
+    op::remember: e::NativeContract { e::deferUnary true }.
+    op::valueAndGrad: e::NativeContract { e::resultPolicy "valueGradient"; e::callbackPosition 0 }.
+    op::vjp: e::NativeContract { e::resultPolicy "backward"; e::callbackPosition 0 }.
+    op::continueTraining: e::NativeContract { e::resultKind "Training"; e::effectPolicy "host" }.
+    op::framePullback: e::NativeContract { e::resultKind "Backward"; e::effectPolicy "host" }.
+    op::graphPullback: e::NativeContract { e::resultKind "Backward"; e::effectPolicy "host" }.
+    op::httpRequest: e::NativeContract { e::effectPolicy "host" }.
+    op::load: e::NativeContract { e::unaryFirstKind "String"; e::effectPolicy "host"; e::resultKind "Graph" }.
+    op::observe: e::NativeContract { e::contractPosition 1; e::acceptsAnnotation true; e::effectPolicy "host" }.
+    op::propose: e::NativeContract { e::resultKind "Graph"; e::effectPolicy "host" }.
+    op::resolveCells: e::NativeContract { e::resultPolicy "resolveCells"; e::effectPolicy "host" }.
+    op::scoreFrame: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "host" }.
+    op::scoreGraph: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "host" }.
+    op::trainFrame: e::NativeContract { e::resultKind "Training"; e::effectPolicy "host" }.
+    op::trainGraph: e::NativeContract { e::resultKind "Training"; e::effectPolicy "host" }.
+    op::Cardinality: e::NativeContract { e::effectPolicy "local" }.
+    op::Float32: e::NativeContract { e::effectPolicy "local"; e::resultKind "Float" }.
+    op::Float64: e::NativeContract { e::effectPolicy "local"; e::resultKind "Float" }.
+    op::GF: e::NativeContract { e::effectPolicy "local" }.
+    op::Matrix: e::NativeContract { e::effectPolicy "local" }.
+    # Successful updates and restores preserve the parameter tree.
+    op::optimizerParams: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "params";
+        e::resultPolicy "parameterTree";
+        e::effectPolicy "local"
+    }.
+    op::optimizerFirst: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "first";
+        e::resultPolicy "parameterTree";
+        e::effectPolicy "local"
+    }.
+    op::optimizerSecond: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "second";
+        e::resultPolicy "parameterTree";
+        e::effectPolicy "local"
+    }.
+    op::optimizerStep: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "step";
+        e::resultKind "Int";
+        e::effectPolicy "local"
+    }.
+    op::optimizerRate: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "rate";
+        e::resultKind "Float";
+        e::effectPolicy "local"
+    }.
+    op::optimizerRng: e::NativeContract {
+        e::methodOf "Optimizer";
+        e::methodName "rng";
+        e::resultKind "Stream";
+        e::effectPolicy "local"
+    }.
+    op::adamw: e::NativeContract {
+        e::resultPolicy "optimizer";
+        e::binaryFirstKind "Optimizer";
+        e::effectPolicy "local";
+        e::resultKind "Optimizer"
+    }.
+    op::add: e::NativeContract { e::effectPolicy "local"; e::resultKind "Snapshot" }.
+    op::addmm: e::NativeContract { e::resultPolicy "addProduct"; e::effectPolicy "local" }.
+    op::adjoint: e::NativeContract { e::resultKind "Matrix"; e::effectPolicy "local" }.
+    op::advance: e::NativeContract { e::schemaPosition 0; e::effectPolicy "local"; e::resultKind "Watch" }.
+    op::align: e::NativeContract { e::resultPolicy "align"; e::effectPolicy "local" }.
+    op::answer: e::NativeContract { e::readsAnswer true; e::effectPolicy "local" }.
+    op::appendRows: e::NativeContract { e::effectPolicy "local" }.
+    op::applyDelta: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "recordCase";
+        e::firstInputKind "Graph";
+        e::recordPosition 1;
+        e::resultKind "Graph";
+        e::caseField "base";
+        e::presentLayout op::compactDelta;
+        e::absentLayout op::graphDelta
+    }.
+    op::arange: e::NativeContract { e::resultKind "List"; e::elementKind "Int"; e::effectPolicy "local" }.
+    op::argmax: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::asNat: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::assembleCode: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::asserted: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::at: e::NativeContract { e::effectPolicy "local" }.
+    op::atLeast: e::NativeContract {
+        e::firstInputKind "Pattern";
+        e::secondInputKind "Int";
+        e::effectPolicy "local";
+        e::resultKind "Pattern"
+    }.
+    op::axis: e::NativeContract { e::resultKind "Axis"; e::effectPolicy "local" }.
+    op::bernoulli: e::NativeContract { e::effectPolicy "local" }.
+    op::buildIndex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Index" }.
+    op::byteLength: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::cachedAttention: e::NativeContract { e::effectPolicy "local" }.
+    op::canonicalize: e::NativeContract { e::effectPolicy "local"; e::resultKind "Snapshot" }.
+    op::cards: e::NativeContract {
+        e::binaryFirstKind "Watch";
+        e::ternaryFirstKind "Snapshot";
+        e::effectPolicy "local";
+        e::resultKind "Cards"
+    }.
+    op::categorical: e::NativeContract { e::effectPolicy "local" }.
+    op::causalAttention: e::NativeContract { e::effectPolicy "local" }.
+    op::causalMask: e::NativeContract {
+        e::resultPolicy "causalMask";
+        e::effectPolicy "local";
+        e::resultKind "DenseTensor";
+        e::elementKind "Float32";
+        e::acceptedKind "Float16", "BFloat16", "Float32", "Float64";
+        e::preservesKind "Float64"
+    }.
+    op::cellEvidence: e::NativeContract { e::resultPolicy "cellEvidence"; e::effectPolicy "local" }.
+    op::checkCut: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::checkDot: e::NativeContract { e::resultKind "DotCheck"; e::effectPolicy "local" }.
+    op::checkRetry: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::checkTypes: e::NativeContract { e::effectPolicy "local"; e::binaryResult "Rows"; e::ternaryResult "Check" }.
+    op::cholesky: e::NativeContract { e::effectPolicy "local" }.
+    op::choose: e::NativeContract { e::effectPolicy "local" }.
+    op::chunk: e::NativeContract { e::preservesKind "DenseTensor"; e::wrapResult "List"; e::effectPolicy "local" }.
+    op::claimOf: e::NativeContract { e::effectPolicy "local"; e::resultKind "Clause" }.
+    op::closure: e::NativeContract { e::effectPolicy "local"; e::resultKind "Relationship" }.
+    op::codepoints: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "Int" }.
+    op::columnAt: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::columnSum: e::NativeContract { e::effectPolicy "local" }.
+    op::columnValues: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::combine: e::NativeContract { e::effectPolicy "local" }.
+    op::compactDelta: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "record";
+        e::firstInputKind "Graph";
+        e::secondInputKind "Graph";
+        e::requiredSlot slot::base, slot::target, slot::removed, slot::inserted
+    }.
+    op::compilePool: e::NativeContract { e::effectPolicy "local"; e::resultKind "PoolPlan" }.
+    op::compileQuery: e::NativeContract {
+        e::answerOption "observe";
+        e::defaultAnswer "member";
+        e::effectPolicy "local";
+        e::resultKind "QueryPlan"
+    }.
+    op::complete: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::completeRows: e::NativeContract { e::resultPolicy "completeRows"; e::effectPolicy "local" }.
+    op::compress: e::NativeContract { e::effectPolicy "local" }.
+    op::concat: e::NativeContract { e::effectPolicy "local" }.
+    op::concatLast: e::NativeContract { e::resultPolicy "concatenate"; e::effectPolicy "local" }.
+    op::conclusions: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::conforms: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::contains: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::contract: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::cos: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    # A path produces a count only when traversal evidence has settled.
+    op::count: e::NativeContract {
+        e::resultPolicy "count";
+        e::effectPolicy "local";
+        e::acceptedKind "Graph", "List", "FixedList", "Set", "Fixed", "Rows", "Axis", "DenseTensor", "Path";
+        e::pendingKind "Path";
+        e::settledKind "Int"
+    }.
+    op::crossEntropy: e::NativeContract {
+        e::resultPolicy "classification";
+        e::effectPolicy "local";
+        e::acceptedKind "Float32", "Float64";
+        e::resultKind "Float";
+        e::valueCheck "targets must index the class axis in batch order"
+    }.
+    op::current: e::NativeContract { e::schemaPosition 0; e::effectPolicy "local"; e::resultKind "Rows" }.
+    op::dataset: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::decode: e::NativeContract { e::effectPolicy "local"; e::resultKind "Description" }.
+    op::decompress: e::NativeContract { e::effectPolicy "local" }.
+    op::dequantize: e::NativeContract { e::resultPolicy "unpack"; e::effectPolicy "local" }.
+    op::derive: e::NativeContract { e::effectPolicy "local"; e::resultKind "Derivation" }.
+    op::diag: e::NativeContract { e::effectPolicy "local" }.
+    op::diff: e::NativeContract { e::effectPolicy "local"; e::resultKind "Interaction" }.
+    op::diffByKey: e::NativeContract {
+        e::firstInputKind "Cards";
+        e::secondInputKind "Cards";
+        e::effectPolicy "local";
+        e::resultKind "Interaction"
+    }.
+    op::digest: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::discoverChoice: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::discoverGather: e::NativeContract { e::effectPolicy "local" }.
+    op::discoverPool: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::discoverQuery: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::discoverRules: e::NativeContract { e::effectPolicy "local"; e::resultKind "RuleDiscovery" }.
+    op::discoverTable: e::NativeContract { e::effectPolicy "local"; e::resultKind "LookupTable" }.
+    op::discoverTop: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::distinguish: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::dot: e::NativeContract { e::resultPolicy "dot"; e::effectPolicy "local" }.
+    op::drop: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "removeKey" }.
+    op::dropRows: e::NativeContract { e::resultKind "Matrix"; e::effectPolicy "local" }.
+    op::dtype: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::edge: e::NativeContract { e::effectPolicy "local"; e::resultKind "Relationship" }.
+    op::eigen: e::NativeContract { e::effectPolicy "local" }.
+    op::emptyMap: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "emptyMap" }.
+    op::encode: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::entries: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "entries" }.
+    op::enumerate: e::NativeContract { e::effectPolicy "local" }.
+    op::equalRange: e::NativeContract { e::effectPolicy "local" }.
+    op::equivalent: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::evidenceFor: e::NativeContract { e::effectPolicy "local"; e::resultKind "Evidence" }.
+    op::execute: e::NativeContract { e::passesAnswer true; e::effectPolicy "local"; e::resultKind "Execution" }.
+    op::executeCode: e::NativeContract { e::effectPolicy "local" }.
+    op::executeWeights: e::NativeContract { e::answerKind "Rational"; e::effectPolicy "local"; e::resultKind "PoolRun" }.
+    op::exists: e::NativeContract {
+        e::resultPolicy "pathExists";
+        e::effectPolicy "local";
+        e::settledKind "Bool";
+        e::binaryResult "Description"
+    }.
+    op::exp: e::NativeContract {
+        e::resultPolicy "elementwise";
+        e::acceptedKind "Int", "Float", "Decimal", "Rational";
+        e::scalarResult "Float";
+        e::effectPolicy "local"
+    }.
+    op::expandRanges: e::NativeContract { e::effectPolicy "local" }.
+    op::expectPlan: e::NativeContract { e::effectPolicy "local"; e::resultKind "Rational" }.
+    op::exports: e::NativeContract { e::effectPolicy "local" }.
+    op::extend: e::NativeContract { e::effectPolicy "local"; e::resultKind "RulePlan" }.
+    op::extension: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::fakeQuantize: e::NativeContract {
+        e::resultPolicy "fakePack";
+        e::computeKind "Float32";
+        e::sizeOption "groupSize";
+        e::effectPolicy "local"
+    }.
+    op::featureChanges: e::NativeContract { e::resultPolicy "featureChanges"; e::effectPolicy "local" }.
+    op::fileName: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::fill: e::NativeContract { e::resultPolicy "fill"; e::effectPolicy "local" }.
+    op::findRegex: e::NativeContract { e::effectPolicy "local" }.
+    op::findText: e::NativeContract { e::effectPolicy "local" }.
+    op::first: e::NativeContract { e::effectPolicy "local" }.
+    op::floor: e::NativeContract { e::effectPolicy "local" }.
+    op::format: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "domain";
+        e::argumentMode "each";
+        e::acceptedKind "String", "Int", "Decimal", "Rational", "Float";
+        e::valueCheck "exact numbers must have finite decimal expansions";
+        e::resultKind "String"
+    }.
+    op::freeze: e::NativeContract { e::resultPolicy "freeze"; e::effectPolicy "local" }.
+    op::fromBase64: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::fromHex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::fromTriples: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::fromUtf8: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::gather: e::NativeContract { e::resultPolicy "gather"; e::preservesKind "DenseTensor"; e::effectPolicy "local" }.
+    op::gcd: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::gelu: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::geluNew: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::get: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "lookupKey" }.
+    op::graphDelta: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "record";
+        e::firstInputKind "Graph";
+        e::secondInputKind "Graph";
+        e::requiredSlot slot::before, slot::after;
+        e::extraSlot slot::removed, slot::inserted
+    }.
+    op::graphEntries: e::NativeContract { e::effectPolicy "local" }.
+    op::groupByKey: e::NativeContract { e::resultPolicy "group"; e::effectPolicy "local" }.
+    op::identity: e::NativeContract { e::effectPolicy "local" }.
+    op::if: e::NativeContract { e::effectPolicy "local" }.
+    op::incidence: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::indexByKey: e::NativeContract { e::resultPolicy "index"; e::effectPolicy "local" }.
+    op::indexRevision: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::inner: e::NativeContract { e::effectPolicy "local" }.
+    op::instantiate: e::NativeContract { e::effectPolicy "local" }.
+    op::int8Linear: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Float32" }.
+    op::intersectAll: e::NativeContract { e::effectPolicy "local"; e::resultKind "Rows" }.
+    op::inverse: e::NativeContract { e::resultKind "Matrix"; e::effectPolicy "local" }.
+    op::isNull: e::NativeContract { e::effectPolicy "local" }.
+    op::isomorphic: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::join: e::NativeContract { e::effectPolicy "local" }.
+    op::joinPairs: e::NativeContract { e::effectPolicy "local" }.
+    op::jsonKind: e::NativeContract { e::effectPolicy "local" }.
+    op::keyed: e::NativeContract { e::resultPolicy "keyed"; e::resultKind "Keyed"; e::effectPolicy "local" }.
+    op::keyedScores: e::NativeContract { e::callbackPosition 0 }.
+    op::keys: e::NativeContract { e::resultPolicy "axis"; e::resultKind "Axis"; e::effectPolicy "local" }.
+    op::known: e::NativeContract { e::effectPolicy "local" }.
+    op::layerNorm: e::NativeContract { e::resultPolicy "normalize"; e::effectPolicy "local" }.
+    op::lcm: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::leastSquares: e::NativeContract { e::effectPolicy "local" }.
+    op::lexRegex: e::NativeContract { e::effectPolicy "local" }.
+    op::linear: e::NativeContract { e::resultPolicy "linear"; e::effectPolicy "local" }.
+    op::linearAlgebra: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultKind "Namespace";
+        e::elementKind "LinearAlgebra"
+    }.
+    op::LinearNorm: e::NativeContract {
+        e::methodOf "LinearAlgebra";
+        e::methodName "norm";
+        e::unaryResult "Float";
+        e::effectPolicy "local"
+    }.
+    op::LinearAdd: e::NativeContract {
+        e::methodOf "LinearAlgebra";
+        e::methodName "add";
+        e::binaryResult "Float";
+        e::effectPolicy "local"
+    }.
+    op::lines: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "String" }.
+    op::location: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::log: e::NativeContract {
+        e::resultPolicy "elementwise";
+        e::acceptedKind "Int", "Float", "Decimal", "Rational";
+        e::scalarResult "Float";
+        e::effectPolicy "local"
+    }.
+    op::lookup: e::NativeContract { e::effectPolicy "local" }.
+    op::lora: e::NativeContract { e::resultPolicy "adapt"; e::positionDomain "MatrixIndex"; e::effectPolicy "local" }.
+    op::loraInit: e::NativeContract { e::resultPolicy "adapter"; e::sizeOption "rank"; e::effectPolicy "local" }.
+    op::lower: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::matchTexts: e::NativeContract { e::effectPolicy "local" }.
+    op::matchesRegex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::materialize: e::NativeContract { e::effectPolicy "local"; e::resultKind "Snapshot" }.
+    op::materializeCounts: e::NativeContract { e::effectPolicy "local" }.
+    op::matmul: e::NativeContract { e::resultPolicy "product"; e::effectPolicy "local" }.
+    op::matrix: e::NativeContract { e::resultKind "Matrix"; e::effectPolicy "local" }.
+    op::max: e::NativeContract {
+        e::resultPolicy "maximum";
+        e::effectPolicy "local";
+        e::acceptedKind "Int", "Float", "Rational", "Decimal"
+    }.
+    op::mean: e::NativeContract {
+        e::resultPolicy "reduce";
+        e::initialKind "Int";
+        e::divideByLength true;
+        e::effectPolicy "local"
+    }.
+    op::meanLast: e::NativeContract { e::resultPolicy "last"; e::effectPolicy "local" }.
+    op::mergeExports: e::NativeContract { e::effectPolicy "local"; e::exportPolicy "merge"; e::resultKind "Namespace" }.
+    op::mergeLora: e::NativeContract {
+        e::resultPolicy "mergeAdapter";
+        e::positionDomain "MatrixIndex";
+        e::effectPolicy "local"
+    }.
+    op::min: e::NativeContract {
+        e::resultPolicy "minimum";
+        e::effectPolicy "local";
+        e::acceptedKind "Int", "Float", "Rational", "Decimal"
+    }.
+    op::modelBundle: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::modelInfo: e::NativeContract { e::effectPolicy "local" }.
+    op::moduleOf: e::NativeContract { e::effectPolicy "local"; e::exportPolicy "single"; e::resultKind "Namespace" }.
+    op::moduleRevision: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::norm: e::NativeContract { e::effectPolicy "local" }.
+    op::normal: e::NativeContract { e::effectPolicy "local" }.
+    op::null: e::NativeContract { e::effectPolicy "local"; e::resultKind "Null" }.
+    op::objects: e::NativeContract { e::resultKind "Set"; e::effectPolicy "local" }.
+    op::onesLike: e::NativeContract {
+        e::resultPolicy "sameShape";
+        e::preservesKind "DenseTensor";
+        e::effectPolicy "local"
+    }.
+    op::orient: e::NativeContract { e::effectPolicy "local" }.
+    op::otherwise: e::NativeContract { e::resultPolicy "otherwise"; e::effectPolicy "local" }.
+    op::packColumn: e::NativeContract { e::effectPolicy "local" }.
+    op::packIndex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Discovery" }.
+    op::packTexts: e::NativeContract { e::effectPolicy "local" }.
+    op::parseCsv: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "domain";
+        e::argumentMode "one";
+        e::acceptedKind "String";
+        e::resultKind "List";
+        e::elementWrapper "List";
+        e::elementKind "String"
+    }.
+    op::parseExpression: e::NativeContract { e::effectPolicy "local"; e::resultKind "Syntax" }.
+    op::parseFloat: e::NativeContract { e::effectPolicy "local" }.
+    op::parseInt: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::parseJson: e::NativeContract { e::effectPolicy "local" }.
+    op::parseProgram: e::NativeContract { e::effectPolicy "local"; e::resultKind "Syntax" }.
+    op::parseSource: e::NativeContract { e::effectPolicy "local"; e::resultKind "Syntax" }.
+    op::parseXml: e::NativeContract { e::effectPolicy "local" }.
+    op::pinv: e::NativeContract { e::effectPolicy "local" }.
+    op::place: e::NativeContract { e::passesAnswer true; e::effectPolicy "local"; e::resultKind "Deployment" }.
+    op::position: e::NativeContract { e::effectPolicy "local" }.
+    op::present: e::NativeContract { e::resultPolicy "present"; e::effectPolicy "local" }.
+    op::preview: e::NativeContract { e::passesAnswer true; e::effectPolicy "local"; e::resultKind "Preview" }.
+    op::project: e::NativeContract { e::preservesKind "Pattern", "Rows"; e::effectPolicy "local" }.
+    op::prove: e::NativeContract { e::effectPolicy "local" }.
+    op::proveRule: e::NativeContract { e::effectPolicy "local"; e::resultKind "RuleProof" }.
+    op::put: e::NativeContract { e::effectPolicy "local"; e::resultPolicy "insertKey" }.
+    op::quantize: e::NativeContract {
+        e::resultPolicy "pack";
+        e::computeKind "Float32";
+        e::sizeOption "groupSize";
+        e::effectPolicy "local";
+        e::resultKind "Quantized"
+    }.
+    op::quantizedWeight: e::NativeContract {
+        e::resultPolicy "restoreWeight";
+        e::computeKind "Float32";
+        e::packFactor 8;
+        e::sizeOption "groupSize";
+        e::effectPolicy "local";
+        e::resultKind "Quantized"
+    }.
+    op::random: e::NativeContract { e::effectPolicy "local"; e::resultKind "Stream" }.
+    op::rangeSums: e::NativeContract { e::effectPolicy "local" }.
+    op::rank: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::rankCards: e::NativeContract { e::ternaryFirstKind "Cards"; e::effectPolicy "local"; e::resultKind "Cards" }.
+    op::rankTexts: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::readColumn: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::recheck: e::NativeContract { e::effectPolicy "local"; e::resultKind "Interaction" }.
+    op::reduce: e::NativeContract { e::effectPolicy "local" }.
+    op::reduceSum: e::NativeContract { e::effectPolicy "local" }.
+    op::reflect: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::relu: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::remove: e::NativeContract { e::effectPolicy "local"; e::resultKind "Snapshot" }.
+    op::repeatAxis: e::NativeContract { e::resultPolicy "repeat"; e::preservesKind "DenseTensor"; e::effectPolicy "loca\
+        l" }.
+    op::repeated: e::NativeContract { e::effectPolicy "local" }.
+    op::replace: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::replaceRegex: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::reportGraph: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::represent: e::NativeContract { e::effectPolicy "local"; e::resultKind "Representation" }.
+    op::require: e::NativeContract { e::effectPolicy "local" }.
+    op::reshape: e::NativeContract {
+        e::denseInputArity 2;
+        e::resultPolicy "reshape";
+        e::sizeVectorPosition 1;
+        e::sizeVectorArity 2;
+        e::preservesKind "DenseTensor";
+        e::effectPolicy "local"
+    }.
+    op::restoreModel: e::NativeContract { e::effectPolicy "local" }.
+    op::restoreTraining: e::NativeContract { e::resultPolicy "restoreState"; e::effectPolicy "local"; e::resultKind "Op\
+        timizer" }.
+    op::reverseDelta: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "recordCase";
+        e::recordPosition 0;
+        e::caseField "base";
+        e::presentLayout op::compactDelta;
+        e::absentLayout op::graphDelta
+    }.
+    op::reviseProgram: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::rmsNorm: e::NativeContract { e::resultPolicy "normalize"; e::effectPolicy "local" }.
+    op::rope: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Float32" }.
+    op::rowRecords: e::NativeContract {
+        e::resultPolicy "rowRecords";
+        e::schemaPosition 0;
+        e::resultKind "List";
+        e::effectPolicy "local"
+    }.
+    op::rowTensors: e::NativeContract { e::effectPolicy "local" }.
+    op::rsqrt: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::rule: e::NativeContract { e::effectPolicy "local"; e::resultKind "Clause" }.
+    op::ruleResults: e::NativeContract { e::effectPolicy "local" }.
+    op::runPlan: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::runningSum: e::NativeContract { e::effectPolicy "local" }.
+    op::sameInstance: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::scatterAdd: e::NativeContract { e::effectPolicy "local" }.
+    op::schema: e::NativeContract { e::resultKind "Graph"; e::effectPolicy "local" }.
+    op::scoreCards: e::NativeContract { e::effectPolicy "local"; e::resultKind "Cards" }.
+    op::searchTexts: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::selectCard: e::NativeContract { e::binaryFirstKind "Cards"; e::effectPolicy "local"; e::resultKind "Selection" }.
+    op::selectGraph: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::series: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::sgd: e::NativeContract {
+        e::resultPolicy "optimizer";
+        e::binaryFirstKind "Optimizer";
+        e::effectPolicy "local";
+        e::resultKind "Optimizer"
+    }.
+    op::sha256: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::shapeOf: e::NativeContract { e::resultPolicy "dimensions"; e::effectPolicy "local" }.
+    op::shard: e::NativeContract { e::resultKind "Shard"; e::effectPolicy "local" }.
+    op::shuffle: e::NativeContract { e::effectPolicy "local" }.
+    op::sigmoid: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::signbit: e::NativeContract { e::effectPolicy "local" }.
+    op::silu: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::simplify: e::NativeContract { e::effectPolicy "local" }.
+    op::sin: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::singleton: e::NativeContract { e::resultKind "Set"; e::effectPolicy "local" }.
+    op::size: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::slice: e::NativeContract {
+        e::resultPolicy "slice";
+        e::preservesKind "DenseTensor", "Bytes";
+        e::effectPolicy "local"
+    }.
+    op::snapshot: e::NativeContract { e::effectPolicy "local"; e::resultKind "Snapshot" }.
+    op::softmax: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::solve: e::NativeContract { e::effectPolicy "local"; e::unaryResult "Solution" }.
+    op::solveReport: e::NativeContract { e::effectPolicy "local" }.
+    op::sortIndex: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::sortOrder: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "domain";
+        e::argumentMode "elements";
+        e::acceptedKind "String", "Int";
+        e::elementKind "Int";
+        e::resultKind "List"
+    }.
+    op::split: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "String" }.
+    op::sqrt: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::square: e::NativeContract {
+        e::resultPolicy "square";
+        e::acceptedKind "Int", "Float", "Decimal", "Rational";
+        e::scalarResult "Float";
+        e::effectPolicy "local"
+    }.
+    op::stopGradient: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::storageSlot: e::NativeContract { e::effectPolicy "local"; e::resultKind "Int" }.
+    op::subjects: e::NativeContract { e::effectPolicy "local"; e::resultKind "Path" }.
+    op::substitute: e::NativeContract { e::effectPolicy "local" }.
+    op::substream: e::NativeContract { e::effectPolicy "local"; e::resultKind "Stream" }.
+    op::successors: e::NativeContract { e::effectPolicy "local" }.
+    op::sum: e::NativeContract {
+        e::resultPolicy "reduce";
+        e::initialKind "Int";
+        e::effectPolicy "local"
+    }.
+    op::svd: e::NativeContract { e::effectPolicy "local" }.
+    op::syntax: e::NativeContract { e::effectPolicy "local"; e::resultKind "Syntax" }.
+    op::syntaxRoot: e::NativeContract { e::effectPolicy "local"; e::resultKind "IRI" }.
+    op::syntaxText: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::tableBytes: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::tabulate: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::take: e::NativeContract { e::effectPolicy "local" }.
+    op::tanh: e::NativeContract { e::resultPolicy "elementwise"; e::effectPolicy "local" }.
+    op::tensor: e::NativeContract {
+        e::resultPolicy "construct";
+        e::sizeVectorPosition 1;
+        e::sizeVectorArity 3;
+        e::dtypePosition 0;
+        e::effectPolicy "local"
+    }.
+    op::tensorBytes: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::tensorGraph: e::NativeContract { e::effectPolicy "local"; e::resultKind "Graph" }.
+    op::termComponents: e::NativeContract { e::effectPolicy "local" }.
+    op::termInfo: e::NativeContract { e::effectPolicy "local" }.
+    op::textIndex: e::NativeContract { e::effectPolicy "local" }.
+    op::textsAt: e::NativeContract { e::effectPolicy "local" }.
+    op::theory: e::NativeContract { e::effectPolicy "local"; e::resultKind "Theory" }.
+    op::toBase64: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::toCsv: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::toFloat32: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Float32" }.
+    op::toHex: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::toJson: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "domain";
+        e::argumentMode "one";
+        e::acceptedKind "String", "Int", "Decimal", "Rational", "Bool", "Null", "List", "Record";
+        e::recursiveElements true;
+        e::valueCheck "all exact numbers must have finite decimal expansions";
+        e::resultKind "String"
+    }.
+    op::toList: e::NativeContract { e::resultPolicy "toList"; e::effectPolicy "local" }.
+    op::toUtf8: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::toXml: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::topByScore: e::NativeContract { e::resultKind "Shard"; e::effectPolicy "local" }.
+    op::trainingCheckpoint: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bytes" }.
+    op::transitive: e::NativeContract { e::effectPolicy "local"; e::resultKind "Relationship" }.
+    op::transpose: e::NativeContract {
+        e::denseInputArity 3;
+        e::resultPolicy "transpose";
+        e::preservesKind "Relationship", "DenseTensor", "Tensor", "Matrix";
+        e::effectPolicy "local"
+    }.
+    op::trim: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::triples: e::NativeContract { e::resultPolicy "triples"; e::effectPolicy "local" }.
+    op::uniform: e::NativeContract {
+        e::resultPolicy "uniform";
+        e::choicesPosition 0;
+        e::unaryResult "Distribution";
+        e::effectPolicy "local"
+    }.
+    op::union: e::NativeContract { e::effectPolicy "local" }.
+    op::unique: e::NativeContract { e::resultPolicy "unique"; e::effectPolicy "local" }.
+    op::uniqueKeys: e::NativeContract { e::resultPolicy "distinct"; e::effectPolicy "local" }.
+    op::updateIndex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Index" }.
+    op::updatedScores: e::NativeContract { e::resultKind "Frame"; e::effectPolicy "local" }.
+    op::upper: e::NativeContract { e::effectPolicy "local"; e::resultKind "String" }.
+    op::validate: e::NativeContract { e::effectPolicy "local"; e::resultKind "Validation" }.
+    op::valueTexts: e::NativeContract { e::effectPolicy "local" }.
+    op::values: e::NativeContract { e::resultPolicy "values"; e::effectPolicy "local" }.
+    op::variant: e::NativeContract { e::effectPolicy "local" }.
+    op::vec: e::NativeContract { e::resultKind "Vector"; e::effectPolicy "local" }.
+    op::verifyCode: e::NativeContract { e::effectPolicy "local"; e::resultKind "VerifiedCode" }.
+    op::verifyEvidence: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyExecution: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyIndex: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyRule: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyTable: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyWatch: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::verifyWeights: e::NativeContract { e::effectPolicy "local"; e::resultKind "Bool" }.
+    op::view: e::NativeContract {
+        e::resultPolicy "view";
+        e::acceptedKind "Graph", "Module", "Snapshot";
+        e::schemaPosition 0;
+        e::pathPosition 1;
+        e::effectPolicy "local";
+        e::resultKind "Path"
+    }.
+    op::vocabulary: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "domain";
+        e::argumentMode "one";
+        e::acceptedKind "IRI", "String";
+        e::valueCheck "the base must be a valid absolute IRI";
+        e::resultKind "Vocabulary"
+    }.
+    op::watch: e::NativeContract { e::schemaPosition 1; e::effectPolicy "local"; e::resultKind "Watch" }.
+    op::watchChanges: e::NativeContract { e::effectPolicy "local" }.
+    op::weighted: e::NativeContract { e::resultKind "Tensor"; e::effectPolicy "local" }.
+    op::whereTrue: e::NativeContract { e::effectPolicy "local"; e::resultKind "DenseTensor"; e::elementKind "Int64" }.
+    op::why: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "explain";
+        e::acceptedKind "Rows", "Cards", "Watch";
+        e::schemaPosition 0;
+        e::preservesKind "Path";
+        e::groupedResult "Explanations";
+        e::otherResult "Calculation";
+        e::keyedResult "Explanation"
+    }.
+    op::whyNot: e::NativeContract {
+        e::effectPolicy "local";
+        e::resultPolicy "explain";
+        e::acceptedKind "Rows", "Cards", "Watch";
+        e::schemaPosition 0;
+        e::preservesKind "Path";
+        e::keyedResult "Explanation"
+    }.
+    op::witness: e::NativeContract { e::resultKind "Solution"; e::effectPolicy "local" }.
+    op::words: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "String" }.
+    op::zerosLike: e::NativeContract {
+        e::resultPolicy "sameShape";
+        e::preservesKind "DenseTensor";
+        e::effectPolicy "local"
+    }.
+    op::match: e::NativeContract { e::schemaPosition 1; e::effectPolicy "match"; e::resultKind "Rows" }.
+}.
+
+# Each rule gives a closed constructor relation, including exact division.
+# The solver additionally checks tensor dtypes, layouts and dimensions.
+promotion(l, r, integral) = if(
+    l == "DenseTensor" | r == "DenseTensor",
+    "DenseTensor",
+    if(
+        l == "Float" | r == "Float",
+        "Float",
+        if(
+            l == "Decimal" | r == "Decimal",
+            "Decimal",
+            if(l == "Rational" | r == "Rational", "Rational", integral)
+        )
+    )
+).
+
+# Preserve typed RDF terms when constructing new contracts with fromTriples.
+pub numericCases(base) = {
+    rows = [
+        t for t in triples(base) if t::predicate == e::overload | t::subject == op::Numeric
+    ].
+    kinds = [
+        (name: termInfo(t::object)::value, term: t::object) for t in rows if t::predicate == e::acceptedKind
+    ].
+    policy(op, name, integral) = (
+        name: name,
+        symbol: [t::object for t in rows if t::subject == op][0],
+        integral: integral
+    ).
+    rules = [
+        policy(op::Add, "Add", "Int"),
+        policy(op::Subtract, "Subtract", "Int"),
+        policy(op::Multiply, "Multiply", "Int"),
+        policy(op::Divide, "Divide", "Rational"),
+        policy(op::Power, "Power", "Rational")
+    ].
+    facts(rule, l, r) = {
+        id = op::(format("Case", rule::name, l::name, r::name)).
+        out = promotion(l::name, r::name, rule::integral).
+        [
+            (
+                subject: id,
+                predicate: <http://www.w3.org/1999/02/22-rdf-syntax-ns#type>,
+                object: e::NativeContract
+            ),
+            (subject: id, predicate: e::infix, object: rule::symbol),
+            (subject: id, predicate: e::firstInputKind, object: l::term),
+            (subject: id, predicate: e::secondInputKind, object: r::term),
+            (
+                subject: id,
+                predicate: e::resultKind,
+                object: [k::term for k in kinds if k::name == out][0]
+            )
+        ]
+    }.
+    fromTriples(
+        [
+            t for rule in rules for l in kinds for r in kinds for t in facts(rule, l, r) if rule::name != "Power"
+                | r::name != "Decimal" | l::name == "DenseTensor"
+        ]
+    )
+}.
+
+pub contracts() = {
+    base = selectGraph(dataset(self), e::contracts).
+    base | numericCases(base)
+}.
+
+# Keep positive evidence and uncertainty independent. A partial application
+# has no invokes edge until its final argument group is supplied.
+propagate(relation, fact) = rule(
+    [[?consumer, relation, ?source], [?source, fact, ?origin]],
+    [?consumer, fact, ?origin]
+).
+
+pub propagation() = [
+    rule([[?site, e::directEffect, ?origin]], [?site, e::mayEffect, ?origin]),
+    rule([[?site, e::directUnknown, ?origin]], [?site, e::unknownEffectAt, ?origin]),
+    propagate(e::evaluates, e::mayEffect),
+    propagate(e::evaluates, e::unknownEffectAt),
+    propagate(e::mayForce, e::mayEffect),
+    propagate(e::mayForce, e::unknownEffectAt),
+    propagate(e::invokes, e::mayEffect),
+    propagate(e::invokes, e::unknownEffectAt),
+    # Contexts reuse the origin site. They never inherit another caller's
+    # argument bindings or the generic callee's unresolved parameters.
+    rule([[?context, e::contextEffect, ?origin]], [?context, e::mayEffect, ?origin]),
+    propagate(e::callContext, e::mayEffect),
+    propagate(e::callContext, e::unknownEffectAt),
+    propagate(e::contextDependency, e::mayEffect),
+    propagate(e::contextDependency, e::unknownEffectAt)
+].
+
+# Replay from the premises alone. The emitted summaries are excluded.
+pub premises(data) = fromTriples(
+    [
+        t for t in triples(data) if t::predicate == e::directEffect | t::predicate == e::directUnknown
+            | t::predicate == e::evaluates | t::predicate == e::mayForce | t::predicate == e::invokes
+            | t::predicate == e::callContext | t::predicate == e::contextDependency | t::predicate == e::contextEffect
+    ]
+).
+
+pub explain(data) = derive(snapshot(premises(data)), theory(propagation())).
+
+# Selection obligations are separate from successful type unification. A
+# computed key must have a fixed label before it can constrain an open row.
+scalarEndpoint(t) = rule(
+    [[?field, e::fieldRange, ?term], [?term, e::domainConstructor, t]],
+    [?field, e::endpointKind, t]
+).
+
+pub constraints() = [
+    # An immediate mask is consumed by the differentiable softmax
+    # implementation. Storing it separately produces a Float32 tensor.
+    rule(
+        [
+            [?site, e::primitiveCall, op::softmax],
+            [?site, e::unaryArgument, ?mask],
+            [?mask, e::primitiveCall, op::causalMask]
+        ],
+        [?site, e::maskedScores, ?mask]
+    ),
+    # A reference, immutable alias or view keeps the shape declaration.
+    # Follow each nested shape only on a corresponding selection.
+    rule(
+        [[?v, e::schemaSource, ?shape], [?shape, e::shapeMember, ?field]],
+        [?v, e::usesShape, ?shape]
+    ),
+    rule(
+        [[?v, e::schemaSource, ?source], [?source, e::usesShape, ?shape]],
+        [?v, e::usesShape, ?shape]
+    ),
+    rule(
+        [[?field, e::fieldRange, ?source], [?source, e::usesShape, ?shape]],
+        [?field, e::nestedShape, ?shape]
+    ),
+    rule(
+        [[?field, e::fieldRange, ?shape], [?shape, e::shapeMember, ?member]],
+        [?field, e::nestedShape, ?shape]
+    ),
+    scalarEndpoint(op::String),
+    scalarEndpoint(op::Bool),
+    scalarEndpoint(op::Int),
+    scalarEndpoint(op::IRI),
+    # Calling an IRI constructs a graph proposal. Only a fixed RDF name
+    # in the callee position licenses this dispatch.
+    rule(
+        [[?call, e::callee, ?head], [?head, e::valueIri, ?class]],
+        [?call, e::proposalClass, ?class]
+    ),
+    rule(
+        [[?call, e::proposalClass, ?class]],
+        [?call, e::proposalOperation, op::propose]
+    ),
+    # A parameter used as the head of a call is specialized at that invocation.
+    rule(
+        [[?call, e::callee, ?head], [?head, e::parameterUse, ?p]],
+        [?call, e::callsParameter, ?p]
+    ),
+    rule(
+        [
+            [?call, e::valueRule, transfer::map],
+            [?call, e::callbackArgument, ?head],
+            [?head, e::parameterUse, ?p]
+        ],
+        [?call, e::callsParameter, ?p]
+    ),
+    rule(
+        [[?site, e::subscript, ?key], [?key, e::parameterUse, ?parameter]],
+        [?key, e::indexParameter, ?parameter]
+    ),
+    # A view consumes a bound subject. At a graph subscript this selects
+    # the traversal overload even before the caller supplies an RDF term.
+    rule(
+        [
+            [?call, e::valueRule, transfer::view],
+            [?call, e::pathArgument, ?site],
+            [?site, e::subscript, ?key]
+        ],
+        [?key, e::subjectKey, ?site]
+    ),
+    rule(
+        [
+            [?key, e::subjectKey, ?site],
+            [?call, e::pathArgument, ?site],
+            [?call, e::primitiveCall, ?op]
+        ],
+        [?key, e::sourceConstraint, ?op]
+    ),
+    rule(
+        [
+            [?access, e::keyExpression, ?expr],
+            [?expr, e::branchGuard, ?guard],
+            [?guard, e::usesCondition, ?p]
+        ],
+        [?access, e::guardedKey, ?p]
+    ),
+    rule(
+        [
+            [?access, e::subscript, ?expr],
+            [?expr, e::branchGuard, ?guard],
+            [?guard, e::usesCondition, ?p]
+        ],
+        [?expr, e::guardedIndex, ?p]
+    ),
+    rule(
+        [[?site, e::subscript, ?key], [?key, e::literalPosition, ?site]],
+        [?site, e::fixedIndex, ?key]
+    ),
+    # The comparison and the projection must use the same generator.
+    rule(
+        [
+            [?use, e::guardedUse, ?tested],
+            [?use, e::parameterUse, ?generator],
+            [?tested, e::parameterUse, ?generator],
+            [?tested, e::equalInGuard, ?value],
+            [?value, e::valueIri, ?iri]
+        ],
+        [?use, e::requiredIri, ?iri]
+    ),
+    # Recheck a call in its own lexical scope if a sibling expression
+    # prevents inference of the complete enclosing definition.
+    rule(
+        [[?call, e::freeUse, ?use], [?use, e::parameterUse, ?binder]],
+        [?call, e::lexicalInput, ?binder]
+    ),
+    # A local definition can also need a surrounding parameter through
+    # another local binding. Stop at the scope that declares the parameter.
+    rule(
+        [
+            [?local, e::captureUse, ?use],
+            [?use, e::parameterUse, ?parameter],
+            [?local, e::enclosingParameter, ?parameter]
+        ],
+        [?local, e::requiresCapture, ?parameter]
+    ),
+    rule(
+        [
+            [?local, e::usesBinding, ?other],
+            [?other, e::requiresCapture, ?parameter],
+            [?local, e::enclosingParameter, ?parameter]
+        ],
+        [?local, e::requiresCapture, ?parameter]
+    ),
+    rule([[?use, e::pathField, ?field]], [?use, e::requiresField, ?field]),
+    rule(
+        [[?use, e::keyExpression, ?key], [?key, e::constantField, ?field]],
+        [?use, e::requiresField, ?field]
+    ),
+    rule([[?use, e::projectionField, ?field]], [?use, e::requiresField, ?field]),
+    rule(
+        [[?use, e::requiresField, ?field], [?use, e::projectionField, ?field]],
+        [?use, e::copiesField, ?field]
+    ),
+    rule([[?record, e::spreadInput, ?row]], [?record, e::mergeRow, ?row]),
+    # A second spread must not supply a field already in the prefix.
+    rule(
+        [
+            [?record, e::mergeRow, ?earlier],
+            [?earlier, e::nextSpread, ?row],
+            [?record, e::mergeRow, ?row]
+        ],
+        [?row, e::disjointFromPrefix, ?record]
+    ),
+    rule(
+        [[?p, e::parameterDomain, ?a], [?a, e::domainConstructor, op::Type]],
+        [?p, e::bindsType, ?a]
+    ),
+    rule(
+        [[?use, e::parameterUse, ?p], [?p, e::bindsType, ?a]],
+        [?use, e::usesTypeParameter, ?p]
+    ),
+    rule(
+        [
+            [?use, e::parameterUse, ?p],
+            [?p, e::parameterDomain, ?a],
+            [?a, e::domainConstructor, op::Int]
+        ],
+        [?use, e::usesSizeParameter, ?p]
+    ),
+    rule(
+        [[?call, e::sizeArgument, ?use], [?use, e::parameterUse, ?p]],
+        [?use, e::usesSizeParameter, ?p]
+    ),
+    rule(
+        [[?call, e::sizeArgument, ?use], [?use, e::usesSizeParameter, ?p]],
+        [?call, e::dependsOnSize, ?p]
+    ),
+    rule(
+        [[?tensor, e::dimensionTerm, ?use], [?use, e::usesSizeParameter, ?p]],
+        [?tensor, e::dependsOnSize, ?p]
+    ),
+    rule(
+        [[?site, e::primitiveCall, ?op], [?op, e::policyFor, ?transfer]],
+        [?site, e::valueRule, ?transfer]
+    ),
+    rule(
+        [[?p, e::parameterDomain, ?a], [?a, e::domainConstructor, op::Bool]],
+        [?p, e::bindsCondition, ?a]
+    ),
+    rule(
+        [[?use, e::parameterUse, ?p], [?p, e::bindsCondition, ?a]],
+        [?use, e::usesCondition, ?p]
+    ),
+    rule(
+        [[?site, e::branchGuard, ?use], [?use, e::parameterUse, ?p]],
+        [?use, e::usesCondition, ?p]
+    ),
+    rule(
+        [[?access, e::keyExpression, ?use], [?use, e::parameterUse, ?p]],
+        [?access, e::keyParameter, ?p]
+    ),
+    # The projected record depends on the actual rows, even when the
+    # producer is a parameter with no statically enumerated columns.
+    rule(
+        [
+            [?site, e::valueRule, transfer::rowRecords],
+            [?site, e::schemaSource, ?source]
+        ],
+        [?site, e::rowSource, ?source]
+    ),
+    rule(
+        [[?pattern, e::patternOutput, ?field]],
+        [?pattern, e::outputColumn, ?field]
+    ),
+    rule(
+        [[?result, e::schemaSource, ?source], [?source, e::outputColumn, ?field]],
+        [?result, e::outputColumn, ?field]
+    ),
+    rule(
+        [
+            [?site, e::valueRule, transfer::reshape],
+            [?site, e::dimensionTerm, ?use],
+            [?use, e::parameterUse, ?p]
+        ],
+        [?use, e::usesSizeParameter, ?p]
+    ),
+    rule(
+        [
+            [?site, e::valueRule, transfer::construct],
+            [?site, e::dimensionTerm, ?use],
+            [?use, e::parameterUse, ?p]
+        ],
+        [?use, e::usesSizeParameter, ?p]
+    ),
+    rule(
+        [[?b, e::inputAccess, ?use], [?use, e::readsInput, ?input]],
+        [?b, e::dependsOnInput, ?input]
+    ),
+    rule(
+        [[?b, e::usesBinding, ?other], [?other, e::dependsOnInput, ?input]],
+        [?b, e::dependsOnInput, ?input]
+    ),
+    rule(
+        [[?use, e::readsInput, ?input], [?use, e::inputKey, ?key]],
+        [?input, e::requiredKey, ?key]
+    ),
+    rule(
+        [[?use, e::readsInput, ?input], [?use, e::keyExpression, ?key]],
+        [?input, e::keySource, ?key]
+    ),
+    rule(
+        [[?use, e::parameterUse, ?p], [?use, e::requiresField, ?field]],
+        [?p, e::fieldAccess, ?use]
+    ),
+    rule(
+        [[?use, e::parameterUse, ?p], [?use, e::keyParameter, ?key]],
+        [?p, e::fieldAccess, ?use]
+    )
+].
+
+pub constraintPremises(data) = fromTriples(
+    [
+        t for t in triples(data) if t::predicate == e::pathField | t::predicate == e::keyExpression
+            | t::predicate == e::subscript | t::predicate == e::pathArgument | t::predicate == e::literalPosition
+            | t::predicate == e::callee | t::predicate == e::callbackArgument | t::predicate == e::valueIri
+            | t::predicate == e::constantField | t::predicate == e::projectionField | t::predicate == e::spreadInput
+            | t::predicate == e::nextSpread | t::predicate == e::parameterUse | t::predicate == e::parameterDomain
+            | t::predicate == e::domainConstructor | t::predicate == e::primitiveCall | t::predicate == e::unaryArgument
+            | t::predicate == e::policyFor | t::predicate == e::sizeArgument | t::predicate == e::dimensionTerm
+            | t::predicate == e::schemaSource | t::predicate == e::shapeMember | t::predicate == e::fieldRange
+            | t::predicate == e::patternOutput | t::predicate == e::freeUse | t::predicate == e::guardedUse
+            | t::predicate == e::equalInGuard | t::predicate == e::branchGuard | t::predicate == e::readsInput
+            | t::predicate == e::inputKey | t::predicate == e::captureUse | t::predicate == e::enclosingParameter
+            | t::predicate == e::inputAccess | t::predicate == e::usesBinding
+    ]
+).
+
+pub explainConstraints(data) = derive(snapshot(constraintPremises(data)), theory(constraints())).
+
+# A parameter belongs to the unresolved origin, even when a wrapper
+# reports it. Only the enclosing call frame may supply a binding.
+pub effectBindings() = [
+    rule(
+        [
+            [?subject, e::unknownEffectAt, ?origin],
+            [?origin, e::callsParameter, ?param]
+        ],
+        [?subject, e::effectParameter, ?param]
+    ),
+    rule(
+        [[?context, e::contextSite, ?site], [?site, e::callsParameter, ?param]],
+        [?context, e::contextParameter, ?param]
+    ),
+    rule(
+        [
+            [?parent, e::callContext, ?context],
+            [?context, e::contextParameter, ?param],
+            [?parent, e::boundArgument, ?argument],
+            [?argument, e::formalParameter, ?param]
+        ],
+        [?context, e::callbackBinding, ?argument]
+    )
+].
+
+pub explainBindings(data) = derive(
+    snapshot(
+        fromTriples(
+            [
+                t for t in triples(data) if t::predicate == e::unknownEffectAt | t::predicate == e::callsParameter
+                    | t::predicate == e::contextSite | t::predicate == e::callContext | t::predicate == e::boundArgument
+                    | t::predicate == e::formalParameter
+            ]
+        )
+    ),
+    theory(effectBindings())
+).

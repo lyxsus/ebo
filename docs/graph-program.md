@@ -31,6 +31,12 @@ Scoped work limits: source <=64 KiB, CST <=3000 elements, projected RDF <=16384 
 
 A new root call gets fresh fuel/state. Nested `invokeGraph` in child source is refused rather than multiplying budget; the caller may make several explicitly budgeted calls. Returned immutable data do not reference child lexical instances. Previous source graphs are immutable. Application-level qualification should separately bind capability scope, execution/confirmation evidence, revision pin and rollback policy.
 
+## Linked semantic inspection
+
+[Semantic reflection](semantic.md) exposes the linked program, lexical identities,
+type information and dependency edges through `reflect(src, semantic: true)`.
+The execution API above still accepts only canonical syntax graphs.
+
 ## Next IR steps
 
-The current graph represents exact syntax and supports source edits. A resolved semantic program IR ought to encode binding identities, typed declarations and function/operator contracts, import/effect permissions, graph/region dependencies and a proof or checked replay for graph transformation. Lowering that IR to `Program` must be verified against current syntax/linker semantics. Do not conflate the CST mechanism here with semantic compilation, arbitrary graph bytecode, or support for every Ebo runtime primitive.
+The graph accepted by `invokeGraph` represents exact syntax and supports source edits. A resolved semantic program IR ought to encode binding identities, typed declarations and function/operator contracts, import/effect permissions, graph/region dependencies and a proof or checked replay for graph transformation. Lowering that IR to `Program` must be verified against current syntax/linker semantics. Do not conflate the CST mechanism here with semantic compilation, arbitrary graph bytecode, or support for every Ebo runtime primitive.

@@ -203,8 +203,11 @@ impl Engine<'_> {
                     .module(self.module_of(env.instance))
                     .source
                     .location;
-                let source =
-                    (self.read)(owner, &path).map_err(|s| self.error(env, node, "R003", s))?;
+                let read = (self.read)(owner, &path);
+                if let Some(trace) = &mut self.semantic_trace {
+                    trace.read(node, env.instance, read.is_ok());
+                }
+                let source = read.map_err(|s| self.error(env, node, "R003", s))?;
 
                 let module = self.module_of(env.instance);
                 if let Some(log) = &mut self.observations {

@@ -1,0 +1,504 @@
+:: = <urn:ebo:semantic:v1:>.
+s:: = <urn:ebo:syntax:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+graph ontology {
+    class Program as rdfs::Class.
+    class Resource as rdfs::Class.
+    class InferenceSubject as rdfs::Class.
+    class Occurrence as rdfs::Class: InferenceSubject.
+    class Binding as rdfs::Class: InferenceSubject.
+    class Resolution as rdfs::Class.
+    class Module as rdfs::Class: Resource, Occurrence.
+    class Archive as rdfs::Class: Resource.
+    class RdfResource as rdfs::Class: Resource.
+
+    class Function as rdfs::Class: Binding.
+    class Value as rdfs::Class: Binding.
+    class Rdf as rdfs::Class: Binding.
+    class Vocabulary as rdfs::Class: Binding.
+    class ModuleBinding as rdfs::Class: Binding.
+    class Selective as rdfs::Class: Binding.
+    class Member as rdfs::Class: Binding.
+    Lexical: Resolution.
+    MemberPath: Resolution.
+    Standard: Resolution.
+    RdfTerm: Resolution.
+    Unresolved: Resolution.
+    External: Resolution.
+
+    property entry: Program -> Resource.
+    property resource: Program -> Resource.
+    property imports: Occurrence -> Resource.
+    property loads: Occurrence -> Resource.
+    property digest: Resource -> xsd::string.
+    property profile: Resource -> xsd::string.
+    property facetOnly: Resource -> xsd::boolean.
+    property source: Module -> xsd::string.
+    property declares: Occurrence -> Binding.
+    property exports: Occurrence -> Binding.
+    property aliasOf: Binding -> Binding.
+    property fromModule: Binding -> Resource.
+    property declaration: Binding -> Occurrence.
+    property name: Binding -> xsd::string.
+    property valueType: Binding -> xsd::string.
+    property returns: Binding -> xsd::string.
+    property s::kind { rdfs::domain Occurrence }.
+    property s::target { rdfs::domain Occurrence }.
+    property s::value { rdfs::domain Occurrence }.
+    property s::iri { rdfs::domain Occurrence }.
+    property uses { rdfs::domain Occurrence }.
+    property calleeBinding { rdfs::domain Occurrence }.
+    property hostOperation { rdfs::domain Occurrence }.
+    property s::member: Occurrence -> xsd::string.
+    property s::text: Occurrence -> xsd::string.
+    property operator: Occurrence -> xsd::string.
+    property s::public: Occurrence -> xsd::boolean.
+    property computedKey: Occurrence -> xsd::boolean.
+    property s::index: Occurrence -> xsd::integer.
+    property start: Occurrence -> xsd::integer.
+    property end: Occurrence -> xsd::integer.
+    property resolution: Occurrence -> Resolution.
+    property inFile: Occurrence -> Module.
+    property s::child: Occurrence -> Occurrence.
+    property parentScope: Occurrence -> Occurrence.
+    property scope: Occurrence -> Occurrence.
+    property captures: Occurrence -> Occurrence.
+
+    property component { rdfs::subPropertyOf s::child }.
+    property subject { rdfs::subPropertyOf s::child }.
+    property fields { rdfs::subPropertyOf s::child }.
+    property class { rdfs::subPropertyOf s::child }.
+    property predicate { rdfs::subPropertyOf s::child }.
+    property object { rdfs::subPropertyOf s::child }.
+    property field { rdfs::subPropertyOf s::child }.
+    property assertion { rdfs::subPropertyOf s::child }.
+    property element { rdfs::subPropertyOf s::child }.
+    property annotation { rdfs::subPropertyOf s::child }.
+    property parameters { rdfs::subPropertyOf s::child }.
+    property parameter { rdfs::subPropertyOf s::child }.
+    property body { rdfs::subPropertyOf s::child }.
+    property callee { rdfs::subPropertyOf s::child }.
+    property argument { rdfs::subPropertyOf s::child }.
+    property left { rdfs::subPropertyOf s::child }.
+    property right { rdfs::subPropertyOf s::child }.
+    property operand { rdfs::subPropertyOf s::child }.
+    property otherwise { rdfs::subPropertyOf s::child }.
+    property condition { rdfs::subPropertyOf s::child }.
+    property consequent { rdfs::subPropertyOf s::child }.
+    property generator { rdfs::subPropertyOf s::child }.
+    property guard { rdfs::subPropertyOf s::child }.
+    property iterable { rdfs::subPropertyOf s::child }.
+    property expression { rdfs::subPropertyOf s::child }.
+    property result { rdfs::subPropertyOf s::child }.
+    property base { rdfs::subPropertyOf s::child }.
+    property key { rdfs::subPropertyOf s::child }.
+    property constraint { rdfs::subPropertyOf s::child }.
+
+    class ImportSite as rdfs::Class.
+    property importSite: Occurrence -> ImportSite.
+    property offset: ImportSite -> xsd::integer.
+    property length: ImportSite -> xsd::integer.
+    property destination: ImportSite -> Resource.
+
+    # Static type evidence and obligations
+    class Type as rdfs::Class.
+    class TypeVariable as rdfs::Class: Type.
+    class FunctionType as rdfs::Class: Type.
+    class RecordType as rdfs::Class: Type.
+    class TypeConstructor as rdfs::Class: Type.
+    class TypeSlot as rdfs::Class.
+    property scheme: Binding -> Type.
+    property typeVariable: InferenceSubject -> TypeVariable.
+    property signatureText { rdfs::range xsd::string }.
+    property constructor { rdfs::range xsd::string }.
+    property typeSlot: Type -> TypeSlot.
+    property position { rdfs::range xsd::integer }.
+    property slotType: TypeSlot -> Type.
+    property fieldName { rdfs::range xsd::string }.
+    property resultType: FunctionType -> Type.
+    property freeUse: Occurrence -> Occurrence.
+    property lexicalInput: Occurrence -> Occurrence.
+    property localResult: Occurrence -> Type.
+    property inputConstraint: InferenceSubject -> TypeSlot.
+    property captureUse: Binding -> Occurrence.
+    property enclosingParameter: Binding -> Occurrence.
+    property requiresCapture: Binding -> Occurrence.
+    property conditionalScheme: Binding -> Type.
+    property conditionalSignature: Binding -> xsd::string.
+    property assumedBinder: TypeSlot -> Occurrence.
+    property inferredType: Occurrence -> Type.
+    property declaredConstraint { rdfs::range Occurrence }.
+    property literalType { rdfs::range xsd::string }.
+    property typeReason { rdfs::range xsd::string }.
+    property typeDiagnostic { rdfs::range xsd::string }.
+    property deferredCheck { rdfs::range xsd::string }.
+    property requirement { rdfs::range xsd::string }.
+
+    # Evidence status is scoped to a particular question.
+    class Status as rdfs::Class.
+    Unknown: Status.
+    Inferred: Status.
+    LiteralKind: Status.
+    Resolved: Status.
+    OpenSet: Status.
+    Possible: Status.
+    NoKnownEffect: Status.
+    property typeStatus { rdfs::range Status }.
+    property targetStatus { rdfs::range Status }.
+    property effectStatus { rdfs::range Status }.
+    class Dispatch as rdfs::Class.
+    Static: Dispatch.
+    Dynamic: Dispatch.
+    property dispatch { rdfs::range Dispatch }.
+    class Phase as rdfs::Class.
+    LinkTime: Phase.
+    Runtime: Phase.
+    OnCall: Phase.
+    OnDemand: Phase.
+    property resolutionTime { rdfs::range Phase }.
+    property evaluation { rdfs::range Phase }.
+    class Reason as rdfs::Class.
+    ComputedMember: Reason.
+    RuntimeValue: Reason.
+    CallerSupplied: Reason.
+    OpaqueNative: Reason.
+    UnknownExport: Reason.
+    property dispatchReason { rdfs::range Reason }.
+    property effectReason { rdfs::range Reason }.
+    property possibleTarget.
+    property mayInvokeCallback.
+    property mayBind { rdfs::range Occurrence }.
+    property mayForce { rdfs::range Occurrence }.
+    property whenTrue { rdfs::range Occurrence }.
+    property whenFalse { rdfs::range Occurrence }.
+    property operation { rdfs::range xsd::string }.
+    property protocolRequest { rdfs::range xsd::string }.
+    property mayEffect { rdfs::range Occurrence }.
+    property unknownEffectAt { rdfs::range Occurrence }.
+
+    # A run is a separate evidence source. One event records one observation.
+    class Execution as rdfs::Class.
+    class Observation as rdfs::Class.
+    Partial: Status.
+    property coverage { rdfs::range Status }.
+    property omitted { rdfs::range xsd::integer }.
+    property event: Execution -> Observation.
+    property instance { rdfs::range xsd::integer }.
+    property atOccurrence { rdfs::range Occurrence }.
+    property observedTarget { rdfs::range Binding }.
+    property targetInstance { rdfs::range xsd::integer }.
+    property parameterGroup { rdfs::range xsd::integer }.
+    property observedType { rdfs::range xsd::string }.
+    property callableKind { rdfs::range xsd::string }.
+    property nativeDispatch { rdfs::range xsd::string }.
+    property errorCode { rdfs::range xsd::string }.
+    property readSucceeded { rdfs::range xsd::boolean }.
+    property partialGroup { rdfs::range Occurrence }.
+
+    property partialType: Binding -> Type.
+    class CoarseType as rdfs::Class: Type.
+    class UnknownType as rdfs::Class: Type.
+    property origin: Type -> Occurrence.
+
+    # Native contracts used in the analysis of successful results and host effects
+    property nativeResultContract: InferenceSubject -> xsd::string.
+    property effectContract { rdfs::range xsd::string }.
+
+    # Premises for the propagation rules in semantic-rules.ebo.
+    property evaluates: Occurrence -> Occurrence.
+    property invokes: Occurrence -> Occurrence.
+    property directEffect: Occurrence -> Occurrence.
+    property directUnknown: Occurrence -> Occurrence.
+    property nativeContract { rdfs::range NativeContract }.
+
+    class NativeContract as rdfs::Class.
+    property effectPolicy: NativeContract -> xsd::string.
+    property resultKind: NativeContract -> xsd::string.
+    property elementKind: NativeContract -> xsd::string.
+    property unaryResult: NativeContract -> xsd::string.
+    property binaryResult: NativeContract -> xsd::string.
+    property ternaryResult: NativeContract -> xsd::string.
+    property listDomainResult: NativeContract -> xsd::string.
+    property typeDomainResult: NativeContract -> xsd::string.
+    property firstInputKind: NativeContract -> xsd::string.
+    property secondInputKind: NativeContract -> xsd::string.
+    property preservesKind: NativeContract -> xsd::string.
+    property acceptedKind: NativeContract -> xsd::string.
+    property axisResult: NativeContract -> xsd::string.
+    property mappedFrom: Type -> Occurrence.
+    property keyedBy: Type -> Occurrence.
+    property declaredKind: FieldKey -> xsd::string.
+    property requiredSlot: NativeContract -> FieldKey.
+    property extraSlot: NativeContract -> FieldKey.
+    property recordPosition: NativeContract -> xsd::integer.
+    property caseField: NativeContract -> xsd::string.
+    property presentLayout: NativeContract -> NativeContract.
+    property absentLayout: NativeContract -> NativeContract.
+    property argumentMode: NativeContract -> xsd::string.
+    property recursiveElements: NativeContract -> xsd::boolean.
+    property valueCheck: NativeContract -> xsd::string.
+    property elementWrapper: NativeContract -> xsd::string.
+    property sourceConstraint: Occurrence -> NativeContract.
+    property memberKind: NativeContract -> xsd::string.
+    property constrainedBy: TypeVariable -> NativeContract.
+    property allowedKind: TypeVariable -> xsd::string.
+    property keyedResult: NativeContract -> xsd::string.
+    property groupedResult: NativeContract -> xsd::string.
+    property otherResult: NativeContract -> xsd::string.
+    class KeyCoverageType as rdfs::Class: Type.
+    property coverageTest: KeyCoverageType -> Occurrence.
+    property completeResult: KeyCoverageType -> Type.
+    property partialResult: KeyCoverageType -> Type.
+    property valuesKind: NativeContract -> xsd::string.
+    property scalarResult: NativeContract -> xsd::string.
+    class FrameElementType as rdfs::Class: Type.
+    property headerSource: FrameElementType -> Occurrence.
+    property possibleType: FrameElementType -> Type.
+    property indexPolicy: NativeContract -> xsd::string.
+    property positionalKind: NativeContract -> xsd::string.
+    property settledKind: NativeContract -> xsd::string.
+    property initialKind: NativeContract -> xsd::string.
+    property divideByLength: NativeContract -> xsd::boolean.
+    class EmptyCaseType as rdfs::Class: Type.
+    property collectionSource: EmptyCaseType -> Occurrence.
+    property emptyResult: EmptyCaseType -> Type.
+    property nonemptyResult: EmptyCaseType -> Type.
+    property pendingKind: NativeContract -> xsd::string.
+    property wrapResult: NativeContract -> xsd::string.
+    property callbackPosition: NativeContract -> xsd::integer.
+    property projectionPosition: NativeContract -> xsd::integer.
+    property requestTag: NativeContract -> xsd::boolean.
+    property deferUnary: NativeContract -> xsd::boolean.
+
+    # Call, operator and query-plan contracts.
+    property handlerPosition: NativeContract -> xsd::integer.
+    property passesAnswer: NativeContract -> xsd::boolean.
+    property readsAnswer: NativeContract -> xsd::boolean.
+    property answerOption: NativeContract -> xsd::string.
+    property defaultAnswer: NativeContract -> xsd::string.
+    property answerKind: NativeContract -> xsd::string.
+    property applicationInput: NativeContract -> xsd::string.
+    property infix: NativeContract -> xsd::string.
+    property overload: NativeContract -> xsd::string.
+    class OperatorType as rdfs::Class: Type.
+    property operatorConstraint: InferenceSubject -> OperatorType.
+    property operatorRule: OperatorType -> NativeContract.
+    property leftOperandType: OperatorType -> Type.
+    property rightOperandType: OperatorType -> Type.
+    property applicableCase: OperatorType -> NativeContract.
+    property optionName: NativeContract -> xsd::string.
+    property optionValue: NativeContract -> xsd::string.
+    property contractPosition: NativeContract -> xsd::integer.
+    property acceptsAnnotation: NativeContract -> xsd::boolean.
+    property sizeOption: NativeContract -> xsd::string.
+    property computeKind: NativeContract -> xsd::string.
+    property packFactor: NativeContract -> xsd::integer.
+    property sizeArgument: Occurrence -> Occurrence.
+    property parameterTree: Type -> Type.
+    property computeType: Type -> Type.
+    property unaryFirstKind: NativeContract -> xsd::string.
+    property binaryFirstKind: NativeContract -> xsd::string.
+    property ternaryFirstKind: NativeContract -> xsd::string.
+    property drawPosition: NativeContract -> xsd::integer.
+    property choicesPosition: NativeContract -> xsd::integer.
+    property dtypePosition: NativeContract -> xsd::integer.
+    property resultField: NativeContract -> xsd::string.
+    property outputKind: NativeContract -> xsd::string.
+
+    # Structural types. The tail denotes the remaining fields of an open row.
+    class RowVariable as rdfs::Class: TypeVariable.
+    class FieldKey as rdfs::Class.
+    property rowTail: RecordType -> Type.
+    class RowUnion as rdfs::Class: Type.
+    property leftRow: RowUnion -> Type.
+    property rightRow: RowUnion -> Type.
+    property nextSpread: Occurrence -> Occurrence.
+    property disjointFromPrefix: Occurrence -> Occurrence.
+    property lacksField { rdfs::range xsd::string }.
+    property pathField: Occurrence -> FieldKey.
+    class SelectionType as rdfs::Class: Type.
+    class MemberType as rdfs::Class: SelectionType.
+    class IndexedType as rdfs::Class: SelectionType.
+    property receiverType: SelectionType -> Type.
+    property selectorType: SelectionType -> Type.
+    property selectorParameter: SelectionType -> Occurrence.
+    property positionDomain: NativeContract -> xsd::string.
+    property selectionConstraint: InferenceSubject -> IndexedType.
+    property iterationSource: IndexedType -> Occurrence.
+    property requiredType: IndexedType -> Type.
+    property constantIndex: IndexedType -> xsd::integer.
+    property subscript: Occurrence -> Occurrence.
+    property pathArgument: Occurrence -> Occurrence.
+    property subjectKey: Occurrence -> Occurrence.
+    property guardedKey: Occurrence -> Occurrence.
+    property guardedIndex: Occurrence -> Occurrence.
+    property literalPosition: Occurrence -> Occurrence.
+    property indexParameter: Occurrence -> Occurrence.
+    property fixedIndex: Occurrence -> Occurrence.
+    property keyExpression: Occurrence -> Occurrence.
+    property constantField: Occurrence -> FieldKey.
+    property projectionField: Occurrence -> FieldKey.
+    property requiresField: Occurrence -> FieldKey.
+    property copiesField: Occurrence -> FieldKey.
+    property spreadInput: Occurrence -> Occurrence.
+    property mergeRow: Occurrence -> Occurrence.
+
+    # One dynamic invocation in a specific caller, separate from the
+    # declaration's summary over all callers.
+    class CallContext as rdfs::Class.
+    class ArgumentBinding as rdfs::Class.
+    property callContext { rdfs::range CallContext }.
+    property contextSite: CallContext -> Occurrence.
+    property contextTarget { rdfs::domain CallContext }.
+    property contextDependency { rdfs::domain CallContext }.
+    property contextEffect: CallContext -> Occurrence.
+    property boundArgument: CallContext -> ArgumentBinding.
+    property actualSource: ArgumentBinding -> Occurrence.
+    property effectParameter { rdfs::range Occurrence }.
+    property contextParameter: CallContext -> Occurrence.
+    property callbackBinding: CallContext -> ArgumentBinding.
+    property formalParameter: ArgumentBinding -> Occurrence.
+    property elementPosition: NativeContract -> xsd::integer.
+    property callableMember: NativeContract -> xsd::string.
+
+    # Each draw supplies one value throughout its callback. A nested
+    # expectation contributes a child draw, never an alias of its parent.
+    class DrawCase as rdfs::Class.
+    property drawCase: InferenceSubject -> DrawCase.
+    property parentDraw: DrawCase -> DrawCase.
+    property expectationSite: DrawCase -> Occurrence.
+    property drawSource: DrawCase -> Occurrence.
+    property drawType: DrawCase -> Type.
+    property callbackResult: DrawCase -> Type.
+
+    # Value-dependent binders and application witnesses.
+    property parameterDomain: Occurrence -> Occurrence.
+    property domainConstructor { rdfs::domain Occurrence }.
+    # A callable passed by value may have different instances at different uses.
+    class CallbackType as rdfs::Class: Type.
+    property callbackArgument: Occurrence -> Occurrence.
+    property callsParameter: Occurrence -> Occurrence.
+    property instantiatedAt: FunctionType -> Occurrence.
+    property callSignature: CallbackType -> FunctionType.
+    property parameterUse: Occurrence -> Occurrence.
+    property bindsType: Occurrence -> Occurrence.
+    property usesTypeParameter: Occurrence -> Occurrence.
+    property usesSizeParameter: Occurrence -> Occurrence.
+    property denotesType: Type -> Type.
+    property typeArgument: Occurrence -> Type.
+
+    # Policy evidence and ordered refinements of dense result types.
+    property resultPolicy: NativeContract -> xsd::string.
+    property primitiveCall: Occurrence -> NativeContract.
+    property unaryArgument: Occurrence -> Occurrence.
+    property maskedScores: Occurrence -> Occurrence.
+    property valueIri { rdfs::domain Occurrence }.
+    property proposalOperation: Occurrence -> NativeContract.
+    property proposalClass { rdfs::domain Occurrence }.
+    property policyFor { rdfs::domain NativeContract }.
+    property valueRule { rdfs::domain Occurrence }.
+    property dimensionTerm: Occurrence -> Occurrence.
+    property dependsOnSize: Occurrence -> Occurrence.
+    class ObservationType as rdfs::Class: Type.
+    property settledType: ObservationType -> Type.
+    property pendingType: ObservationType -> Type.
+    class TensorShape as rdfs::Class.
+    class Dimension as rdfs::Class.
+    property typeShape: Type -> TensorShape.
+    property shapeStatus { rdfs::range Status }.
+    property dimension: TensorShape -> Dimension.
+    property rank: TensorShape -> xsd::integer.
+    property size: Dimension -> xsd::integer.
+    property sizeExpression: Dimension -> Occurrence.
+    property lastAxisOf: Dimension -> Occurrence.
+    property sizeParameter: Dimension -> Occurrence.
+    property axisSource: Dimension -> Occurrence.
+    Symbolic: Status.
+
+    # Both sides are ordered vectors, even for a single dimension.
+    class SizeConstraint as rdfs::Class.
+    class SizeRelation as rdfs::Class.
+    property sizeConstraint: InferenceSubject -> SizeConstraint.
+    property relation: SizeConstraint -> SizeRelation.
+    property leftShape: SizeConstraint -> TensorShape.
+    property rightShape: SizeConstraint -> TensorShape.
+    property constraintStatus: SizeConstraint -> Status.
+    NaturalExtent: SizeRelation.
+    EqualDimensions: SizeRelation.
+    EqualCellCount: SizeRelation.
+    IndexInBounds: SizeRelation.
+    AtMost: SizeRelation.
+    Broadcastable: SizeRelation.
+    CompatibleKeys: SizeRelation.
+    property sizeVectorPosition: NativeContract -> xsd::integer.
+    property sizeVectorArity: NativeContract -> xsd::integer.
+
+    # Types selected by an argument and selectors with a caller-supplied key.
+    property bindsCondition: Occurrence -> Occurrence.
+    property usesCondition: Occurrence -> Occurrence.
+    property keyParameter: Occurrence -> Occurrence.
+    class ConditionalType as rdfs::Class: Type.
+    property conditionParameter: ConditionalType -> Occurrence.
+    class KindCaseType as rdfs::Class: ConditionalType.
+    property kindInput: KindCaseType -> Type.
+    property testedKind: KindCaseType -> xsd::string.
+    property trueType: ConditionalType -> Type.
+    property falseType: ConditionalType -> Type.
+
+    # A query's record fields come from its projected pattern outputs.
+    property schemaPosition: NativeContract -> xsd::integer.
+    property pathPosition: NativeContract -> xsd::integer.
+    # RDF shape fields are contracts on settled observations. Cardinality,
+    # missing data and open-world uncertainty still apply at runtime.
+    property shapeMember: Occurrence -> Occurrence.
+    property fieldRange: Occurrence -> Occurrence.
+    property usesShape: Occurrence -> Occurrence.
+    property nestedShape: Occurrence -> Occurrence.
+    property endpointKind { rdfs::domain Occurrence }.
+    property endpointType: Type -> Type.
+    property pathShape: Type -> Occurrence.
+    property schemaSource: Occurrence -> Occurrence.
+    property patternOutput: Occurrence -> Occurrence.
+    property outputColumn: Occurrence -> Occurrence.
+    property rowSource: Occurrence -> Occurrence.
+    class RowFieldsType as rdfs::Class: Type.
+    property columnsOf: RowFieldsType -> Occurrence.
+    property rowsType: RowFieldsType -> Type.
+
+    # Some numeric operations preserve a dtype even before it is known.
+    class DTypeVariable as rdfs::Class: TypeVariable.
+    class FixedListType as rdfs::Class: Type.
+    property indexedSlot: Type -> TypeSlot.
+    property denseInputArity: NativeContract -> xsd::integer.
+
+    # Immutable maps with known RDF keys use the runtime's RDF term order.
+    class FiniteMapType as rdfs::Class: Type.
+    property mapSlot: FiniteMapType -> TypeSlot.
+    property slotKeySource: TypeSlot -> Occurrence.
+    property slotKeyType: TypeSlot -> Type.
+    property guardedUse: Occurrence -> Occurrence.
+    property equalInGuard: Occurrence -> Occurrence.
+    property requiredIri: Occurrence -> rdfs::Resource.
+
+    property branchGuard: Occurrence -> Occurrence.
+    property selectedBranch: CallContext -> Occurrence.
+
+    property exportPolicy: NativeContract -> xsd::string.
+    property methodOf: NativeContract -> xsd::string.
+    property methodName: NativeContract -> xsd::string.
+
+    # Supplied inputs are free in the linked program. A required field
+    # describes demand. It does not assert that a caller supplies a value.
+    class ExternalInput as rdfs::Class.
+    property inputName: ExternalInput -> xsd::string.
+    property readsInput: Occurrence -> ExternalInput.
+    property inputKey: Occurrence -> FieldKey.
+    property inputAccess: Binding -> Occurrence.
+    property usesBinding: Binding -> Binding.
+    property dependsOnInput: Binding -> ExternalInput.
+    property requiredKey: ExternalInput -> FieldKey.
+    property keySource: ExternalInput -> Occurrence.
+    property fieldAccess: Occurrence -> Occurrence.
+}.

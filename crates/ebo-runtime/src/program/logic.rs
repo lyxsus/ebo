@@ -16,7 +16,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "invokeGraph" => (4, &[]),
         "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
         | "conclusions" => (1, &[]),
-        "reflect" => (1, &["code"]),
+        "reflect" => (1, &["code", "semantic"]),
         "derive" | "proveRule" => (2, &["budget"]),
         "discoverRules" => (4, &["budget"]),
         "extend" => (2, &[]),
@@ -277,6 +277,25 @@ impl Engine<'_> {
         } else {
             DEFAULT_BUDGET
         };
+        if let Some(n) = args.named.get("semantic")
+            && matches!(self.eval(env, n)?, Value::Bool(true))
+        {
+            if !matches!(values.as_slice(), [Value::ResourceRoot(..)])
+                || args.named.contains_key("code")
+            {
+                return Err(self.error(
+                    env,
+                    node,
+                    "K001",
+                    "use reflect(src, semantic: true) for the linked program",
+                ));
+            }
+            let triples = crate::static_check::semantic_graph(self.program);
+            return Ok(self.own_graph(
+                env,
+                Data::new("semantic".into(), Dataset::from_triples(triples)),
+            ));
+        }
         if let Some(n) = args.named.get("code")
             && matches!(self.eval(env, n)?, Value::Bool(true))
         {

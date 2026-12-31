@@ -6,10 +6,12 @@ mod numerical;
 mod paths;
 mod products;
 mod schemes;
+pub(crate) mod semantic;
 use crate::types::Type;
 use ebo_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Site};
 use ebo_modules::{Target, standard::Native};
 use ebo_syntax::{Kind, Node};
+pub use semantic::semantic_graph;
 use std::collections::{HashMap, HashSet};
 
 type Sort = &'static str;
@@ -1554,7 +1556,7 @@ impl Checker<'_> {
                     );
                     None
                 }
-                ("reflect", "code") => Some("Bool"),
+                ("reflect", "code" | "semantic") => Some("Bool"),
                 ("derive" | "proveRule" | "discoverRules", "budget")
                 | ("compilePool", "depth" | "budget") => Some("Int"),
                 ("represent", "edits" | "strategy") | ("updateIndex", "base") => Some("String"),

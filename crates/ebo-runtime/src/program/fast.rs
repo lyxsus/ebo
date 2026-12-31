@@ -2453,6 +2453,18 @@ impl Run<'_, '_> {
 
     /// Check the arguments in a new frame.
     fn check(&mut self, body: &Body, frame: &Frame, at: &At) -> Option<()> {
+        if let Some(binding) = body.id
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.semantic_trace.is_some())
+        {
+            let target = self.function(binding);
+            let caller = self.instance(at.0);
+            if let Some(trace) = self.host.as_mut().and_then(|h| h.semantic_trace.as_mut()) {
+                trace.dispatch(&at.1, caller, &target);
+            }
+        }
         let Some(declared) = &body.declared else {
             return Some(());
         };

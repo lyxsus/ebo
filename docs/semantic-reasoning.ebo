@@ -1,0 +1,72 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::logic::prelude.
+{ triples, fromTriples } = std::rdf.
+{ count, rowRecords } = std::collections.
+e:: = <urn:ebo:semantic:v1:>.
+demo:: = <urn:demo:>.
+
+# Full applications with a single call as the body. No file is opened.
+pub reader(path) = load(path).
+
+pub caller(path) = reader(path).
+
+pub dynamic(f, path) = f(path).
+
+pub keep(x) = x.
+
+# Keep only IRI edges. Omit the analyzer's type assertions and effects.
+raw = reflect(src, semantic: true).
+edges = fromTriples(
+    [
+        t for t in triples(raw) if t::predicate == e::possibleTarget | t::predicate == e::body
+            | t::predicate == e::scheme
+    ]
+).
+
+# Seed the effect at the standard operation and propagate its original site.
+reads = rule(
+    [[?site, e::possibleTarget, <urn:ebo:std:rdf#load>]],
+    [?site, demo::readsAt, ?site]
+).
+body = rule(
+    [[?fn, e::body, ?expr], [?expr, demo::readsAt, ?origin]],
+    [?fn, demo::readsAt, ?origin]
+).
+call = rule(
+    [[?site, e::possibleTarget, ?fn], [?fn, demo::readsAt, ?origin]],
+    [?site, demo::readsAt, ?origin]
+).
+facts = snapshot(edges).
+run = derive(facts, theory([reads, body, call])).
+
+hits = match(
+    snapshot(conclusions(run)),
+    pattern(?site) {
+        ?site demo::readsAt ?origin.
+    }
+).
+
+# Without call propagation only the load and its enclosing reader remain.
+control = derive(facts, theory([reads, body])).
+
+direct = match(
+    snapshot(conclusions(control)),
+    pattern(?site) {
+        ?site demo::readsAt ?origin.
+    }
+).
+
+# Infer Type membership using just the declared range of scheme.
+vocabulary = selectGraph(dataset(src::semantic), e::ontology).
+data = dataset(vocabulary, edges).
+
+typed = pattern(?type) {
+    ?binding e::scheme ?type.
+    ?type: e::Type.
+}.
+
+before = match(snapshot(data), typed).
+after = match(snapshot(data, infer: rdfsClosure), typed).
+result = (count(rowRecords(hits)) == 4) & (count(rowRecords(direct)) == 2) & (count(rowRecords(before)) == 0)
+    & (count(rowRecords(after)) > 0).

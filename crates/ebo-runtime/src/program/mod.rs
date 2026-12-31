@@ -3,6 +3,7 @@
 pub mod ad;
 mod array;
 mod block;
+mod semantic_trace;
 // Zero means that no size was set, and then memory decides.
 thread_local! {static CELLS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 /// Cap dense numerical storage on this evaluator thread only.
@@ -535,6 +536,7 @@ pub struct Engine<'p> {
     kv: Option<KvCache>,
     fold_trace: Option<Vec<ebo_binary::Tensor>>,
     warnings: Vec<Problem>,
+    semantic_trace: Option<Box<semantic_trace::Trace>>,
     observations: Option<session::Journal<'p>>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
@@ -601,6 +603,7 @@ impl<'p> Engine<'p> {
             kv: None,
             fold_trace: None,
             warnings: vec![],
+            semantic_trace: None,
             observations: None,
             graph_inputs: HashMap::new(),
             graph_scope: 0,
@@ -911,6 +914,9 @@ impl<'p> Engine<'p> {
         });
         self.depth -= 1;
         self.stack -= more.bytes();
+        if let Some(trace) = &mut self.semantic_trace {
+            trace.value(node, env.instance, &result);
+        }
         if self.graph_fuel.is_some() {
             if let Ok(value) = &result {
                 graph_program::shallow_bound(value)

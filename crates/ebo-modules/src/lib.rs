@@ -3,6 +3,7 @@
 mod machine;
 pub use machine::{Span, report_as_json};
 mod code;
+pub use code::SemanticIndex;
 mod docs;
 mod exports;
 mod fields;
