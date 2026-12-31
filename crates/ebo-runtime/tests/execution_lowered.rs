@@ -74,17 +74,24 @@ fn map_children_are_scoped_and_failures_keep_the_original_diagnostic() {
     assert_eq!(calls[2].phase, Phase::Failed);
 }
 
+const TWICE: &str = "...std::prelude. pub twice(xs) = map(x => x * 2, xs).";
+const SIZE: usize = 3072;
+
 #[test]
 fn entered_map_batches_and_compact_calls_account_for_every_item_once() {
-    let source = "...std::prelude. pub twice(xs) = map(x => x * 2, xs).";
+    let source = TWICE;
     // Exceed the ordinary typed-loop warmup without changing the JIT's
     // decision. The prefix length varies with runtime load.
-    let size = 3072;
+    let size = SIZE;
     let inputs = (0..size).collect::<Vec<_>>();
     let expected = json!(inputs.iter().map(|x| x * 2).collect::<Vec<_>>());
     let log = Execution::with_lowered_calls(None);
     let result = remote::call(source, "twice", vec![json!(inputs)], Some(&log)).unwrap();
     assert_eq!(result, expected);
+    check_completed(&log, size);
+}
+
+fn check_completed(log: &Execution, size: usize) -> usize {
     let state = log.snapshot();
     assert_eq!(state.omitted_tasks, 0);
     let map = state
@@ -119,15 +126,14 @@ fn entered_map_batches_and_compact_calls_account_for_every_item_once() {
         }
     }
     assert_eq!(count + compiled, size);
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-    assert!(compiled > 0, "expected the native loop after warmup");
     #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
     assert_eq!(compiled, 0);
+    compiled
 }
 #[test]
 fn a_failed_native_map_attempt_does_not_claim_accepted_items() {
-    let source = "...std::prelude. pub twice(xs) = map(x => x * 2, xs).";
-    let count = 3072;
+    let source = TWICE;
+    let count = SIZE;
     let mut inputs = (0..count).map(|v| json!(v)).collect::<Vec<_>>();
     inputs.push(json!(null));
     let args = vec![json!(inputs)];
@@ -135,6 +141,10 @@ fn a_failed_native_map_attempt_does_not_claim_accepted_items() {
     let log = Execution::with_lowered_calls(None);
     let error = remote::call(source, "twice", args, Some(&log)).unwrap_err();
     assert_eq!(error, expected);
+    check_failed(&log, count);
+}
+
+fn check_failed(log: &Execution, count: usize) -> usize {
     let state = log.snapshot();
     assert_eq!(state.omitted_tasks, 0);
     let map = state
@@ -161,8 +171,44 @@ fn a_failed_native_map_attempt_does_not_claim_accepted_items() {
         assert!(matches!(batch.work, Work::Exact { accepted: 0, .. }));
         fallbacks += 1;
     }
-    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-    assert!(fallbacks > 0);
     #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
     assert_eq!(fallbacks, 0);
+    fallbacks
+}
+
+// Compilation happens on a worker. A cold map may finish entirely in the
+// compact evaluator. Require both native outcomes on the same warmed loop,
+// with separate journals so the task limit applies to each invocation.
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[test]
+fn warmed_map_reports_native_completion_and_fallback() {
+    use ebo_runtime::program::{Engine, encode};
+    let mut source = format!(
+        "{TWICE} xs = std::nn::arange(0, {SIZE}, 1). pub bad = twice(concat(xs, [std::json::null()]))."
+    );
+    // Each binding is forced once. Re-selecting a binding would reuse its value.
+    let names: Vec<_> = (0..32).map(|i| format!("probe{i}")).collect();
+    for name in &names {
+        source.push_str(&format!(" pub {name} = twice(xs)."));
+    }
+    let program = remote::link_function(&source).unwrap();
+    let mut deny = |_: &str, _: &str| panic!("unexpected read");
+    let mut engine = Engine::new(&program, &mut deny);
+    let expected = json!((0..SIZE).map(|x| x * 2).collect::<Vec<_>>());
+    let entered = names.iter().any(|name| {
+        let log = Execution::with_lowered_calls(None);
+        let mut report = engine.run_observed(Some(name), true, &log).unwrap();
+        assert_eq!(encode(report.values.pop().unwrap().1).unwrap(), expected);
+        check_completed(&log, SIZE) > 0
+    });
+    assert!(entered, "expected the native loop after warmup");
+    let log = Execution::with_lowered_calls(None);
+    let error = engine.run_observed(Some("bad"), true, &log).err().unwrap();
+    let mut deny = |_: &str, _: &str| panic!("unexpected read");
+    let expected = Engine::new(&program, &mut deny)
+        .run_checked(Some("bad"))
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), expected.to_string());
+    assert!(check_failed(&log, SIZE) > 0);
 }
