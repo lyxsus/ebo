@@ -45,7 +45,9 @@ impl Trace {
             *sequence += 1;
             frame.sequence = *sequence;
             frame.producer.worker_epoch = self.interval;
-            output.emit(frame);
+            if !output.emit(frame) {
+                self.incomplete.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -202,6 +204,7 @@ impl Trace {
             let response = connection.request(&Request::Events {
                 ticket,
                 after: cursor,
+                limit: Some(MAX_PAGE),
             });
             match response {
                 Ok(Response::Page {
@@ -210,7 +213,7 @@ impl Trace {
                     last,
                     incomplete,
                 }) if ticket == assigned
-                    && frames.len() <= PAGE
+                    && frames.len() <= MAX_PAGE
                     && last >= cursor
                     && last - cursor >= frames.len()
                     && (last == cursor || !frames.is_empty()) =>
@@ -238,7 +241,9 @@ impl Trace {
                             self.incomplete.store(true, Ordering::Relaxed);
                             return;
                         }
-                        output.emit(frame);
+                        if !output.emit(frame) {
+                            self.incomplete.store(true, Ordering::Relaxed);
+                        }
                         cursor += 1;
                     }
                     if cursor < last {
@@ -259,7 +264,7 @@ impl Trace {
                 }
                 _ => break,
             }
-            std::thread::sleep(Duration::from_millis(8));
+            std::thread::park_timeout(Duration::from_millis(8));
         }
         self.incomplete.store(true, Ordering::Relaxed);
         if done.load(Ordering::Acquire)
@@ -283,7 +288,9 @@ impl Trace {
                     && frame.key.attempt_id == ticket.id.attempt
                     && frame.validate().is_ok()
                 {
-                    output.emit(frame);
+                    if !output.emit(frame) {
+                        self.incomplete.store(true, Ordering::Relaxed);
+                    }
                 }
             }
         }

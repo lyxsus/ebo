@@ -43,7 +43,7 @@ struct Data {
     consumers: BTreeSet<String>,
     stopped: bool,
     completed: bool,
-    issued: BTreeMap<usize, usize>,
+    issued: Issued,
     pending: Vec<Pending>,
     accepted: BTreeMap<usize, Receipt>,
 }
@@ -151,7 +151,7 @@ fn read(dir: &Path) -> Result<Data> {
         || data.schema != SCHEMA
         || data.interval >= MAX_INTERVALS
         || (data.stopped && data.completed)
-        || data.issued.len() > 256
+        || !valid_issued(&data.issued)
         || data.pending.len() > MAX_ATTEMPTS * 256
         || data.pending.iter().any(|p| {
             p.id.check().is_err()
@@ -298,6 +298,9 @@ impl Ledger {
                 return Err("missing receipt for completed run".into());
             }
             let attempt = state.issued.entry(task).or_default();
+            if *attempt >= MAX_ATTEMPTS {
+                return Err("task attempt limit reached".into());
+            }
             *attempt += 1;
             let id = Id {
                 run: self.identity.run,
@@ -377,9 +380,15 @@ impl Ledger {
         })
     }
 
-    pub fn pending(&self) -> Result<Vec<Pending>> {
+    /// Freeze the old interval's attempt limits before any replacement
+    /// can be issued. Cleanup after a delayed request is bounded by these.
+    pub fn recovery(&self) -> Result<(Vec<Pending>, Issued)> {
         let _guard = lock(&self.dir.join("decision.lock"), false)?;
-        Ok(read(&self.dir)?.pending)
+        let state = read(&self.dir)?;
+        if state.identity != self.identity || state.interval != self.interval || state.stopped {
+            return Err("recovery no longer authorized".into());
+        }
+        Ok((state.pending, state.issued))
     }
 }
 

@@ -5,7 +5,23 @@ use std::io::{Read, Write};
 
 pub const MAX_MESSAGE: usize = 2 << 20;
 pub const PAGE: usize = 16;
+pub const MAX_PAGE: usize = 256;
 pub const MAX_ATTEMPTS: usize = 4;
+
+/// Checkpoint high-water marks are inclusive, one-based attempt numbers.
+pub type Issued = std::collections::BTreeMap<usize, usize>;
+
+fn valid_attempt(task: usize, attempt: usize) -> bool {
+    (1..=256).contains(&task) && (1..=MAX_ATTEMPTS).contains(&attempt)
+}
+
+pub fn valid_issued(issued: &Issued) -> bool {
+    issued.len() <= 256
+        && issued
+            .iter()
+            .all(|(&task, &attempt)| valid_attempt(task, attempt))
+}
+
 pub const MAX_JOBS: usize = 512;
 pub const MAX_RUNNING: usize = 8;
 
@@ -70,7 +86,7 @@ impl Id {
         Key::task(MAX_TASKS + self.task, self.attempt)
     }
     pub fn check(self) -> Result<()> {
-        if !(1..=256).contains(&self.task) || !(1..=MAX_ATTEMPTS).contains(&self.attempt) {
+        if !valid_attempt(self.task, self.attempt) {
             return Err("invalid task or attempt".into());
         }
         Ok(())
@@ -102,12 +118,35 @@ pub struct Ticket {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Hello,
-    Submit { job: Box<Assignment> },
-    Poll { ticket: Ticket },
-    Events { ticket: Ticket, after: usize },
-    Snapshot { ticket: Ticket },
-    Cancel { id: Id, boot: [u8; 16] },
-    Release { ticket: Ticket },
+    Submit {
+        job: Box<Assignment>,
+    },
+    Poll {
+        ticket: Ticket,
+    },
+    Events {
+        ticket: Ticket,
+        after: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    Snapshot {
+        ticket: Ticket,
+    },
+    Cancel {
+        id: Id,
+        boot: [u8; 16],
+    },
+    Release {
+        ticket: Ticket,
+    },
+    /// Only the authenticated controller can reclaim orphaned terminal
+    /// receipts. A delayed request must never touch a subsequent attempt.
+    Reclaim {
+        run: [u8; 16],
+        boot: [u8; 16],
+        through: Vec<(usize, usize)>,
+    },
 }
 
 pub use ebo_runtime::program::execution::stream::Reason;
@@ -168,6 +207,9 @@ pub enum Response {
         stopped: bool,
     },
     Released,
+    Reclaimed {
+        released: usize,
+    },
     Rejected {
         reason: Reason,
     },
