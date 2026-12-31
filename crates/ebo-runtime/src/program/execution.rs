@@ -205,6 +205,9 @@ struct State {
     events: Vec<Recorded>,
     waiting: usize,
     tasks: Vec<Definition>,
+    // A parallel plan owns the journal root. Only the scheduler accepts
+    // its results. Worker and cleanup transitions must see that same count.
+    scheduled_accepted: usize,
     omitted: usize,
     closed: bool,
 }
@@ -397,7 +400,23 @@ impl Execution {
 }
 
 impl State {
-    fn record(&mut self, event: Transition, elapsed_ns: u128) {
+    fn record(&mut self, mut event: Transition, elapsed_ns: u128) {
+        // Stamp the immutable copy under the journal lock. A task may have
+        // waited in a queue while another worker's result was accepted.
+        if let Work::Exact {
+            unit: WorkUnit::ScheduledTasks,
+            accepted,
+            total,
+        } = &mut event.work
+        {
+            if event.phase == Phase::Completed {
+                debug_assert_eq!(*accepted, self.scheduled_accepted + 1);
+                debug_assert!(*accepted <= *total);
+                self.scheduled_accepted = *accepted;
+            } else {
+                *accepted = self.scheduled_accepted;
+            }
+        }
         self.events.push(Recorded {
             event,
             elapsed_ns,
@@ -565,6 +584,47 @@ pub(super) fn outcome<T, E>(result: &Result<T, E>) -> Phase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_work_sees_acceptance_between_queue_and_start() {
+        let log = Execution::new();
+        let root = log.begin(Kind::Parallel, None, None).unwrap();
+        let at = |accepted| Work::Exact {
+            unit: WorkUnit::ScheduledTasks,
+            accepted,
+            total: 2,
+        };
+        let task = || {
+            log.task(Kind::Scheduled, Some(root.id()), None, vec![], at(0))
+                .unwrap()
+        };
+        let mut first = task();
+        let mut delayed = task();
+        first.queue();
+        delayed.queue();
+        first.start(Some(0));
+        first.finish(Phase::Completed, Some("cpu"), at(1));
+        delayed.start(Some(1));
+        let id = delayed.id();
+        delayed.end(Phase::Cancelled);
+        root.end(Phase::Cancelled);
+        let events = log.read(0, Duration::ZERO).events;
+        let history: Vec<_> = events
+            .iter()
+            .filter(|event| event.task == id)
+            .map(|event| (event.phase, event.work))
+            .collect();
+        assert_eq!(
+            history,
+            [
+                (Phase::Discovered, at(0)),
+                (Phase::Queued, at(0)),
+                (Phase::Started, at(1)),
+                (Phase::Cancelled, at(1)),
+            ]
+        );
+        assert_eq!(events.last().unwrap().work, Work::Unknown);
+    }
 
     #[test]
     fn immediate_admission_keeps_every_cursor_and_prior_transition() {

@@ -207,6 +207,38 @@ fn no_graph_acquisition_spreads_or_proof_transport() {
 
 mod portable;
 
+// Use task identities and terminal phases as the oracle. Verify the
+// historical event at each cursor, including events from idle workers.
+fn assert_scheduled_progress(journal: &Execution, total: usize, expected: usize) {
+    let batch = journal.read(0, Duration::ZERO);
+    assert!(batch.closed);
+    let mut completed = BTreeSet::new();
+    for event in &batch.events {
+        if event.kind != Kind::Scheduled {
+            continue;
+        }
+        if event.phase == Phase::Completed {
+            assert!(completed.insert(event.task));
+        }
+        assert_eq!(
+            event.work,
+            Work::Exact {
+                unit: WorkUnit::ScheduledTasks,
+                accepted: completed.len(),
+                total,
+            },
+            "scheduled task {} at {:?}",
+            event.task,
+            event.phase
+        );
+    }
+    assert_eq!(completed.len(), expected);
+    let mut replay = execution::Snapshot::default();
+    replay.apply(batch.events.iter().rev().cloned());
+    replay.apply(batch.events);
+    assert_eq!(replay, journal.snapshot());
+}
+
 #[test]
 fn observed_workers_start_before_barrier_release_and_keep_the_plan_edges() {
     let source = "shared = 42. left = shared + 2. right = shared * shared. result = left + right.";
@@ -247,6 +279,7 @@ fn observed_workers_start_before_barrier_release_and_keep_the_plan_edges() {
     release.send(()).unwrap();
     assert_eq!(worker.join().unwrap(), 1808);
 
+    assert_scheduled_progress(&subscriber, 4, 4);
     let snapshot = subscriber.snapshot();
     assert!(snapshot.tasks[&1].dependencies.is_empty());
     assert_eq!(snapshot.tasks[&2].dependencies, [1]);
@@ -268,4 +301,21 @@ fn observed_parallel_failure_keeps_dependents_unfinished() {
     assert_eq!(snapshot.tasks[&1].phase, Phase::Failed);
     assert_eq!(snapshot.tasks[&2].phase, Phase::Skipped);
     assert_eq!(snapshot.tasks[&3].phase, Phase::Failed);
+    assert_scheduled_progress(&journal, 2, 0);
+}
+
+#[test]
+fn failed_and_skipped_tasks_keep_the_accepted_prefix() {
+    let p = plan("first = 42. bad = first / 0. result = bad + 2.");
+    let journal = Execution::new();
+    let expected = p.run(1, Policy::Cpu).err().unwrap();
+    assert_eq!(
+        p.run_observed(1, Policy::Cpu, &journal).err().unwrap(),
+        expected
+    );
+    let snapshot = journal.snapshot();
+    assert_eq!(snapshot.tasks[&1].phase, Phase::Completed);
+    assert_eq!(snapshot.tasks[&2].phase, Phase::Failed);
+    assert_eq!(snapshot.tasks[&3].phase, Phase::Skipped);
+    assert_scheduled_progress(&journal, 3, 1);
 }

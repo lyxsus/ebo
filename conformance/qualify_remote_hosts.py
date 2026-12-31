@@ -37,6 +37,50 @@ def fingerprint(certificate):
     return hashlib.sha256(der).digest()
 
 
+def scheduled_progress(events):
+    """Check every transition of this four-task plan against completed jobs."""
+    dependencies = {1: set(), 2: {1}, 3: {1}, 4: {2, 3}}
+    phases = {task: [] for task in dependencies}
+    completed = set()
+    receipts = set()
+    path = []
+    for frame in events:
+        if frame["producer"]["worker_id"] is not None:
+            continue
+        if frame["kind"] == "remote" and frame["phase"] in ("accepted", "replayed"):
+            receipt = frame["parent"]["task_id"]
+            require(receipt not in receipts, "duplicate receipt for one scheduled task")
+            receipts.add(receipt)
+        if frame["kind"] != "scheduled":
+            continue
+        task = frame["key"]["task_id"]
+        require(task in dependencies, "unexpected scheduled task")
+        phases[task].append(frame["phase"])
+        edges = {key["task_id"] for key in frame.get("dependencies", [])}
+        require(edges == dependencies[task], "unexpected scheduled dependencies")
+        if frame["phase"] != "discovered":
+            require(edges <= completed, "scheduled before dependency acceptance")
+        if frame["phase"] == "completed":
+            require(task in receipts, "completion before a checked receipt")
+            require(task not in completed, "duplicate scheduled completion")
+            completed.add(task)
+        expected = {
+            "certainty": "exact",
+            "unit": "scheduled_tasks",
+            "accepted": len(completed),
+            "total": 4,
+        }
+        require(frame["work"] == expected, "stale scheduled progress at " + frame["phase"])
+        path.append(len(completed))
+    for history in phases.values():
+        require(
+            history == ["discovered", "queued", "started", "completed"],
+            "missing or reordered scheduled transitions",
+        )
+    require(completed == receipts == set(dependencies), "missing scheduled receipts")
+    return path
+
+
 def qualify(cli, grant, observer, root):
     artifact = grant["program"]
     require(
@@ -95,6 +139,7 @@ def qualify(cli, grant, observer, root):
     elapsed = (time.monotonic_ns() - start) / 1e6
     path = run / "events.ndjson"
     events = frames(path)
+    progress = scheduled_progress(events)
     accepted = [f for f in events if f["phase"] == "accepted"]
     require(len(accepted) == 4 == len({f["key"]["task_id"] for f in accepted}), "receipt mismatch")
     require(len(seen) == 2, "both workers must be observed before plan completion")
@@ -122,6 +167,7 @@ def qualify(cli, grant, observer, root):
     require(not checked("replay", path)["incomplete"], "incomplete history")
     require(checked("resume", client, args, run) == 1808, "completed resume mismatch")
     resumed = frames(run / "events-01.ndjson")
+    resumed_progress = scheduled_progress(resumed)
     require(
         not any(f["producer"]["worker_id"] is not None for f in resumed)
         and sum(f["phase"] == "replayed" for f in resumed) == 4,
@@ -146,6 +192,8 @@ def qualify(cli, grant, observer, root):
         "result": 1808,
         "receipts": len(accepted),
         "events": len(events),
+        "scheduled_accepted": progress,
+        "resumed_accepted": resumed_progress,
         "observed_workers": len(seen),
         "start_to_first_worker_events_ms": sorted(seen.values()),
         "start_to_exit_ms": elapsed,

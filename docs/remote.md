@@ -222,8 +222,16 @@ Diagnostic observation adds these local measurements.
 | Receipt | Round trip of the final status request. Its optional `launch_ns` measures supervisor admission to child launch on the supervisor's clock. |
 
 An exact map count measures accepted elements of that map. An exact scheduled
-count measures checked definitions. Neither supplies a total for an enclosing
-invocation of unknown size. Estimated bounds are displayed only when supplied
+count measures checked definitions in one plan. The scheduler advances the
+count only on completion. A queued, started, failed or skipped task reports
+the count already accepted at that point in the journal. For example, when
+the shared definition in the diamond completes, both newly queued branches
+report 1 of 4. The join queues at 3 of 4. Replay uses the same rule within
+each coordinator interval. A validated reuse contributes once to that
+interval and does not run a worker again.
+
+Neither counter supplies a total for an enclosing invocation of unknown
+size. Estimated bounds are displayed only when supplied
 by a producer. There is no inferred percentage or ETA for unknown work.
 Missing pages, an incomplete worker journal or a failed final drain produce a
 coverage marker when the coordinator output remains available. Its count is

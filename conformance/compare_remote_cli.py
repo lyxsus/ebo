@@ -22,6 +22,72 @@ from .compare_remote import (
 )
 
 
+def failed_plan(cli, exe, root):
+    """An accepted prefix survives failure, skipped work and checked reuse."""
+    source = root / "failure.ebo"
+    source.write_text("first = 42. bad = first / 0. result = bad + 2.")
+    grant = program(source, "plan", "result")
+    args = document(root / "failure.args", [])
+    expected = [
+        (1, "discovered", 0),
+        (2, "discovered", 0),
+        (3, "discovered", 0),
+        (1, "queued", 0),
+        (1, "started", 0),
+        (1, "completed", 1),
+        (2, "queued", 1),
+        (2, "started", 1),
+        (2, "failed", 1),
+        (3, "skipped", 1),
+    ]
+    reference = None
+    with server(exe, root, grant, 1, launcher=cli) as (peer, _):
+        for mode in ("off", "lifecycle", "progress", "diagnostic"):
+            client = document(root / "failure.json", configuration(root, grant, [peer], mode))
+            job = root / ("failure-" + mode)
+            for action, filename, receipt in (
+                ("run", "events.ndjson", "accepted"),
+                ("resume", "events-01.ndjson", "replayed"),
+            ):
+                message = assert_refused(cli, "app", "remote", action, client, args, job)
+                trace = job / filename
+                if reference is None:
+                    assert "K002" in message
+                    reference = message
+                assert message == reference
+                if mode == "off":
+                    assert not trace.exists()
+                    continue
+                raw = trace.read_bytes()
+                assert b"nonzero denominator" not in raw
+                rows = [json.loads(line) for line in raw.splitlines()]
+                scheduled = [f for f in rows if f["kind"] == "scheduled"]
+                assert len(scheduled) == len(expected)
+                for frame, (task, phase, count) in zip(scheduled, expected):
+                    assert frame["key"]["task_id"] == task and frame["phase"] == phase
+                    assert frame["work"] == {
+                        "certainty": "exact",
+                        "unit": "scheduled_tasks",
+                        "accepted": count,
+                        "total": 3,
+                    }
+                assert [
+                    (f["parent"]["task_id"], f["phase"])
+                    for f in rows
+                    if f["kind"] == "remote" and f["phase"] in ("accepted", "replayed")
+                ] == [(1, receipt)]
+                assert [f["parent"]["task_id"] for f in rows if "assigned" in f] == (
+                    [1, 2] if action == "run" else [2]
+                )
+                reversed_trace = root / "failure-reversed.ndjson"
+                reversed_trace.write_bytes(b"".join(reversed(raw.splitlines(True))) + raw)
+                assert (
+                    check([cli, "app", "remote", "replay", trace]).stdout
+                    == check([cli, "app", "remote", "replay", reversed_trace]).stdout
+                )
+    print("All modes agreed on failure. Observed runs kept 1 of 3 across restart.")
+
+
 def compare(cli, root):
     certs(root)
     source = root / "walk.ebo"
@@ -102,9 +168,12 @@ def compare(cli, root):
     print(
         "All ten help paths, cursor and snapshot access, late cancellation and refused retain passed."
     )
+    failed_plan(cli, exe, root)
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("run conformance checks without -O")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     with tempfile.TemporaryDirectory() as tmp:

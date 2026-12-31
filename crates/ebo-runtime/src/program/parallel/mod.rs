@@ -166,9 +166,14 @@ fn execute(
                                     Ok(pair) => pair,
                                     Err(error) => {
                                         if let Some(task) = observation {
-                                            let cancelled = placement.is_some_and(|p| p.cancelled());
-                                            let phase = if cancelled { Phase::Cancelled } else { Phase::Failed };
-                                            task.finish(phase, None, Work::Unknown);
+                                            let cancelled =
+                                                placement.is_some_and(|p| p.cancelled());
+                                            let phase = if cancelled {
+                                                Phase::Cancelled
+                                            } else {
+                                                Phase::Failed
+                                            };
+                                            task.end(phase);
                                         }
                                         return Err(error);
                                     }
