@@ -1794,3 +1794,39 @@ impl Emitter<'_> {
         self.combined(code, a, b, ways);
     }
 }
+
+#[cfg(all(
+    test,
+    target_pointer_width = "64",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[test]
+fn compiled_count_of_computed_list_needs_no_host() {
+    use super::{Linked, Pool, Program};
+    use ebo_modules::Source;
+
+    // The formatter counts the matches returned by findRegex. Compile the
+    // call directly so the test cannot pass by staying below the warmup limit.
+    let source = r#"...std::prelude.
+        { findRegex } = std::text.
+        pub tally(text) = count(findRegex(text, "x"))."#;
+    let program = Program::link(Source::new("count.ebo", source), |_, _| {
+        Err("no imports".into())
+    })
+    .unwrap();
+    let pool = Pool::default();
+    let id = program.module(0).locals["tally"];
+    let body = pool.body(pool.routine(&program, id).unwrap());
+    let code = body.code(Linked::Now(&program), &pool).unwrap();
+    let waiting = start(code, &body.machine).unwrap();
+    let compiled = waiting.answer.recv().unwrap();
+    let machine = Machine::new(&compiled[0], waiting).unwrap();
+    for (text, expected) in [("", 0), ("abc", 0), ("x", 1), ("xx-x", 3)] {
+        let mut run = Run::new(Linked::Now(&program), &pool, None);
+        let frame = run.given(&body, None, vec![Value::String(text.into())]);
+        assert!(matches!(
+            machine.run(&mut run, &frame),
+            Outcome::Done(Value::Integer(n)) if n == expected
+        ));
+    }
+}

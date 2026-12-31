@@ -3954,6 +3954,9 @@ impl Native {
 
     fn apply(&self, args: &mut [Value]) -> Option<Value> {
         Some(match (self, args) {
+            // Compiled calls can pass a computed list here, without the
+            // interpreter's shortcut for counting a list in place.
+            (Self::Count, [Value::List(items)]) => Value::Integer(items.len() as i64),
             // The host reports what does not convert.
             (Self::Float(p), [x @ (Value::Float(_) | Value::Integer(_))]) => {
                 Value::Float(super::tensor::cast(x, *p).ok()?)
