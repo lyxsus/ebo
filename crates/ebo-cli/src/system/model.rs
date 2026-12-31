@@ -48,6 +48,8 @@ struct Checkpoint {
     config: Value,
     cache: ModelCache,
     kv: KvCache,
+    #[cfg(unix)]
+    identity: Option<[u8; 32]>,
 }
 
 /// What a generation keeps of its passes to write at the end.
@@ -72,6 +74,8 @@ struct Model {
     tokenizer: Option<Tokenizer>,
     policy: Option<Program>,
     checkpoint: Option<Checkpoint>,
+    cached_device: Option<Device>,
+    kv_policy: Option<crate::kv::Policy>,
     quantized: Option<Quantized>,
     system: System,
     started: Instant,
@@ -87,6 +91,8 @@ impl Default for Model {
             tokenizer: None,
             policy: None,
             checkpoint: None,
+            cached_device: None,
+            kv_policy: None,
             quantized: None,
             system: System::default(),
             started: Instant::now(),
@@ -182,6 +188,14 @@ impl Model {
                 "cpu"
             }
         };
+        if cached && device == "mlx" && std::env::var("EBO_KV_BACKEND").as_deref() == Ok("paged") {
+            return Err("paged KV requires exact CPU attention".into());
+        }
+        self.cached_device = match (cached, device) {
+            (true, "cpu") => Some(Device::Cpu),
+            (true, "metal") => Some(Device::Metal),
+            _ => None,
+        };
         let fallback = if reasons.is_empty() {
             Value::Null
         } else {
@@ -214,6 +228,47 @@ impl Model {
         .map(|name| flag(value, name));
         let (cached, prefill, catch_up, first) = (cached?, prefill?, catch_up?, first?);
         let (output, chunked, trace, explain) = (output?, chunked?, trace?, explain?);
+        // Only a complete first, non-predicting chunk is eligible. Constrained
+        // or sampled graphs may inspect extra host inputs, so never reuse them.
+        #[cfg(unix)]
+        let prefix = if let Some(identity) = c.identity
+            && cached
+            && prefill
+            && first
+            && c.kv.position() == 0
+            && !trace
+            && matches!(field(value, "sample")?, Value::Null)
+            && matches!(field(value, "allowed")?, Value::Null)
+        {
+            Some(crate::kv::prefix::Prefix::open(
+                identity,
+                items(&inputs["tokens"])?,
+                flag(value, "fusion")?,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(unix)]
+        let mut restored = None;
+        #[cfg(unix)]
+        if let Some(ref store) = prefix {
+            let policy = self.kv_policy.as_mut().ok_or("missing KV policy")?;
+            if let Some(history) =
+                store.read(policy.budget.as_ref().ok_or("expected paged KV")?, count)?
+            {
+                policy.hit = true;
+                if explain {
+                    self.saved.plans.insert("kv/restored".into(), count);
+                }
+                if !output {
+                    c.kv = history;
+                    return Ok(Value::Null);
+                }
+                // Logit exports always evaluate every requested row. Subsequent
+                // chunks still consume the restored history.
+                restored = Some(history);
+            }
+        }
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(model, &mut deny, inputs);
         engine.set_fusion(flag(value, "fusion")?);
@@ -281,7 +336,24 @@ impl Model {
             }
         }
         if cached {
-            c.kv = engine.finish_decode()?;
+            let next_cache = engine.finish_decode()?;
+            #[cfg(unix)]
+            let next_cache = if let Some(loaded) = restored {
+                loaded
+            } else {
+                if let Some(store) = prefix
+                    && store.write(&next_cache)?
+                {
+                    if let Some(policy) = &mut self.kv_policy {
+                        policy.saved = true;
+                    }
+                    if explain {
+                        self.saved.plans.insert("kv/saved".into(), count);
+                    }
+                }
+                next_cache
+            };
+            c.kv = next_cache;
         }
         if explain {
             let plans = &mut self.saved.plans;
@@ -737,12 +809,35 @@ impl Host for Model {
                 let root = Path::new(word(&value)?);
                 let config = generate::json_file(&root.join("config.json"))?;
                 let numbers = generate::numeric_config(&config)?;
+                self.kv_policy = self
+                    .cached_device
+                    .map(|d| crate::kv::Policy::model(d == Device::Cpu, &config))
+                    .transpose()?;
                 let (weights, cache) = generate::weights(root, &config)?;
+                #[cfg(unix)]
+                let identity = if self.kv_policy.as_ref().is_some_and(|p| p.budget.is_some())
+                    && std::env::var_os("EBO_KV_PREFIX_DIR").is_some()
+                {
+                    Some(crate::kv::prefix::identity(
+                        root,
+                        &config,
+                        &weights,
+                        self.program.as_ref().ok_or("no linked decoder")?,
+                    )?)
+                } else {
+                    None
+                };
                 self.checkpoint = Some(Checkpoint {
                     weights,
                     config: numbers,
                     cache,
-                    kv: KvCache::default(),
+                    kv: self
+                        .kv_policy
+                        .as_ref()
+                        .map(crate::kv::Policy::root)
+                        .unwrap_or_default(),
+                    #[cfg(unix)]
+                    identity,
                 });
                 Value::Null
             }

@@ -734,13 +734,17 @@ impl Engine<'_> {
                 .map(|kv| {
                     schedule(
                         kv.count,
-                        kv.position + kv.count,
+                        kv.position.saturating_add(kv.count),
                         self.fusion,
                         self.dense_metal,
                     )
                 })
                 .unwrap_or(1);
-            self.record_plan(&format!("attention/{rows}"));
+            if self.kv.as_ref().is_some_and(KvCache::is_paged) {
+                self.record_plan("attention/paged");
+            } else {
+                self.record_plan(&format!("attention/{rows}"));
+            }
             return self
                 .kv
                 .as_mut()
@@ -911,9 +915,16 @@ fn lanes(a: &[f32], b: &[f32]) -> f32 {
     acc.iter().sum::<f32>() + tail
 }
 
-/// One request, contiguous layers. Store compact KV heads, even for GQA.
+mod pages;
+pub use pages::KvBudget;
+
+/// A committed history. Default keeps the portable contiguous representation.
+/// Use KvBudget::cache for exact ordered CPU pages. Clone before a speculative
+/// decode and publish only the handle returned by finish_decode.
 #[derive(Default, Clone)]
 pub struct KvCache {
+    paged: Option<pages::Bank>,
+    failed: bool,
     layers: Vec<std::rc::Rc<(Array, Array)>>,
     cursor: usize,
     position: usize,
@@ -930,17 +941,44 @@ impl Engine<'_> {
     }
     pub fn end_branch(&mut self, require_attention: bool) -> Result<KvCache> {
         let mut cache = self.kv.take().ok_or("missing session")?;
-        if (require_attention && cache.cursor == 0) || cache.cursor != cache.layers.len() {
+        let end = cache
+            .position
+            .checked_add(cache.count)
+            .ok_or("KV position overflow")?;
+        if let Some(bank) = &cache.paged {
+            if cache.failed
+                || (require_attention && cache.cursor == 0)
+                || !bank.complete(cache.cursor, end)
+            {
+                return Err("incomplete paged decode".into());
+            }
+            if let Some(e) = ebo_memory::exceeded() {
+                return Err(e);
+            }
+        } else if (require_attention && cache.cursor == 0) || cache.cursor != cache.layers.len() {
             return Err("expected cachedAttention once per layer".into());
         }
-        cache.position += cache.count;
+        cache.position = end;
         Ok(cache)
     }
 }
 impl KvCache {
+    pub fn is_paged(&self) -> bool {
+        self.paged.is_some()
+    }
+
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
     /// Forget every position from `len` on, keeping the shared prefix.
     pub fn truncate(&mut self, len: usize) {
         if len >= self.position {
+            return;
+        }
+        if let Some(bank) = &mut self.paged {
+            bank.trim(len);
+            self.position = len;
             return;
         }
         if len == 0 {
@@ -965,6 +1003,12 @@ impl KvCache {
         #[cfg(feature = "decoder-profile")]
         let _kv = crate::decoder_profile::span("kv", 0);
 
+        // Poison before validating even the first argument. A failed final
+        // layer must not allow end_branch(false) to publish a partial pass.
+        if self.failed {
+            return Err("aborted paged decode".into());
+        }
+        self.failed = self.is_paged();
         let index = integer(&xs[3])?;
         let q = Array::read(&xs[0])?;
         let k = Array::read(&xs[1])?;
@@ -985,6 +1029,15 @@ impl KvCache {
             return Err("invalid cache layer, sequence or head shape".into());
         }
         let start = self.position;
+        if let Some(bank) = &mut self.paged {
+            if metal || !ebo_numeric::exact_products() {
+                return Err("paged KV requires exact CPU attention".into());
+            }
+            let answer = bank.run(index, start, q, k, v)?;
+            self.cursor += 1;
+            self.failed = false;
+            return Ok(answer);
+        }
         if start == 0 {
             self.layers.push(std::rc::Rc::new((k, v)))
         } else {

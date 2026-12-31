@@ -6,4 +6,4 @@ pub mod math32;
 mod vendor;
 
 pub use dense::{Cell, Matrix, Real, each, product, threads};
-pub use vendor::{fast_math_enabled, use_fast_math, use_vendor_math};
+pub use vendor::{exact_products, fast_math_enabled, use_fast_math, use_vendor_math};

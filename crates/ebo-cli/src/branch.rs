@@ -52,6 +52,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
     let program =
         ebo_modules::Program::link(source, |f, p| host.import(f, p)).map_err(|e| e.to_string())?;
     let pool = ModelCache::for_program(&program, 512 << 20);
+    let policy = crate::kv::Policy::branch(steps.iter().map(|s| s.tokens.len()).sum())?;
     let mut states = BTreeMap::<usize, State>::new();
     let mut out = vec![];
     for (i, s) in steps.into_iter().enumerate() {
@@ -60,7 +61,10 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
             carry,
             position,
         } = match s.parent {
-            None => State::default(),
+            None => State {
+                kv: policy.root(),
+                ..State::default()
+            },
             Some(p) => {
                 uses[p] -= 1;
                 if uses[p] == 0 {

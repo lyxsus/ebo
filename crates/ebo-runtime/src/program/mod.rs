@@ -130,7 +130,7 @@ mod tensor;
 pub mod training;
 mod transformer;
 pub mod weights;
-pub use transformer::{KvCache, probe_metal, quantize_rows};
+pub use transformer::{KvBudget, KvCache, probe_metal, quantize_rows};
 mod typing;
 pub mod vector;
 

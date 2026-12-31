@@ -573,3 +573,220 @@ fn records_hold_allowed_values_in_the_written_order() {
         "repeats",
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn protected_prefix_is_opt_in_atomic_and_bound_to_the_request() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path().canonicalize().unwrap();
+    chat_model(&d);
+    let dir = d.join("prefix");
+    let key = d.join("key");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&key, [41u8; 32]).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let command = |backend: &str, profile: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ebo"));
+        c.current_dir(&d)
+            .env("EBO_KV_BACKEND", backend)
+            .env("EBO_KV_PREFIX_DIR", &dir)
+            .env("EBO_KV_KEY_FILE", &key)
+            .env("EBO_KV_PROFILE", profile)
+            .env("EBO_KV_STATS", "1")
+            .env_remove("EBO_KV_DISK_BYTES")
+            .args([
+                "model",
+                "generate",
+                "chat.ebo",
+                ".",
+                "[3,4,5,1]",
+                "--steps",
+                "2",
+                "--kv-cache",
+                "--device",
+                "cpu",
+                "--prefill-chunk",
+                "3",
+                "--plan",
+            ]);
+        c
+    };
+    let check = |o: std::process::Output, needle: &str| {
+        let stderr = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.success() && stderr.contains(needle), "{stderr}");
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()["tokens"].clone()
+    };
+    let uncached_profile = command("auto", "A")
+        .env_remove("EBO_KV_PREFIX_DIR")
+        .env_remove("EBO_KV_BYTES")
+        .output()
+        .unwrap();
+    check(uncached_profile, "contiguous");
+    let reference = check(
+        command("contiguous", "A")
+            .args(["--logits", "ref"])
+            .output()
+            .unwrap(),
+        "contiguous",
+    );
+    check(
+        command("paged", "A")
+            .env_remove("EBO_KV_PREFIX_DIR")
+            .output()
+            .unwrap(),
+        "\"saved\":false",
+    );
+    failure(
+        command("paged", "A")
+            .env_remove("EBO_KV_PROFILE")
+            .output()
+            .unwrap(),
+        "EBO_KV_PROFILE",
+    );
+    failure(
+        command("paged", "A")
+            .env("EBO_KV_DISK_BYTES", "40")
+            .output()
+            .unwrap(),
+        "quota",
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    let (a, b) = std::thread::scope(|s| {
+        let x = s.spawn(|| command("paged", "A").output().unwrap());
+        let y = command("paged", "A").output().unwrap();
+        (x.join().unwrap(), y)
+    });
+    for o in [a, b] {
+        assert_eq!(check(o, "paged"), reference);
+    }
+    let files: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|x| x.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1);
+    let file = &files[0];
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+    let raw = fs::read(file).unwrap();
+    assert!(!raw.windows(8).any(|x| x == b"EBOKV001"));
+    for output in [false, true] {
+        let mut c = command("paged", "A");
+        if output {
+            c.args(["--logits", "warm"]);
+        }
+        assert_eq!(check(c.output().unwrap(), "\"restored\":true"), reference);
+    }
+    assert_eq!(
+        fs::read(d.join("warm")).unwrap(),
+        fs::read(d.join("ref")).unwrap()
+    );
+    check(
+        command("paged", "B").output().unwrap(),
+        "\"restored\":false",
+    );
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+    failure(command("paged", "A").output().unwrap(), "private");
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut corrupt = raw.clone();
+    corrupt[45] ^= 1;
+    for bad in [
+        corrupt,
+        raw[..raw.len() - 1].to_vec(),
+        [&raw[..], &[1]].concat(),
+    ] {
+        fs::write(file, bad).unwrap();
+        let out = command("paged", "A").output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("\"liveBytes\":0"));
+    }
+    fs::remove_file(file).unwrap();
+    symlink(&key, file).unwrap();
+    failure(command("paged", "A").output().unwrap(), "KV prefix I/O");
+    fs::remove_file(file).unwrap();
+    fs::write(file, raw).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        check(command("paged", "A").output().unwrap(), "\"restored\":true"),
+        reference
+    );
+    let graph = d.join("chat.ebo");
+    let source = fs::read_to_string(&graph).unwrap();
+    fs::write(graph, format!("{source}\n# epoch\n")).unwrap();
+    check(
+        command("paged", "A").output().unwrap(),
+        "\"restored\":false",
+    );
+
+    fs::write(d.join("chat.ebo"), source).unwrap();
+    let weights = d.join("model.safetensors");
+    let original = fs::read(&weights).unwrap();
+    let mut modified = original.clone();
+    let offset = 8 + u64::from_le_bytes(original[..8].try_into().unwrap()) as usize;
+    modified[offset] ^= 1;
+    fs::write(&weights, modified).unwrap();
+    check(
+        command("paged", "A").output().unwrap(),
+        "\"restored\":false",
+    );
+    fs::write(weights, original).unwrap();
+    failure(
+        command("paged", "A")
+            .env("EBO_KV_BYTES", "1")
+            .output()
+            .unwrap(),
+        "invalid KV layer count",
+    );
+    // The header fits. One byte below the physical 32 x 6 x 2 FP32 page
+    // must fail at allocation even though only three rows were serialized.
+    failure(
+        command("paged", "A")
+            .env("EBO_KV_BYTES", "1535")
+            .output()
+            .unwrap(),
+        "KV page budget exhausted",
+    );
+    fs::write(&key, [42u8; 32]).unwrap();
+    check(
+        command("paged", "A").output().unwrap(),
+        "\"restored\":false",
+    );
+    fs::write(&key, [41u8; 32]).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    failure(command("paged", "A").output().unwrap(), "private");
+}
+
+#[test]
+fn chat_pages_are_released_after_turns_and_reset() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    chat_model(tmp.path());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(tmp.path())
+        .args(["chat", ".", "--device", "cpu", "--program", "chat.ebo"])
+        .env("EBO_KV_BACKEND", "paged")
+        .env("EBO_KV_STATS", "1")
+        .env_remove("EBO_KV_PREFIX_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"hello\nthere friend\n/reset\nhello\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(out.stdout, b"hello there friend\n".repeat(3));
+    let stats: Value =
+        serde_json::from_str(stderr.trim().strip_prefix("ebo_kv ").unwrap()).unwrap();
+    assert_eq!(stats["backend"], "paged");
+    assert!(stats["layers"].as_u64().unwrap() >= 3);
+    assert_eq!(stats["liveBytes"], 0);
+    assert_eq!(stats["saved"], false);
+}

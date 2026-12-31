@@ -84,6 +84,128 @@ Queries use [heads, tokens, width]. K and V can have fewer heads when the
 query count is divisible by their count. The cache retains FP32 keys and
 values and resets between requests. Full-prefix examples remain independent.
 
+### Choosing the KV representation
+
+On Linux x86-64 with AVX2 and AVX-512F, exact CPU cached generation
+and native CPU chat use pages by default for declared grouped-query
+layouts. The checkpoint must give a positive `num_key_value_heads`
+strictly smaller than and dividing `num_attention_heads`. Single-owner
+multi-head attention and unspecified layouts keep contiguous storage
+because their tail latency is unqualified. A configured prefix directory
+also opts into pages on exact CPUs.
+
+On that same CPU path model branches use pages by default. Small branch
+trees with fewer than 128 input tokens summed across all steps stay
+contiguous to limit page overhead. The cutoff is a conservative policy
+based on the short-tree measurements. Other CPU families keep contiguous
+storage unless explicitly opted in.
+
+`EBO_KV_BACKEND=contiguous` restores the previous implementation for the
+native cached CLI paths, including `model branch`. Unset the variable to
+return to automatic selection. Neither choice turns a full-prefix graph
+into a cached graph. Keep using `--kv-cache` and a program that calls
+`cachedAttention` for incremental generation.
+
+`EBO_KV_BACKEND=paged` requests exact ordered CPU attention explicitly.
+It rejects device-backed attention and relaxed products. It does not
+select a device. Use `--device cpu` with generation or chat. Metal and
+MLX retain their own implementations. The uncached programs and the
+investigation policy path are unchanged.
+
+Pages hold 32 positions of FP32 keys and values per layer. A fork shares
+its full pages and detaches the live part of a shared tail on append.
+The CPU kernel visits only visible tokens, accumulates products and
+softmax sums in reference order and keeps at most 4,096 scores per row.
+It recomputes later scores. A short sequence can waste up to 31 positions
+of payload per layer. A single token and an almost full page cost the same.
+
+Set `EBO_KV_STATS=1` to print one JSON record prefixed with `ebo_kv` on
+standard error. Check the selected backend **and** nonzero `layers` for
+actual paged work. `--plan` also records `attention/paged`. The counters
+measure layer calls, live and peak allocated page payload, and bytes
+copied on tail detach. They exclude new tokens, tables, weights, allocator
+overhead, scratch and process RSS. No token IDs appear in these counters.
+
+`EBO_KV_BYTES` sets a positive decimal byte cap for page payload, shared
+across all roots and forks of one command. It is an opt-in to pages in
+automatic mode on an exact CPU. The default limit follows the process
+heap setting. A full page costs `8 * 32 * kvHeads * headWidth` bytes per
+layer. A live parent and a child with different tails pay separately.
+The normal Ebo heap and tensor limits still apply. A refusal aborts the
+request. There is no unbudgeted retry.
+
+Embedders can share one `ebo_runtime::program::KvBudget` across workers,
+create independent roots with `budget.cache()` and clone histories within
+a worker. `KvCache::default()` stays contiguous. Pass a clone to
+`begin_decode` for speculative work. Accept only a successfully finished
+handle after the enclosing read scope succeeds. On a failed or cancelled
+evaluation drop the engine and the unpublished result, retaining the old
+handle for retry. Reservation is per allocation. Two competing requests
+can both run partway before one fails. This does not recover a process
+killed by its allocator or by the OS.
+
+### Optional local prefix recovery
+
+No prefix is written by default. For repeated, deterministic CPU
+`model generate` jobs on Unix, use one dedicated private directory and a
+separate, persistent secret per trust domain. All ancestors must also be
+trusted. Use a local filesystem supporting locks, atomic creation and
+directory sync. A profile names the trusted workload and its invalidation
+epoch. Anyone with the key and directory can read or forge that profile's
+history. Keep different users and different trust domains separate.
+
+Create the directory and secret **once** in a private location. This
+example uses a fresh parent and prints only its location.
+
+```sh
+umask 077
+home=$(mktemp -d "$HOME/ebo-kv.XXXXXXXX") || exit 1
+home=$(cd "$home" && pwd -P) || exit 1
+mkdir -m 700 "$home/pages" || exit 1
+head -c 32 /dev/urandom > "$home/secret" || exit 1
+printf '%s\n' "$home"
+```
+
+For subsequent jobs set `home` to that canonical absolute path. Reuse
+the same 32 raw key bytes with owner-only permissions.
+
+```sh
+export EBO_KV_PREFIX_DIR="$home/pages" EBO_KV_KEY_FILE="$home/secret"
+export EBO_KV_PROFILE=public-demo-v1 EBO_KV_DISK_BYTES=536870912
+EBO_KV_STATS=1 EBO_KV_BACKEND=paged target/release/ebo model generate \
+  examples/transformers/gpt2-cached.ebo "$GPT" '[464,3139,286,4881,318]' \
+  --steps 2 --device cpu --kv-cache --prefill-chunk 4 --plan
+```
+
+Only the first complete non-predicting chunk starting at position zero
+is reused. The prompt must exceed the chunk width. Sampling, constraints
+and traces bypass reuse. A hit can skip that first pass. With `--logits`
+the first chunk is evaluated too, so every requested row is exported.
+Allow room for two histories in that case. Restoration still requires
+opening the checkpoint and hashing the executable and loaded tensors.
+On small jobs this overhead can exceed the saved computation.
+
+The keyed filename binds the runtime, linked modules, configuration,
+tokenizer, weights, fusion mode, profile and exact prefix IDs. The file
+contains authenticated encrypted records with a fresh file key, using
+the lossless Ebo block codec when smaller. Only live rows are serialized.
+File count, sizes, timing and repeated use remain visible. Ordinary CLI
+arguments, output, logs and logit files have their usual privacy risks.
+
+The disk quota defaults to 512 MiB of file lengths. It includes abandoned
+temporary files. A record is limited to 16 MiB before compression. Writers
+lock the directory for quota admission and publication, sync a private
+temporary file, publish without replacing an existing file and sync the
+directory. Readers reject invalid, torn or trailing records. Failed writes
+do not authorize a partial read. There is no automatic eviction or cleanup.
+
+Rotate the profile to invalidate entries, or rotate the key for a new
+trust domain. Old files still consume quota. Stop writers before clearing
+an exclusively dedicated directory. Restore a known good matching file
+or remove damaged entries and regenerate from the prompt. Unset
+`EBO_KV_PREFIX_DIR` to disable disk access. Use
+`EBO_KV_BACKEND=contiguous` to bypass both pages and disk immediately.
+
 ### Four-bit Qwen3 and chunked prefill
 
 The [affine Qwen3 program](../examples/transformers/qwen3-affine.ebo)

@@ -21,6 +21,11 @@ struct Library {
 static LIBRARY: OnceLock<Library> = OnceLock::new();
 static FAST: AtomicBool = AtomicBool::new(false);
 
+/// Whether dense CPU products still use the reference accumulation order.
+pub fn exact_products() -> bool {
+    !fast_math_enabled() && LIBRARY.get().is_none()
+}
+
 /// Whether the host accepts results that differ in the last bits.
 #[inline]
 pub fn fast_math_enabled() -> bool {

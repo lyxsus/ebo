@@ -38,6 +38,11 @@ const POWERS: [u64; 32] = [
     0x3fefd0765b6e4540,
 ];
 
+const SHIFT: f64 = 6755399441055744.0;
+const C0: f64 = f64::from_bits(0x3fac6af84b912394) / (32.0 * 32.0 * 32.0);
+const C1: f64 = f64::from_bits(0x3fcebfce50fac4f3) / (32.0 * 32.0);
+const C2: f64 = f64::from_bits(0x3fe62e42ff0c52d6) / 32.0;
+
 /// `e^x`, by the method of Arm's optimized routines, which Linux also uses. It is
 /// computed in Float64 and rounded once to Float32.
 #[inline]
@@ -51,10 +56,6 @@ pub fn exp(x: f32) -> f32 {
     if x <= -103.972 {
         return 0.0;
     }
-    const SHIFT: f64 = 6755399441055744.0;
-    const C0: f64 = f64::from_bits(0x3fac6af84b912394) / (32.0 * 32.0 * 32.0);
-    const C1: f64 = f64::from_bits(0x3fcebfce50fac4f3) / (32.0 * 32.0);
-    const C2: f64 = f64::from_bits(0x3fe62e42ff0c52d6) / 32.0;
     let z = f64::from_bits(0x3ff71547652b82fe) * 32.0 * f64::from(x);
     // Adding the shift rounds to a whole number and leaves it in the low bits.
     let shifted = z + SHIFT;
@@ -67,3 +68,71 @@ pub fn exp(x: f32) -> f32 {
 }
 
 pub use libm::{cosf as cos, sinf as sin, tanhf as tanh};
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx2")]
+#[inline]
+unsafe fn exp8(xs: &mut [f32], max: f32) {
+    use std::arch::x86_64::*;
+    // Only complete groups of eight. Gather indices are in 0..32.
+    let (groups, tail) = xs.as_chunks_mut::<8>();
+    for group in groups {
+        unsafe {
+            let x = _mm256_sub_ps(_mm256_loadu_ps(group.as_ptr()), _mm256_set1_ps(max));
+            let small = _mm256_cmp_ps::<_CMP_LE_OQ>(x, _mm256_set1_ps(-103.972));
+            let x = _mm256_andnot_ps(small, x);
+            let splat = _mm512_set1_pd;
+            let z = _mm512_mul_pd(
+                _mm512_cvtps_pd(x),
+                splat(f64::from_bits(0x3ff71547652b82fe) * 32.),
+            );
+            let shifted = _mm512_add_pd(z, splat(SHIFT));
+            let i = _mm512_castpd_si512(shifted);
+            let r = _mm512_sub_pd(z, _mm512_sub_pd(shifted, splat(SHIFT)));
+            let idx = _mm512_and_si512(i, _mm512_set1_epi64(31));
+            let base = _mm512_i64gather_epi64::<8>(idx, POWERS.as_ptr().cast());
+            let pow = _mm512_castsi512_pd(_mm512_add_epi64(base, _mm512_slli_epi64::<47>(i)));
+            let high = _mm512_add_pd(_mm512_mul_pd(splat(C0), r), splat(C1));
+            let low = _mm512_add_pd(_mm512_mul_pd(splat(C2), r), splat(1.));
+            let y = _mm512_mul_pd(
+                _mm512_add_pd(_mm512_mul_pd(high, _mm512_mul_pd(r, r)), low),
+                pow,
+            );
+            _mm256_storeu_ps(
+                group.as_mut_ptr(),
+                _mm256_andnot_ps(small, _mm512_cvtpd_ps(y)),
+            );
+        }
+    }
+    for x in tail {
+        *x = exp(*x - max)
+    }
+}
+/// Apply exp(x - max) in place, retaining scalar rounding and underflow.
+#[inline(always)]
+pub fn exp_shifted(xs: &mut [f32], max: f32) {
+    #[cfg(target_arch = "x86_64")]
+    if max.is_finite()
+        && xs.iter().all(|x| *x <= max)
+        && is_x86_feature_detected!("avx512f")
+        && is_x86_feature_detected!("avx2")
+    {
+        // SAFETY: both features are detected, and the shifts are nonpositive.
+        unsafe { exp8(xs, max) };
+        return;
+    }
+    for x in xs {
+        *x = exp(*x - max)
+    }
+}
+
+#[test]
+fn shifted_matches_each_scalar() {
+    for scale in [0.001, 0.02, 1.0, 1000.0] {
+        let mut v: Vec<f32> = (0..65539).map(|n| -(n as f32) * scale).collect();
+        v[2] = f32::NEG_INFINITY;
+        let expected: Vec<_> = v.iter().map(|x| exp(*x - 0.25).to_bits()).collect();
+        exp_shifted(&mut v, 0.25);
+        assert!(v.iter().zip(expected).all(|(x, y)| x.to_bits() == y));
+    }
+}

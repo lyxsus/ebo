@@ -16,6 +16,7 @@ mod executable;
 mod generate;
 mod host;
 mod infer;
+mod kv;
 mod live;
 mod macho;
 mod model;
