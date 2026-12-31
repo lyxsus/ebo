@@ -1,17 +1,13 @@
-# The host chooses the module, the visible state and the budget.
+# Capture a linked application and only this observation's current order.
 ...std::prelude.
-{ invokeScoped, reflect } = std::logic.
-{ syntax } = std::rdf.
+{ executionContext, evaluate } = std::logic.
 { parseJson } = std::json.
 
 pricing = src::"./pricing.ebo".
 request: String = observe("request").
 packet = parseJson(request).
-pub main = invokeScoped(
-    (
-        app: reflect(syntax(pricing)),
-        context: (session: (current: packet::order)),
-        cells: [(source: packet::source)],
-        fuel: 2000
-    )
-)::value.
+root = executionContext(
+    (app: pricing, bindings: (session: (current: packet::order)), fuel: 2000)
+).
+answer = evaluate(root, packet::source).
+pub main = if(answer::ok, answer::value, (error: answer::error)).

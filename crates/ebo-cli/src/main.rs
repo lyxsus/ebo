@@ -195,7 +195,8 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "serve" | "state" | "transaction") => {
             system::state(&args, op == "serve", op == "transaction")
         }
-        ("app", "scope") if args.is_empty() => app::scope(),
+        ("app", "scope") if args.is_empty() => app::scope(false),
+        ("app", "scope") if args == ["--session"] => app::scope(true),
         ("app", "scope") => Err(USAGE.into()),
         ("app", "console") => console::run(&args),
         ("app", "terminal" | "surface") => surface::run(op, &args),

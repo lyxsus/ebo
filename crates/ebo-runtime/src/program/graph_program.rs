@@ -165,6 +165,7 @@ pub(super) fn shallow_bound(v: &Value) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Clone)]
 struct TransferBudget {
     items: usize,
     bytes: usize,
@@ -413,17 +414,58 @@ pub(super) fn invoke(
         })
         .collect::<Result<Vec<_>>>()?;
     let tree = ResourceSyntax::from_program_graph(graph)?;
-    // Link reads no file/network/resources. Standard namespaces are intrinsic.
-    let program = Program::link(Source::new(tree.id().as_str(), tree.text()), |_, _| {
-        Err("graph program external imports denied".into())
-    })
-    .map_err(|p| format!("{} [{}] {}", p.site, p.code, p.message))?;
+    let run = execute(
+        tree.id().as_str(),
+        &tree,
+        name,
+        values,
+        fuel,
+        false,
+        |_, _| Err("graph program external imports denied".into()),
+    )?;
+    check(&run.value, output)?;
+    Ok(run.value)
+}
+
+struct Outcome {
+    value: Value,
+    state: Option<Value>,
+    info: super::Fields,
+    calls: Option<Box<BTreeMap<String, usize>>>,
+    fuel: usize,
+}
+
+fn problem(p: ebo_modules::Problem) -> String {
+    format!("{} [{}] {}", p.site, p.code, p.message)
+}
+
+// Every dynamic invocation crosses the same linker, capability and value boundary.
+fn execute(
+    file: &str,
+    tree: &ResourceSyntax,
+    name: &str,
+    values: Vec<Value>,
+    fuel: usize,
+    scoped: bool,
+    resolve: impl FnMut(&str, &str) -> Result<Source>,
+) -> Result<Outcome> {
+    let program = Program::link(Source::new(file, tree.text()), resolve).map_err(problem)?;
     let entry = program.module(0);
-    let id = entry.locals.get(name).ok_or("unknown entry export")?;
+    let id = entry.locals.get(name).ok_or(if scoped {
+        "Expected an expression or pub run(ctx) = expression."
+    } else {
+        "unknown entry export"
+    })?;
     if !entry.declarations(name).any(|x| x == *id)
         || program.binding(*id).kind != KindOfBinding::Function
+        || (scoped && program.binding(*id).parameters().len() != 1)
     {
-        return Err("graph program requires an exported entry function".into());
+        return Err(if scoped {
+            "Expected pub run(ctx) with one parameter"
+        } else {
+            "graph program requires an exported entry function"
+        }
+        .into());
     }
     let _cells = TensorLimit::enter();
     let mut deny = |_: &str, _: &str| Err("graph program runtime reads denied".into());
@@ -432,20 +474,40 @@ pub(super) fn invoke(
     child.fusion = false;
     child.graph_fuel = Some(fuel);
     child.loop_limit = fuel;
+    child.scope_calls = scoped.then(Box::default);
     let env = Env::default();
-    let err = |p: ebo_modules::Problem| format!("{} [{}] {}", p.site, p.code, p.message);
-    child.preflight(&env).map_err(err)?;
-    let target = child.select(name).map_err(err)?;
+    child.preflight(&env).map_err(problem)?;
+    let target = child.select(name).map_err(problem)?;
     let site = entry.parse.root();
     let args = Args {
         positional: vec![site.clone(); values.len()],
         named: BTreeMap::new(),
     };
-    let value = child
+    let answer = child
         .invoke(&env, &site, target, &args, Some(values))
-        .map_err(err)?;
-    check(&value, output)?;
-    transfer(&value, &mut TransferBudget::new(), 0)
+        .map_err(problem)?;
+    let mut budget = TransferBudget::new();
+    let (value, state, info) = match &answer {
+        Value::Emission(e) if scoped => {
+            let state = e
+                .state
+                .as_ref()
+                .map(|v| transfer(v, &mut budget, 0))
+                .transpose()?;
+            let Value::Record(info) = transfer(&e.info, &mut budget, 0)? else {
+                return Err("expected an information record".into());
+            };
+            (&e.value, state, info)
+        }
+        v => (v, None, super::Fields::default()),
+    };
+    Ok(Outcome {
+        value: transfer(value, &mut budget, 0)?,
+        state,
+        info,
+        fuel: fuel - child.graph_fuel.unwrap_or(0),
+        calls: child.scope_calls,
+    })
 }
 
 #[test]

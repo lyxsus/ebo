@@ -234,6 +234,51 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:logic/graph-program>
 }.
 
+<urn:ebo:std:logic#executionContext>: ebo::Function {
+    rdfs::label "executionContext";
+    rdfs::comment "Capture selected data and an optional linked application in an immutable scope.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "executionContext(options) → ExecutionContext";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
+<urn:ebo:std:logic#evaluate>: ebo::Function {
+    rdfs::label "evaluate";
+    rdfs::comment "Run one cell, returning its value and successor context or a diagnostic and the unchanged context.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "evaluate(context, source[, input]) → Record";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
+<urn:ebo:std:logic#branch>: ebo::Function {
+    rdfs::label "branch";
+    rdfs::comment "Derive an independent context by replacing selected bindings.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "branch(context, bindings) → ExecutionContext";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
+<urn:ebo:std:logic#inspectContext>: ebo::Function {
+    rdfs::label "inspectContext";
+    rdfs::comment "Read the granted program, bindings, state, step and fuel of an execution context.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "inspectContext(context) → Record";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
+<urn:ebo:std:logic#emitValue>: ebo::Function {
+    rdfs::label "emitValue";
+    rdfs::comment "Return explicit state or information with the value of a scoped cell.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "emitValue(value[, state, info]) → Emission";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
 <urn:ebo:std:logic#invokeScoped>: ebo::Function {
     rdfs::label "invokeScoped";
     rdfs::comment

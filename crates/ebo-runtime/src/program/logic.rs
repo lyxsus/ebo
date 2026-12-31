@@ -14,6 +14,10 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "executeCode" | "parseProgram" | "invokeScoped" => (1, &[]),
         "reviseProgram" => (2, &[]),
         "invokeGraph" => (4, &[]),
+        "executionContext" | "inspectContext" => (1, &[]),
+        "branch" => (2, &[]),
+        "evaluate" => (2, &["input"]),
+        "emitValue" => (1, &["state", "info"]),
         "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
         | "conclusions" => (1, &[]),
         "reflect" => (1, &["code", "semantic"]),
@@ -268,6 +272,18 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if matches!(
+            name,
+            "executionContext" | "evaluate" | "branch" | "inspectContext" | "emitValue"
+        ) {
+            let mut named = super::Fields::default();
+            for (key, expr) in &args.named {
+                named.insert(key.to_string(), self.eval(env, expr)?);
+            }
+            return self
+                .context_operation(name, &values, &named)
+                .map_err(|e| self.error(env, node, "K001", e));
+        }
         let budget = if let Some(n) = args.named.get("budget") {
             match self.eval(env, n)? {
                 Value::Integer(v) if v >= 0 => v as usize,

@@ -36,6 +36,11 @@ graph e::contracts {
     op::candidates: e::NativeContract { e::effectPolicy "member"; e::resultKind "Candidates" }.
     op::applyMany: e::NativeContract { e::effectPolicy "local"; e::resultKind "Placement" }.
     op::rowSums: e::NativeContract { e::effectPolicy "local"; e::resultKind "List"; e::elementKind "Int" }.
+    op::executionContext: e::NativeContract { e::effectPolicy "local"; e::resultKind "ExecutionContext" }.
+    op::evaluate: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
+    op::branch: e::NativeContract { e::effectPolicy "local"; e::resultKind "ExecutionContext" }.
+    op::inspectContext: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
+    op::emitValue: e::NativeContract { e::effectPolicy "local"; e::resultKind "Emission" }.
     op::invokeScoped: e::NativeContract { e::effectPolicy "local"; e::resultKind "Record" }.
     op::invokeGraph: e::NativeContract {
         e::effectPolicy "local";

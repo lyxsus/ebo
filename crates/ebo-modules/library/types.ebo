@@ -239,6 +239,12 @@ ebo:: = <urn:ebo:doc:>.
     dcterms::isPartOf <urn:ebo:std:types>
 }.
 
+<urn:ebo:std:types#ExecutionContext>: ebo::Type {
+    rdfs::label "ExecutionContext";
+    rdfs::comment "An immutable snapshot of selected application code, data and completed cells.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
 <urn:ebo:std:types#VerifiedCode>: ebo::Type {
     rdfs::label "VerifiedCode";
     rdfs::comment "Code whose proof was replayed against its source.";

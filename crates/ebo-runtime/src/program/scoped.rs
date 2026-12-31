@@ -8,15 +8,17 @@ impl Engine<'_> {
     pub(in crate::program) fn count_scope_call(&mut self, id: ebo_modules::BindingId) {
         if let Some(calls) = &mut self.scope_calls {
             let b = self.program.binding(id);
-            if self.program.module(b.owner).source.location == "app.ebo" {
-                *calls.entry(b.key().to_owned()).or_default() += 1;
+            let file = &self.program.module(b.owner).source.location;
+            if file != "work.ebo"
+                && !file
+                    .strip_prefix("cell")
+                    .and_then(|s| s.strip_suffix(".ebo"))
+                    .is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+            {
+                *calls.entry(format!("{file}::{}", b.key())).or_default() += 1;
             }
         }
     }
-}
-
-fn problem(p: ebo_modules::Problem) -> String {
-    format!("{} [{}] {}", p.site, p.code, p.message)
 }
 
 fn native_graph(data: &Data, offset: usize) -> Json {
@@ -70,17 +72,109 @@ fn preview(v: &Value, offset: usize) -> Result<Json> {
     })
 }
 
-// Host-authorized source strings only. The resolver never opens a path, even
-// when an import is requested as inert data. Keep application names disjoint
-// from the cell chain and the work module.
-fn dependency(modules: &BTreeMap<String, String>, path: &str) -> Result<Source> {
-    modules
-        .get(path)
-        .map(|s| Source::new(path, s))
-        .ok_or_else(|| "app imports outside scope".into())
+/// Only a linked resource's reachable source edges are copied. Paths are keys
+/// in a frozen table, never requests to the parent loader.
+#[derive(Default)]
+struct Application {
+    root: Option<String>,
+    modules: BTreeMap<String, String>,
+    edges: BTreeMap<(String, String), (String, Option<usize>)>,
+    explicit: BTreeMap<String, bool>,
 }
 
-fn describe(app: &str, modules: &BTreeMap<String, String>) -> Result<(Value, Json)> {
+impl Application {
+    // The outer linker may have inherited an explicit profile from the host.
+    // Re-inferring it from text could expose previously private declarations.
+    fn source(&self, name: &str, text: &str) -> Source {
+        let mut source = Source::new(name, text);
+        if let Some(explicit) = self.explicit.get(name) {
+            source.profile = if *explicit {
+                ebo_modules::Profile::Explicit
+            } else {
+                ebo_modules::Profile::Legacy
+            };
+        }
+        source
+    }
+    fn dependency(&self, from: &str, path: &str) -> Result<Source> {
+        let key = (from.to_owned(), path.to_owned());
+        let (name, components) = if self.edges.is_empty() {
+            (path, None)
+        } else {
+            let (name, n) = self.edges.get(&key).ok_or("app imports outside scope")?;
+            (name.as_str(), *n)
+        };
+        let text = self.modules.get(name).ok_or("app imports outside scope")?;
+        let mut source = self.source(name, text);
+        source.components = components;
+        Ok(source)
+    }
+    fn capture(program: &Program, id: usize) -> Result<Self> {
+        let mut app = Self::default();
+        let mut files = BTreeMap::from([(id, String::from("app.ebo"))]);
+        let mut pending = vec![id];
+        let mut remaining = 256 * 1024usize;
+        while let Some(i) = pending.pop() {
+            let module = program.module(i);
+            if module.parent.is_some()
+                || module.source.archive().is_some()
+                || module.source.rdf_content().is_some()
+            {
+                return Err("only linked Ebo files can be captured".into());
+            }
+            let name = files[&i].clone();
+            app.explicit.insert(name.clone(), module.explicit());
+            let text = module.source.text();
+            if i == id {
+                if text.len() > MAX_BYTES {
+                    return Err("application source length exceeded".into());
+                }
+                app.root = Some(text.to_owned());
+            } else {
+                if text.len() > 128 * 1024 {
+                    return Err("application dependency length exceeded".into());
+                }
+                remaining = remaining
+                    .checked_sub(text.len())
+                    .ok_or("application dependency budget exceeded")?;
+                app.modules.insert(name.clone(), text.to_owned());
+            }
+            for req in ebo_modules::requests(&module.root).map_err(|_| "invalid captured import")? {
+                let target = *module
+                    .imports
+                    .get(&req.range)
+                    .ok_or("unlinked captured dependency")?;
+                if target == id {
+                    return Err("cyclic import into the captured root".into());
+                }
+                if !files.contains_key(&target) {
+                    if files.len() > 16 {
+                        return Err("application dependency budget exceeded".into());
+                    }
+                    files.insert(target, format!("dep{}.ebo", files.len()));
+                    pending.push(target);
+                }
+                app.edges.insert(
+                    (name.clone(), req.path),
+                    (
+                        files[&target].clone(),
+                        program.module(target).source.components,
+                    ),
+                );
+            }
+        }
+        Ok(app)
+    }
+}
+
+fn describe(application: &Application) -> Result<(Value, Value)> {
+    let modules = &application.modules;
+    let Some(app) = application.root.as_ref() else {
+        if !modules.is_empty() {
+            return Err("application dependencies require an app grant".into());
+        }
+        return Ok((Value::Null, Value::Null));
+    };
     if modules.len() > 16 || modules.values().map(String::len).sum::<usize>() > 256 * 1024 {
         return Err("application dependency budget exceeded".into());
     }
@@ -102,8 +196,8 @@ fn describe(app: &str, modules: &BTreeMap<String, String>) -> Result<(Value, Jso
             return Err("invalid application dependency".into());
         }
     }
-    let p = Program::link(Source::new("app.ebo", app), |_, path| {
-        dependency(modules, path)
+    let p = Program::link(application.source("app.ebo", app), |from, path| {
+        application.dependency(from, path)
     })
     .map_err(problem)?;
     if modules
@@ -128,13 +222,22 @@ fn describe(app: &str, modules: &BTreeMap<String, String>) -> Result<(Value, Jso
         ebo_data::Dataset::from_triples(crate::static_check::semantic_graph(&p)),
     );
     let mut meta = json!({"source":app,"exports":exports,"revision":module.digest,"triples":code.dataset.triple_count()});
-    if !modules.is_empty() {
+    if !modules.is_empty() || !application.explicit.is_empty() {
         use sha2::{Digest, Sha256};
         let dependencies: BTreeMap<_, _> = modules
             .iter()
             .map(|(k, v)| (k, Source::new(k, v).digest()))
             .collect();
-        let binding = json!([module.digest, dependencies]);
+        let binding = if application.explicit.is_empty() {
+            json!([module.digest, dependencies])
+        } else {
+            json!([
+                module.digest,
+                dependencies,
+                application.explicit,
+                application.edges.iter().collect::<Vec<_>>()
+            ])
+        };
         meta["revision"] = json!(format!(
             "{:x}",
             Sha256::digest(binding.to_string().as_bytes())
@@ -144,12 +247,13 @@ fn describe(app: &str, modules: &BTreeMap<String, String>) -> Result<(Value, Jso
     let Value::Record(mut fields) = data_json::parse(&meta.to_string())? else {
         unreachable!()
     };
+    let summary = Value::Record(fields.clone());
     fields.insert("code".into(), Value::Graph(Rc::new(code)));
     if !modules.is_empty() {
         let texts = serde_json::to_string(modules).map_err(|e| e.to_string())?;
         fields.insert("modules".into(), data_json::parse(&texts)?);
     }
-    Ok((Value::Record(fields), meta))
+    Ok((Value::Record(fields), summary))
 }
 
 fn source(value: &Value, limit: usize) -> Result<String> {
@@ -172,25 +276,46 @@ fn known(fields: &Fields, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Run a host-authorized request. Inputs and results are Ebo values, including
-/// graphs and tensors. A child can never request a new grant or run a child.
-pub fn invoke_scoped(req: &Fields) -> Result<Value> {
-    known(
-        req,
-        &["app", "modules", "context", "cells", "fuel", "offset"],
-    )?;
-    let fuel_limit = req
-        .get("fuel")
-        .map(integer)
-        .transpose()?
-        .unwrap_or(MAX_FUEL);
-    let Value::List(cells) = field(req, "cells")? else {
-        return Err("expected a list of cells".into());
-    };
-    if fuel_limit == 0 || fuel_limit > MAX_FUEL || cells.len() > 16 {
-        return Err("invalid execution budget".into());
-    }
-    let mut deps = BTreeMap::new();
+/// Native-only values. Neither can cross the data boundary of a child call.
+pub struct Emission {
+    pub(super) value: Value,
+    pub(super) state: Option<Value>,
+    pub(super) info: Value,
+}
+
+struct Scope {
+    app: Application,
+    description: Value,
+    summary: Value,
+    fuel: usize,
+    // Compatibility adapter for the original cell API. Native contexts
+    // need no knowledge of the work protocol.
+    library: Option<&'static str>,
+}
+struct Frame {
+    parent: Option<Rc<Frame>>,
+    file: String,
+    source: String,
+}
+
+/// Cloning or branching shares all prior source frames and frozen application
+/// data. The child engine never receives a context handle.
+#[derive(Clone)]
+pub struct ExecutionContext {
+    scope: Rc<Scope>,
+    bindings: Fields,
+    prefix: Option<Rc<Frame>>,
+    state: Value,
+    step: usize,
+    remaining: TransferBudget,
+}
+
+fn record<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+    Value::Record(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+fn read_app(req: &Fields) -> Result<Application> {
+    let mut modules = BTreeMap::new();
     if let Some(m) = req.get("modules") {
         let Value::Record(m) = m else {
             return Err("expected a module dictionary".into());
@@ -204,167 +329,345 @@ pub fn invoke_scoped(req: &Fields) -> Result<Value> {
             remaining = remaining
                 .checked_sub(src.len())
                 .ok_or("application dependency budget exceeded")?;
-            deps.insert(name.clone(), src);
+            modules.insert(name.clone(), src);
         }
     }
     let root = match req.get("app") {
         None | Some(Value::Null) => None,
         Some(v) => Some(source(v, MAX_BYTES)?),
     };
-    let (app, meta) = if let Some(src) = &root {
-        describe(src, &deps)?
-    } else {
-        if !deps.is_empty() {
-            return Err("application dependencies require an app grant".into());
-        }
-        (Value::Null, Json::Null)
-    };
-    if cells.is_empty() {
-        return data_json::parse(&json!({"app":meta}).to_string());
-    }
-    let mut budget = TransferBudget::new();
-    let mut base = match req.get("context") {
-        None => Fields::default(),
-        Some(v) => match transfer(v, &mut budget, 0)? {
-            Value::Record(fields) => fields,
-            _ => return Err("record context required".into()),
-        },
-    };
-    base.insert("app".into(), app);
-    let mut scratch = Value::Null;
-    let mut modules = BTreeMap::<String, String>::new();
-    let mut replay_fuel = 0;
-    let has_app = root.is_some();
-    if let Some(src) = root {
-        modules.insert("app.ebo".into(), src);
-    }
-    modules.insert("work.ebo".into(), include_str!("work.ebo").to_owned());
-    let _cells = TensorLimit::enter();
-    for (i, cell) in cells.iter().enumerate() {
-        let Value::Record(cell) = cell else {
-            return Err("expected a cell record".into());
-        };
-        known(cell, &["source", "input"])?;
-        let code = source(field(cell, "source")?, 16_384)?;
-        let src = code.trim();
-        let input = transfer(cell.get("input").unwrap_or(&Value::Null), &mut budget, 0)?;
-        let mut source = String::from("work = src::\"work.ebo\".\n");
-        if has_app {
-            source.push_str("app = src::\"app.ebo\".\n")
-        }
-        if i > 0 {
-            source.push_str(&format!("prev = src::\"cell{}.ebo\".\n", i - 1))
-        }
-        let expr = src.strip_suffix('.').unwrap_or(src);
-        if ResourceSyntax::expression(expr).is_ok() {
-            source.push_str(&format!("...std::prelude.\npub run(ctx) =\n{expr}\n."));
-        } else {
-            source.push_str(src);
-        }
-        // A canonical full CST is the exact code linked and executed.
-        let graph = ResourceSyntax::program(&source)?.reflect();
-        let tree = ResourceSyntax::from_program_graph(&graph)?;
-        let file = format!("cell{i}.ebo");
-        let program = Program::link(Source::new(&file, tree.text()), |from, path| {
-            // No cwd, URL resolver, package loader, or user-named files.
-            if from == "app.ebo" || deps.contains_key(from) {
-                return dependency(&deps, path);
-            }
-            if from == "work.ebo" {
-                return Err("application imports denied".into());
-            }
-            modules
-                .get(path)
-                .map(|s| Source::new(path, s))
-                .ok_or_else(|| "resource outside the current scope".to_string())
-        })
-        .map_err(problem)?;
-        let entry = program.module(0);
-        let id = entry
-            .locals
-            .get("run")
-            .ok_or("Expected an expression or pub run(ctx) = expression.")?;
-        if !entry.declarations("run").any(|x| x == *id)
-            || program.binding(*id).kind != KindOfBinding::Function
-            || program.binding(*id).parameters().len() != 1
-        {
-            return Err("Expected pub run(ctx) with one parameter".into());
-        }
-        let mut fields = base.clone();
-        fields.insert("scratch".into(), scratch.clone());
-        fields.insert("input".into(), input);
-        fields.insert("step".into(), Value::Integer(i as _));
-        let mut deny = |_: &str, _: &str| Err("runtime reads denied".into());
-        let mut child = Engine::new(&program, &mut deny);
-        child.strict = true;
-        child.fusion = false;
-        child.graph_fuel = Some(fuel_limit);
-        child.loop_limit = fuel_limit;
-        let env = Env::default();
-        child.scope_calls = Some(Box::default());
-        child.preflight(&env).map_err(problem)?;
-        let target = child.select("run").map_err(problem)?;
-        let site = entry.parse.root();
-        let args = Args {
-            positional: vec![site.clone()],
-            named: BTreeMap::new(),
-        };
-        let v = child
-            .invoke(
-                &env,
-                &site,
-                target,
-                &args,
-                Some(vec![Value::Record(fields)]),
-            )
-            .map_err(problem)?;
-        let fuel = fuel_limit - child.graph_fuel.unwrap_or(0);
-        let result = transfer(&v, &mut TransferBudget::new(), 0)?;
-        let mut control = "finish";
-        let mut value = &result;
-        let mut title = None;
-        if let Value::Record(r) = &result
-            && r.contains_key("control")
-        {
-            control = text(field(r, "control")?)?;
-            value = field(r, "value")?;
-            match control {
-                "keep" => {
-                    scratch = field(r, "scratch")?.clone();
-                }
-                "panel" => {
-                    title = Some(text(field(r, "title")?)?);
-                }
-                "show" | "finish" | "propose" | "ask" | "abstain" | "patch" => (),
-                _ => return Err("unsupported work operation".into()),
-            }
-        }
-
-        if i + 1 == cells.len() {
-            let metadata = json!({"control":control, "type":value.kind(),"title":title,
-                "fuel":fuel,"replayFuel":replay_fuel,"calls":child.scope_calls,
-                "syntax":{"id":tree.id().as_str(),"triples":graph.dataset.triple_count()},
-                "scratch":scratch.kind()});
-            let Value::Record(mut out) = data_json::parse(&metadata.to_string())? else {
-                unreachable!()
-            };
-            out.insert("value".into(), value.clone());
-            return Ok(Value::Record(out));
-        }
-        replay_fuel += fuel;
-        modules.insert(file, source);
-    }
-    Err("missing cell".into())
+    Ok(Application {
+        root,
+        modules,
+        ..Default::default()
+    })
 }
 
-/// JSON host adapter. Native graphs remain intact until this preview boundary.
-pub fn scope_json(body: &str) -> Result<Json> {
+impl ExecutionContext {
+    fn open(
+        app: Application,
+        bindings: Option<&Value>,
+        fuel: Option<&Value>,
+        library: Option<&'static str>,
+    ) -> Result<Self> {
+        let fuel = fuel.map(integer).transpose()?.unwrap_or(MAX_FUEL);
+        if !(1..=MAX_FUEL).contains(&fuel) {
+            return Err("invalid execution budget".into());
+        }
+        let mut remaining = TransferBudget::new();
+        let bindings = match bindings {
+            None => Fields::default(),
+            Some(v) => match transfer(v, &mut remaining, 0)? {
+                Value::Record(fields) => fields,
+                _ => return Err("record context required".into()),
+            },
+        };
+        let (description, summary) = describe(&app)?;
+        Ok(Self {
+            scope: Rc::new(Scope {
+                app,
+                description,
+                summary,
+                fuel,
+                library,
+            }),
+            bindings,
+            prefix: None,
+            state: Value::Null,
+            step: 0,
+            remaining,
+        })
+    }
+
+    fn branch(&self, changes: &Fields) -> Result<Self> {
+        let mut next = self.clone();
+        for (key, value) in changes.iter() {
+            next.bindings
+                .insert(key.clone(), transfer(value, &mut next.remaining, 0)?);
+        }
+        Ok(next)
+    }
+
+    fn resolve(&self, from: &str, path: &str) -> Result<Source> {
+        let app = &self.scope.app;
+        if from == "app.ebo" || app.modules.contains_key(from) {
+            return app.dependency(from, path);
+        }
+        if from == "work.ebo" {
+            return Err("library imports denied".into());
+        }
+        if path == "app.ebo"
+            && let Some(src) = &app.root
+        {
+            return Ok(app.source(path, src));
+        }
+        if path == "work.ebo"
+            && let Some(lib) = self.scope.library
+        {
+            return Ok(Source::new(path, lib));
+        }
+        let mut frame = self.prefix.as_deref();
+        while let Some(prev) = frame {
+            if prev.file == path {
+                return Ok(Source::new(path, &prev.source));
+            }
+            frame = prev.parent.as_deref();
+        }
+        Err("resource outside the current scope".into())
+    }
+
+    fn advance(&self, code: &Value, input: Option<&Value>) -> Result<(Self, Fields)> {
+        if self.step >= 16 {
+            return Err("invalid execution budget".into());
+        }
+        let code = source(code, 16_384)?;
+        let mut next = self.clone();
+        let input = transfer(input.unwrap_or(&Value::Null), &mut next.remaining, 0)?;
+        let mut src = String::new();
+        if self.scope.library.is_some() {
+            src.push_str("work = src::\"work.ebo\".\n")
+        }
+        if self.scope.app.root.is_some() {
+            src.push_str("app = src::\"app.ebo\".\n")
+        }
+        if let Some(prev) = &self.prefix {
+            src.push_str(&format!("prev = src::\"{}\".\n", prev.file))
+        }
+        let trimmed = code.trim();
+        let expr = trimmed.strip_suffix('.').unwrap_or(trimmed);
+        if ResourceSyntax::expression(expr).is_ok() {
+            src.push_str(&format!("...std::prelude.\npub run(ctx) =\n{expr}\n."));
+        } else {
+            src.push_str(trimmed)
+        }
+        let graph = ResourceSyntax::program(&src)?.reflect();
+        let tree = ResourceSyntax::from_program_graph(&graph)?;
+        let file = format!("cell{}.ebo", self.step);
+        let mut fields = self.bindings.clone();
+        fields.insert("bindings".into(), Value::Record(self.bindings.clone()));
+        fields.insert("app".into(), self.scope.description.clone());
+        fields.insert("state".into(), self.state.clone());
+        fields.insert("scratch".into(), self.state.clone());
+        fields.insert("input".into(), input);
+        fields.insert("step".into(), Value::Integer(self.step as _));
+        let out = execute(
+            &file,
+            &tree,
+            "run",
+            vec![Value::Record(fields)],
+            self.scope.fuel,
+            true,
+            |from, path| self.resolve(from, path),
+        )?;
+        next.prefix = Some(Rc::new(Frame {
+            parent: self.prefix.clone(),
+            file,
+            source: src,
+        }));
+        next.step += 1;
+        if let Some(state) = out.state {
+            next.state = state
+        }
+        let mut calls = Fields::default();
+        let mut qualified = Fields::default();
+        for (name, n) in *out.calls.unwrap_or_default() {
+            if let Some(short) = name.strip_prefix("app.ebo::") {
+                calls.insert(short.into(), Value::Integer(n as _));
+            }
+            qualified.insert(name, Value::Integer(n as _));
+        }
+        let mut result = Fields::default();
+        result.insert("value".into(), out.value.clone());
+        result.insert("type".into(), Value::String(out.value.kind().into()));
+        result.insert("info".into(), Value::Record(out.info));
+        result.insert("fuel".into(), Value::Integer(out.fuel as _));
+        result.insert("calls".into(), Value::Record(calls));
+        result.insert("qualifiedCalls".into(), Value::Record(qualified));
+        result.insert(
+            "syntax".into(),
+            record([
+                ("id", Value::String(tree.id().as_str().into())),
+                ("triples", Value::Integer(graph.dataset.triple_count() as _)),
+            ]),
+        );
+        Ok((next, result))
+    }
+}
+
+impl Engine<'_> {
+    pub(in crate::program) fn context_operation(
+        &self,
+        name: &str,
+        args: &[Value],
+        named: &Fields,
+    ) -> Result<Value> {
+        match (name, args) {
+            ("executionContext", [Value::Record(req)]) => {
+                known(req, &["app", "bindings", "modules", "fuel"])?;
+                let app = if let Some(Value::Module(instance)) = req.get("app") {
+                    if req.contains_key("modules") {
+                        return Err("linked applications already supply their dependencies".into());
+                    }
+                    Application::capture(self.program, self.module_of(*instance))?
+                } else {
+                    read_app(req)?
+                };
+                Ok(Value::ExecutionContext(Rc::new(ExecutionContext::open(
+                    app,
+                    req.get("bindings"),
+                    req.get("fuel"),
+                    None,
+                )?)))
+            }
+            ("inspectContext", [Value::ExecutionContext(c)]) => Ok(record([
+                ("app", c.scope.description.clone()),
+                ("bindings", Value::Record(c.bindings.clone())),
+                ("state", c.state.clone()),
+                ("step", Value::Integer(c.step as _)),
+                ("fuel", Value::Integer(c.scope.fuel as _)),
+            ])),
+            ("branch", [Value::ExecutionContext(c), Value::Record(changes)]) => {
+                Ok(Value::ExecutionContext(Rc::new(c.branch(changes)?)))
+            }
+            ("evaluate", [Value::ExecutionContext(c), src]) => {
+                match c.advance(src, named.get("input")) {
+                    Ok((next, mut result)) => {
+                        result.insert("ok".into(), Value::Bool(true));
+                        result.insert("context".into(), Value::ExecutionContext(Rc::new(next)));
+                        Ok(Value::Record(result))
+                    }
+                    Err(error) => Ok(record([
+                        ("ok", Value::Bool(false)),
+                        (
+                            "error",
+                            Value::String(error.chars().take(1200).collect::<String>().into()),
+                        ),
+                        ("context", Value::ExecutionContext(c.clone())),
+                    ])),
+                }
+            }
+            ("emitValue", [value]) => Ok(Value::Emission(Rc::new(Emission {
+                value: value.clone(),
+                state: named.get("state").cloned(),
+                info: named
+                    .get("info")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Record(Fields::default())),
+            }))),
+            _ => Err(format!("unsupported arguments to {name}")),
+        }
+    }
+}
+
+// Compatibility layer for the original request and reply format. The generic
+// evaluator knows only native data and explicit state transitions.
+fn open_cells(req: &Fields) -> Result<ExecutionContext> {
+    ExecutionContext::open(
+        read_app(req)?,
+        req.get("context"),
+        req.get("fuel"),
+        Some(include_str!("../../../../packages/agent/work.ebo")),
+    )
+}
+fn step(c: &ExecutionContext, cell: &Value, replay: usize) -> Result<(ExecutionContext, Fields)> {
+    let Value::Record(cell) = cell else {
+        return Err("expected a cell record".into());
+    };
+    known(cell, &["source", "input"])?;
+    let (next, mut result) = c.advance(field(cell, "source")?, cell.get("input"))?;
+    let Some(Value::Record(info)) = result.remove("info") else {
+        unreachable!()
+    };
+    result.insert(
+        "control".into(),
+        info.get("control")
+            .cloned()
+            .unwrap_or_else(|| Value::String("finish".into())),
+    );
+    result.insert(
+        "title".into(),
+        info.get("title").cloned().unwrap_or(Value::Null),
+    );
+    result.insert("replayFuel".into(), Value::Integer(replay as _));
+    result.insert("scratch".into(), Value::String(next.state.kind().into()));
+    Ok((next, result))
+}
+pub fn invoke_scoped(req: &Fields) -> Result<Value> {
+    known(
+        req,
+        &["app", "modules", "context", "cells", "fuel", "offset"],
+    )?;
+    let Value::List(cells) = field(req, "cells")? else {
+        return Err("expected a list of cells".into());
+    };
+    if cells.len() > 16 {
+        return Err("invalid execution budget".into());
+    }
+    let mut c = open_cells(req)?;
+    let mut replay = 0;
+    for (i, cell) in cells.iter().enumerate() {
+        let (next, result) = step(&c, cell, replay)?;
+        if i + 1 == cells.len() {
+            return Ok(Value::Record(result));
+        }
+        replay += integer(field(&result, "fuel")?)?;
+        c = next;
+    }
+    Ok(record([("app", c.scope.summary.clone())]))
+}
+
+fn packet(body: &str) -> Result<Fields> {
     if body.len() > TRANSFER_BYTES {
         return Err("scope input exceeds 1 MiB".into());
     }
-    let Value::Record(request) = data_json::parse(body)? else {
+    let Value::Record(req) = data_json::parse(body)? else {
         return Err("expected a scoped request record".into());
     };
+    Ok(req)
+}
+pub fn scope_json(body: &str) -> Result<Json> {
+    let request = packet(body)?;
     let offset = request.get("offset").map(integer).transpose()?.unwrap_or(0);
     preview(&invoke_scoped(&request)?, offset)
+}
+
+/// One private host connection. IDs never designate another process's data.
+/// Each successful step creates one child. No implicit current cursor.
+#[derive(Default)]
+pub struct ScopeSession {
+    snapshots: Vec<ExecutionContext>,
+}
+impl ScopeSession {
+    pub fn request(&mut self, body: &str) -> Result<Json> {
+        let req = packet(body)?;
+        match text(field(&req, "op")?)? {
+            "open" => {
+                known(&req, &["op", "app", "modules", "context", "fuel"])?;
+                if !self.snapshots.is_empty() {
+                    return Err("scope already open".into());
+                }
+                self.snapshots.push(open_cells(&req)?);
+                Ok(json!({"snapshot":0,"step":0}))
+            }
+            "step" => {
+                known(&req, &["op", "from", "cell", "offset"])?;
+                if self.snapshots.len() >= 65 {
+                    return Err("snapshot limit reached".into());
+                }
+                let id = integer(field(&req, "from")?)?;
+                let c = self.snapshots.get(id).ok_or("unknown snapshot")?;
+                let offset = req.get("offset").map(integer).transpose()?.unwrap_or(0);
+                let (next, result) = step(c, field(&req, "cell")?, 0)?;
+                let mut reply = preview(&Value::Record(result), offset)?;
+                reply["snapshot"] = json!(self.snapshots.len());
+                reply["step"] = json!(next.step);
+                if reply.to_string().len() > 524288 {
+                    return Err("scope output limit, request a smaller slice".into());
+                }
+                self.snapshots.push(next);
+                Ok(reply)
+            }
+            _ => Err("unknown session operation".into()),
+        }
+    }
 }

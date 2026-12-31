@@ -84,3 +84,38 @@ fn resident_host_supplies_a_linked_module_and_only_selected_session_values() {
     assert_eq!(last["state"], "done", "{last}");
     assert_eq!(last["result"], 42);
 }
+
+#[test]
+fn resident_checkpoints_are_private_and_never_advance_on_failure() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["app", "scope", "--session"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for request in [
+        json!({"op":"open","context":{"order":7}}),
+        json!({"op":"step","from":0,"cell":{"source":"work::keep(ctx::order, true)"}}),
+        json!({"op":"step","from":1,"cell":{"source":"ctx::missing"}}),
+        json!({"op":"step","from":1,"cell":{"source":"ctx::state * 6"}}),
+        json!({"op":"step","from":1,"cell":{"source":"ctx::state * 2"}}),
+    ] {
+        writeln!(stdin, "{request}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[0]["snapshot"], 0);
+    assert!(replies[2]["error"].is_string());
+    assert_eq!(replies[3]["snapshot"], 2);
+    assert_eq!(replies[3]["value"], 42);
+    assert_eq!(replies[4]["value"], 14);
+    assert_eq!(replies[4]["replayFuel"], 0);
+}

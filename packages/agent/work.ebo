@@ -1,0 +1,18 @@
+# Optional work protocol used by the legacy cell adapter.
+{ emitValue } = std::logic.
+
+pub show(value) = emitValue(value, info: (control: "show")).
+
+pub keep(scratch, value) = emitValue(value, state: scratch, info: (control: "keep")).
+
+pub finish(value) = emitValue(value, info: (control: "finish")).
+
+pub propose(next) = emitValue(next, info: (control: "propose")).
+
+pub panel(title, value) = emitValue(value, info: (control: "panel", title: title)).
+
+pub ask(question, kind) = emitValue((question: question, kind: kind), info: (control: "ask")).
+
+pub abstain(reason) = emitValue(reason, info: (control: "abstain")).
+
+pub patch(source) = emitValue(source, info: (control: "patch")).

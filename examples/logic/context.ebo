@@ -1,0 +1,19 @@
+...std::prelude.
+{ executionContext, evaluate, branch, inspectContext } = std::logic.
+
+root = executionContext((bindings: (price: 7))).
+firstStep = evaluate(
+    root,
+    "{ emitValue } = std::logic. pub run(ctx) = emitValue(ctx::price, state: ctx::price)."
+).
+alternative = branch(firstStep::context, (price: 10)).
+bad = evaluate(alternative, "ctx::missing").
+normal = evaluate(firstStep::context, "ctx::state + ctx::price").
+retry = evaluate(bad::context, "ctx::state + ctx::price").
+
+pub main = (
+    normal: normal::value,
+    alternative: retry::value,
+    recovered: !bad::ok,
+    start: inspectContext(root)::step
+).

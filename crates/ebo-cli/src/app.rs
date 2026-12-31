@@ -36,7 +36,7 @@ pub fn apply(args: Vec<String>) -> Result<bool> {
 
 /// One isolated host request. Keep the process boundary separate from the
 /// language primitive, which can also operate directly on native Ebo values.
-pub fn scope() -> Result<bool> {
+pub fn scope(session: bool) -> Result<bool> {
     use ebo_runtime::memory;
     use std::io::{self, Read};
     let inherited = memory::inherited();
@@ -61,6 +61,14 @@ pub fn scope() -> Result<bool> {
             }
         }
     }
+    if session {
+        return std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(scope_session)
+            .map_err(|e| e.to_string())?
+            .join()
+            .map_err(|_| "scope session aborted")?;
+    }
     let mut body = String::new();
     io::stdin()
         .lock()
@@ -73,6 +81,10 @@ pub fn scope() -> Result<bool> {
         .map_err(|e| e.to_string())?
         .join()
         .map_err(|_| "scoped evaluation aborted")?;
+    report_scope(result)
+}
+
+fn report_scope(result: Result<Json>) -> Result<bool> {
     let answer = result
         .unwrap_or_else(|e| serde_json::json!({"error":e.chars().take(1200).collect::<String>()}));
     let out = answer.to_string();
@@ -82,4 +94,26 @@ pub fn scope() -> Result<bool> {
         );
     }
     crate::write_stdout(&(out + "\n"))
+}
+
+fn scope_session() -> Result<bool> {
+    use std::io::{self, BufRead, Read, Write};
+    let mut session = ebo_runtime::program::ScopeSession::default();
+    let mut stdin = io::stdin().lock();
+    loop {
+        let mut body = String::new();
+        let count = stdin
+            .by_ref()
+            .take(1_048_578)
+            .read_line(&mut body)
+            .map_err(|e| e.to_string())?;
+        if count == 0 {
+            return Ok(true);
+        }
+        if count > 1_048_577 {
+            return Err("scope frame exceeds 1 MiB".into());
+        }
+        report_scope(session.request(body.strip_suffix('\n').unwrap_or(&body)))?;
+        io::stdout().flush().map_err(|e| e.to_string())?;
+    }
 }

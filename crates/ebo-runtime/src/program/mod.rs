@@ -98,7 +98,9 @@ pub mod fast_rp;
 pub mod features;
 pub mod graph_embedding;
 mod graph_program;
-pub use graph_program::scoped::{invoke_scoped, scope_json};
+pub use graph_program::scoped::{
+    Emission, ExecutionContext as ContextSnapshot, ScopeSession, invoke_scoped, scope_json,
+};
 pub mod graph_similarity;
 pub mod labeled;
 mod logic;
@@ -285,6 +287,8 @@ pub enum Value {
     },
     LiveSubscription(Rc<live::Source>),
     LiveProcess(Rc<live::Definition>),
+    ExecutionContext(Rc<ContextSnapshot>),
+    Emission(Rc<Emission>),
 }
 const _: () = assert!(size_of::<Value>() == 24);
 
@@ -295,6 +299,8 @@ impl Value {
             Self::RuleDiscovery(_) => "ruleDiscovery",
             Self::RulePlan(_) => "rulePlan",
             Self::VerifiedCode(_) => "verifiedCode",
+            Self::ExecutionContext(_) => "executionContext",
+            Self::Emission(_) => "emission",
             Self::Syntax(_) | Self::ResourceSyntax(_) => "syntax",
             Self::Clause(_) => "clause",
             Self::Theory(_) => "theory",

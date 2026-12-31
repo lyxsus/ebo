@@ -312,13 +312,18 @@ Import a name with `{ name } = std::module.`
 ### std::logic
 
 - `assembleCode(tree, derivation) → String` Serialize supported instruction facts and evidence into a scalar artifact for independent checking.
+- `branch(context, bindings) → ExecutionContext` Derive an independent context by replacing selected bindings.
 - `claimOf(proof) → Clause` Extract the clause a rule proof report is about.
 - `conclusions(derivation) → Graph` Materialize initial facts and derived conclusions for ordinary queries.
 - `derive(view, theory) → Derivation` Apply supported rules in rounds on a finite IRI graph.
 - `discoverRules(theory, training, label, templates) → rule search` Search predicate slots in a bounded set of templates.
+- `emitValue(value[, state, info]) → Emission` Return explicit state or information with the value of a scoped cell.
+- `evaluate(context, source[, input]) → Record` Run one cell, returning its value and successor context or a diagnostic and the unchanged context.
 - `evidenceFor(derivation, triple) → Evidence` Retrieve positive support for a ground triple or an unknown result.
 - `executeCode(verified) → scalar` Execute code after verification.
+- `executionContext(options) → ExecutionContext` Capture selected data and an optional linked application in an immutable scope.
 - `extend(theory, result) → execution plan` Make proved shortcuts available while retaining the base theory.
+- `inspectContext(context) → Record` Read the granted program, bindings, state, step and fuel of an execution context.
 - `invokeGraph(graph, name, arguments, contract) → value` Run a public function of a program graph in an isolated evaluator.
 - `invokeScoped(request) → Record` Run bounded Ebo cells over a supplied context and optional in-memory application modules.
 - `parseExpression(text) → Syntax` Parse exactly one inert expression without resolving names or running imports.
@@ -624,6 +629,7 @@ Import a name with `{ name } = std::module.`
 - `Complex` A complex number with exact parts.
 - `Derivation` The facts that applying a theory derived, with their support.
 - `Evidence` Positive support for one derived fact, or an unknown result.
+- `ExecutionContext` An immutable snapshot of selected application code, data and completed cells.
 - `FeatureCells` A table of computed features whose cells keep their evidence.
 - `Float16` A 16-bit floating point number.
 - `Float32(number) → floating point` Round one scalar to single precision.

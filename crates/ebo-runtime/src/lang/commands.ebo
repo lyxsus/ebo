@@ -346,9 +346,9 @@ COMMANDS = [
     ),
     (
         path: "app scope",
-        usage: "",
+        usage: "[--session]",
         about: "Evaluate a scoped Ebo request from standard input",
-        options: []
+        options: [["--session", "Keep immutable checkpoints across newline-delimited requests"]]
     ),
     (
         path: "app console",

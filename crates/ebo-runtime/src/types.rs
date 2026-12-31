@@ -141,6 +141,7 @@ impl Type {
             "RuleDiscovery" => "RuleDiscovery",
             "RulePlan" => "RulePlan",
             "VerifiedCode" => "VerifiedCode",
+            "ExecutionContext" => "ExecutionContext",
             "Syntax" => "Syntax",
             "Clause" => "Clause",
             "Theory" => "Theory",

@@ -251,7 +251,9 @@ impl Engine<'_> {
                 node,
             )
         {
-            return self.execute_started(task, |engine| engine.native_call_inner(env, node, name, args));
+            return self.execute_started(task, |engine| {
+                engine.native_call_inner(env, node, name, args)
+            });
         }
         self.native_call_inner(env, node, name, args)
     }
@@ -264,7 +266,10 @@ impl Engine<'_> {
         args: &Args,
     ) -> Result<Value> {
         self.graph_charge(env, node)?;
-        if self.graph_fuel.is_some() && !super::graph_program::allowed(name) {
+        if self.graph_fuel.is_some()
+            && !super::graph_program::allowed(name)
+            && !(name == "emitValue" && self.scope_calls.is_some())
+        {
             return Err(self.error(
                 env,
                 node,
@@ -317,7 +322,9 @@ impl Engine<'_> {
                 node,
             )
         {
-            return self.execute_started(task, |engine| engine.invoke_inner(env, node, target, args, ready));
+            return self.execute_started(task, |engine| {
+                engine.invoke_inner(env, node, target, args, ready)
+            });
         }
         self.invoke_inner(env, node, target, args, ready)
     }
