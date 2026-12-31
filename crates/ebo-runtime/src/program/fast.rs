@@ -3324,7 +3324,8 @@ impl Run<'_, '_> {
                         #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                         if let Some(inner) = &inner {
                             let root = emit::typed::Root::Loop(1, &[], &call.code);
-                            let more = (call.typed).items(self, root, inner, &items[i..], 0);
+                            let map = if self.observe_calls { task.as_ref() } else { None };
+                            let more = (call.typed).items(self, root, inner, &items[i..], 0, map);
                             if let Some(mut more) = more {
                                 if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
                                     return self.fail(at, "N001", "map exceeds element budget");
@@ -3735,7 +3736,7 @@ impl Run<'_, '_> {
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             if !self.traced && !self.watched && !self.metered {
                 let root = emit::typed::Root::Loop(*at, rest, &element.code);
-                let more = (element.typed).items(self, root, frame, &items[i..], budget);
+                let more = (element.typed).items(self, root, frame, &items[i..], budget, None);
                 if let Some(mut more) = more {
                     if out.is_empty() {
                         return Some(more);

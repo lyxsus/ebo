@@ -172,6 +172,14 @@ metadata, source ranges, opaque run/input identifiers and artifact/runtime
 pins. Arguments, returned values, tokens, documents, tensors and raw diagnostic
 messages stay outside telemetry. Protect the events as operational metadata.
 
+A map can enter generated code after a varying number of ordinary calls.
+Its children then show a compact prefix and one native Cranelift span for
+the compiled suffix. For example, 20 compact calls and a successful native
+batch of 492 items explain a 512-item map. The map owns the 512-item total.
+Do not add its children to that total. A compiled fallback contributes zero
+items. The outer map reports accepted progress after its checks. No events
+are fabricated for instructions or progress milestones inside a kernel.
+
 `canonical` validates, orders and deduplicates typed frames. `replay` reduces
 them to a task snapshot and reports incomplete coverage. Both work offline
 without loading any program. Replay establishes internal consistency of

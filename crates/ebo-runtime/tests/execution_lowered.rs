@@ -73,3 +73,96 @@ fn map_children_are_scoped_and_failures_keep_the_original_diagnostic() {
     assert_eq!(calls.len(), 3, "only demanded elements enter the evaluator");
     assert_eq!(calls[2].phase, Phase::Failed);
 }
+
+#[test]
+fn entered_map_batches_and_compact_calls_account_for_every_item_once() {
+    let source = "...std::prelude. pub twice(xs) = map(x => x * 2, xs).";
+    // Exceed the ordinary typed-loop warmup without changing the JIT's
+    // decision. The prefix length varies with runtime load.
+    let size = 3072;
+    let inputs = (0..size).collect::<Vec<_>>();
+    let expected = json!(inputs.iter().map(|x| x * 2).collect::<Vec<_>>());
+    let log = Execution::with_lowered_calls(None);
+    let result = remote::call(source, "twice", vec![json!(inputs)], Some(&log)).unwrap();
+    assert_eq!(result, expected);
+    let state = log.snapshot();
+    assert_eq!(state.omitted_tasks, 0);
+    let map = state
+        .tasks
+        .values()
+        .find(|e| e.kind == Kind::NativeMap)
+        .unwrap();
+    let exact = |accepted, total| Work::Exact {
+        unit: WorkUnit::MapItems,
+        accepted,
+        total,
+    };
+    assert_eq!(map.phase, Phase::Completed);
+    assert_eq!(map.work, exact(size, size));
+    let mut count = 0;
+    let mut compiled = 0;
+    for event in state.tasks.values().filter(|e| e.parent == Some(map.task)) {
+        match (event.kind, event.backend, event.phase) {
+            (Kind::Call, Some("compact"), Phase::Completed) => count += 1,
+            (Kind::Native, Some("cranelift"), Phase::Completed) => {
+                let Work::Exact { accepted, .. } = event.work else {
+                    panic!("missing batch size")
+                };
+                assert!(accepted > 0);
+                assert_eq!(event.work, exact(accepted, accepted));
+                compiled += accepted;
+            }
+            (Kind::Native, Some("cranelift"), Phase::Fallback) => {
+                assert!(matches!(event.work, Work::Exact { accepted: 0, .. }));
+            }
+            _ => panic!("unexpected map child {event:?}"),
+        }
+    }
+    assert_eq!(count + compiled, size);
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    assert!(compiled > 0, "expected the native loop after warmup");
+    #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+    assert_eq!(compiled, 0);
+}
+#[test]
+fn a_failed_native_map_attempt_does_not_claim_accepted_items() {
+    let source = "...std::prelude. pub twice(xs) = map(x => x * 2, xs).";
+    let count = 3072;
+    let mut inputs = (0..count).map(|v| json!(v)).collect::<Vec<_>>();
+    inputs.push(json!(null));
+    let args = vec![json!(inputs)];
+    let expected = remote::call(source, "twice", args.clone(), None).unwrap_err();
+    let log = Execution::with_lowered_calls(None);
+    let error = remote::call(source, "twice", args, Some(&log)).unwrap_err();
+    assert_eq!(error, expected);
+    let state = log.snapshot();
+    assert_eq!(state.omitted_tasks, 0);
+    let map = state
+        .tasks
+        .values()
+        .find(|e| e.kind == Kind::NativeMap)
+        .unwrap();
+    assert_eq!(map.phase, Phase::Failed);
+    assert_eq!(
+        map.work,
+        Work::Exact {
+            unit: WorkUnit::MapItems,
+            accepted: count,
+            total: count + 1
+        }
+    );
+    let mut fallbacks = 0;
+    for batch in state
+        .tasks
+        .values()
+        .filter(|e| e.parent == Some(map.task) && e.backend == Some("cranelift"))
+    {
+        assert_eq!(batch.phase, Phase::Fallback);
+        assert!(matches!(batch.work, Work::Exact { accepted: 0, .. }));
+        fallbacks += 1;
+    }
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+    assert!(fallbacks > 0);
+    #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+    assert_eq!(fallbacks, 0);
+}

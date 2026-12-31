@@ -441,8 +441,22 @@ def timing(binary, root):
             assert maps[-1]["phase"] == "completed"
             assert sum(e["phase"] == "accepted" for e in events) == 1
             partial = [e["work"]["accepted"] for e in maps if e["phase"] == "running"]
+            children = [
+                e
+                for e in events
+                if e["phase"] == "completed" and e["parent"] == maps[-1]["key"]
+            ]
+            direct = sum(e["kind"] == "call" for e in children)
+            compiled = [
+                e["work"]["accepted"]
+                for e in children
+                if e["kind"] == "native" and e.get("backend") == "cranelift"
+            ]
+            assert direct + sum(compiled) == len(data)
+            # The JIT can accept a suffix in a single operation. Do not
+            # require per-item progress updates that did not happen.
             assert partial == (
-                [] if mode == "lifecycle" else [8, 16, 24, 32, 40, 48, 56]
+                [] if mode == "lifecycle" else list(range(8, min(direct + 1, 64), 8))
             )
             measured = {
                 "admission",
