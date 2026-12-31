@@ -218,6 +218,15 @@ pub struct Batch {
     pub closed: bool,
 }
 
+#[derive(Serialize)]
+pub(super) struct CellSummary {
+    phase: Option<Phase>,
+    code: Option<&'static str>,
+    pub(super) events: usize,
+    tasks: usize,
+    pub(super) omitted: usize,
+}
+
 /// Latest state of each admitted task, reconstructed from local journal
 /// batches. Per-task sequence checks make duplicates and reordering harmless.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -287,6 +296,23 @@ impl Execution {
         let mut snapshot = Snapshot::default();
         snapshot.apply(self.read(0, Duration::ZERO).events);
         snapshot
+    }
+
+    /// Read a completed cell's root and coverage without expanding every
+    /// transition or depending on delivery to an external observer.
+    pub(super) fn cell_summary(&self) -> CellSummary {
+        let state = self.0.state.lock().unwrap();
+        let root = state
+            .events
+            .last()
+            .filter(|r| state.closed && r.event.task == 0);
+        CellSummary {
+            phase: root.map(|r| r.event.phase),
+            code: root.and_then(|r| r.event.error_code),
+            events: state.events.len(),
+            tasks: state.tasks.len(),
+            omitted: state.omitted,
+        }
     }
 
     pub fn read(&self, cursor: usize, timeout: Duration) -> Batch {

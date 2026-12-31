@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ebo Live · Execution</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f7f4;
+        color: #162824;
+        font: 15px/1.48 system-ui;
+      }
+      main {
+        max-width: 1340px;
+        margin: auto;
+        padding: 28px 4vw;
+      }
+      header,
+      .line {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 15px;
+      }
+      header {
+        border-bottom: 1px solid #d5ddd9;
+        padding-bottom: 15px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 0;
+      }
+      h3 {
+        font-size: 15px;
+        margin: 16px 0 8px;
+      }
+      small,
+      .sub {
+        color: #526862;
+        font-size: 13px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(250px, 29%) 1fr;
+        gap: 26px;
+      }
+      aside {
+        max-height: 78vh;
+        overflow: auto;
+      }
+      section {
+        min-width: 0;
+      }
+      button,
+      article,
+      .panel {
+        border: 1px solid #d9e1de;
+        background: white;
+        border-radius: 10px;
+        padding: 15px;
+        margin-bottom: 10px;
+      }
+      button {
+        cursor: pointer;
+        width: 100%;
+        text-align: left;
+        color: inherit;
+        font: inherit;
+        padding: 11px 13px;
+      }
+      button:hover,
+      button.active {
+        background: #e2f0e9;
+        border-color: #609482;
+      }
+      code,
+      pre,
+      .mono {
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: #f0f4f1;
+        padding: 12px;
+        border-radius: 7px;
+        margin: 8px 0;
+      }
+      pre.cell {
+        background: #192e2b;
+        color: #e2fff5;
+      }
+      .state {
+        font-size: 12px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #116556;
+      }
+      .bad {
+        color: #a33926;
+      }
+      .metrics {
+        margin: 22px 0;
+      }
+      progress {
+        width: 100%;
+        height: 11px;
+        accent-color: #247663;
+      }
+      summary {
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      details {
+        padding: 7px 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 12px;
+      }
+      th,
+      td {
+        padding: 6px;
+        text-align: left;
+        border-bottom: 1px solid #e4eae7;
+      }
+      td {
+        overflow-wrap: anywhere;
+      }
+      .scroll {
+        overflow: auto;
+        max-height: 390px;
+      }
+      p {
+        overflow-wrap: anywhere;
+      }
+      #note {
+        color: #9b3026;
+      }
+      @media (max-width: 720px) {
+        .grid {
+          display: block;
+        }
+        aside {
+          max-height: 220px;
+          margin-bottom: 18px;
+        }
+        main {
+          padding: 18px;
+        }
+        .line {
+          flex-wrap: wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 id="title">Ebo Live</h1>
+        <span id="mode" class="mono"></span>
+      </header>
+      <div id="note"></div>
+      <section class="panel" id="offline" hidden>
+        <h2>Open a saved execution</h2>
+        <p>Choose an exported Ebo Live replay (.html) or a snapshot (.json). The data stays in this browser.</p>
+        <input type="file" id="replay" accept=".html,.json" aria-label="Open replay" />
+        <p class="sub">For live updates, run <code>python3 tools/live-debug.py RUN_DIRECTORY</code>
+          from Ebo and open the local URL it prints.</p>
+      </section>
+      <div class="metrics" id="metrics"></div>
+      <div class="grid">
+        <aside id="list"></aside>
+        <section id="detail"></section>
+      </div>
+    </main>
+    <script>
+      const fixed = /*DATA*/ null,
+        $ = (id) => document.getElementById(id),
+        esc = (s) =>
+          String(s ?? '').replace(
+            /[&<>"]/g,
+            (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c],
+          ),
+        code = (x) => '<pre>' + esc(JSON.stringify(x, null, 2)) + '</pre>'
+      const state = (s) =>
+        '<span class="state ' +
+        (['fail', 'failed', 'incomplete', 'error', 'rejected', 'withheld'].includes(s) ? 'bad' : '') +
+        '">' +
+        esc(s) +
+        '</span>'
+      const pct = (a, b) => Math.floor((a * 100) / b) + '%',
+        work = (w) =>
+          w?.certainty === 'exact' && w.total > 0
+            ? esc(w.accepted + '/' + w.total + ' ' + w.unit + ' · ' + pct(w.accepted, w.total))
+            : '—'
+      const token = location.hash.slice(1)
+      const offline = !fixed && location.protocol === 'file:'
+      const live = !fixed && !offline
+      if (live) history.replaceState(null, '', location.pathname)
+      let selected = -1,
+        data,
+        prior
+      function reads(rows) {
+        if (!rows?.length) return ''
+        const bytes = rows.reduce((total, row) => total + row.bytes, 0)
+        const pages = new Map()
+        for (const r of rows) {
+          const key = 'File ' + r.file + ' · page ' + r.number
+          pages.set(key, (pages.get(key) ?? 0) + 1)
+        }
+        return (
+          '<details><summary>Local reads · ' +
+          pages.size +
+          ' distinct pages · ' +
+          rows.length +
+          ' reads · ' +
+          bytes.toLocaleString() +
+          ' bytes</summary><div class="scroll"><pre>' +
+          esc(Array.from(pages, ([label, n]) => label + ' × ' + n).join('\n')) +
+          '</pre></div></details>'
+        )
+      }
+      function watches(rows) {
+        if (!rows?.length) return ''
+        const annotated = rows.some(({ run }) => run.provenance)
+        function dependencies(p) {
+          if (!annotated) return ''
+          if (!p) return '<td>—</td>'
+          const edges = p.reads.map((r) => 'slot ' + r.slot + ' → input ' + r.input + ', page ' + r.page)
+          return (
+            '<td>Program ' + esc(p.program) + (p.complete ? ' · complete' : ' · prefix') +
+            (edges.length ? '<br>' + edges.map(esc).join('<br>') : '') + '</td>'
+          )
+        }
+        return (
+          '<h3>Concurrent jobs · host snapshots</h3><div class="scroll"><table><thead><tr>' +
+          '<th>Time (UTC)</th><th>Job</th><th>State</th><th>Cursor</th><th>Measured work</th>' +
+          (annotated ? '<th>Input dependencies</th>' : '') + '</tr></thead><tbody>' +
+          rows
+            .map(({ at, run }) => {
+              const measurements = run.counters.map((c) => '#' + esc(c.task) + ' · ' + work(c.work))
+              if (run.omitted || run.truncated) measurements.push('Incomplete coverage')
+              return (
+                '<tr><td>' + esc(at.slice(11, 23)) + '</td><td>' + esc(run.name) + '</td><td>' +
+                state(run.phase) + '</td><td>' + esc(run.cursor) + '</td><td>' +
+                (measurements.join('<br>') || '—') + '</td>' + dependencies(run.provenance) + '</tr>'
+              )
+            })
+            .join('') +
+          '</tbody></table></div>'
+        )
+      }
+      function graph(g) {
+        if (!g) return ''
+        if (g.error) return '<p class="bad">' + esc(g.error) + '</p>'
+        return (
+          '<details><summary>Execution graph · ' +
+          esc(g.events) +
+          ' events · ' +
+          g.tasks.length +
+          ' tasks ' +
+          (g.incomplete
+            ? ' · incomplete · ' + esc(g.gaps) + ' gaps · ' + esc(g.unresolved) + ' unresolved'
+            : '') +
+          '</summary><div class="scroll"><table><thead><tr><th>ID</th><th>Task</th><th>Parent / dependencies</th><th>State</th><th>Time</th><th>Progress</th></tr></thead><tbody>' +
+          g.tasks
+            .map(
+              (t) =>
+                '<tr><td>' +
+                esc(t.key) +
+                '</td><td>' +
+                esc(t.kind) +
+                '</td><td>' +
+                esc([t.parent, ...t.dependencies].filter(Boolean).join(', ') || '—') +
+                '</td><td>' +
+                esc(t.phase) +
+                '</td><td>' +
+                (t.duration == null ? '—' : (t.duration / 1e6).toFixed(3) + ' ms') +
+                '</td><td>' +
+                work(t.work) +
+                '</td></tr>',
+            )
+            .join('') +
+          '</tbody></table></div></details>'
+        )
+      }
+      function render() {
+        const rows = data.cases,
+          done = rows.filter((r) => r.grade).length,
+          passed = rows.filter((r) => r.phase === 'pass').length
+        $('title').textContent = data.name
+        $('mode').textContent = live ? 'LIVE · READ ONLY' : 'REPLAY'
+        const cells = rows.flatMap((r) => r.cells),
+          tokens = (k) => cells.reduce((a, c) => a + (c.usage?.[k] || 0), 0).toLocaleString()
+        $('metrics').innerHTML =
+          '<div class="line"><b>' +
+          (data.suite
+            ? done +
+              ' / ' +
+              rows.length +
+              ' checked · ' +
+              pct(done, rows.length) +
+              ' complete · ' +
+              passed +
+              ' passed'
+            : 'Execution · ' + esc(rows[0].phase)) +
+          '</b><span class="mono">' +
+          tokens('input_tokens') +
+          ' input · ' +
+          tokens('output_tokens') +
+          ' output tokens</span></div>' +
+          (data.suite ? '<progress value="' + done + '" max="' + rows.length + '"></progress>' : '')
+        const active = rows.findIndex((r) => !r.grade && r.phase !== 'pending'),
+          idx = selected >= 0 ? selected : active >= 0 ? active : 0
+        const list = rows
+          .map(
+            (r, i) =>
+              '<button data-i="' +
+              i +
+              '" class="' +
+              (idx === i ? 'active' : '') +
+              '">' +
+              esc(r.name) +
+              '<div class="line">' +
+              state(r.phase) +
+              '<small>' +
+              r.cells.length +
+              ' turns</small></div></button>',
+          )
+          .join('')
+        if ($('list').innerHTML !== list) $('list').innerHTML = list
+        const r = rows[idx],
+          key = JSON.stringify(r)
+        if (key === prior) return
+        prior = key
+        const opened = [...document.querySelectorAll('details')].map((d) => d.open)
+        $('detail').innerHTML =
+          '<div class="panel"><div class="line"><h2>' +
+          esc(r.name) +
+          '</h2>' +
+          state(r.phase) +
+          '</div><p>' +
+          esc(r.prompt || 'Awaiting a run') +
+          '</p><div class="sub">' +
+          r.cells.length +
+          ' of ' +
+          esc(r.turns ?? '—') +
+          ' turns used · ' +
+          esc(r.at) +
+          '</div>' +
+          (r.error ? code(r.error) : '') +
+          (r.feedbackCount
+            ? '<p>Outcome feedback · ' + esc(r.feedbackCount) + (r.feedbackCount === 1 ? ' record' : ' records') + ' supplied</p>'
+            : '') +
+          watches(r.watches) +
+          (r.grade ? '<h3>Verification</h3>' + code(r.grade) : '') +
+          (r.result !== null ? '<h3>Submission</h3>' + code(r.result) : '') +
+          '</div>' +
+          r.cells
+            .map(
+              (c) =>
+                '<article><div class="line"><b>Turn ' +
+                esc(c.turn) +
+                ' · Researcher ' +
+                esc(c.owner) +
+                '</b>' +
+                state(c.phase) +
+                '</div><div class="sub">' +
+                (c.usage
+                  ? c.usage.input_tokens + ' input · ' + c.usage.output_tokens + ' output tokens'
+                  : 'Waiting for model') +
+                (c.remaining_bytes == null ? '' : ' · ' + c.remaining_bytes + ' observation bytes left') +
+                '</div>' +
+                (c.reason
+                  ? '<p class="bad">' + esc(c.reason) + (c.retry ? ' · retry requested' : '') + '</p>'
+                  : '') +
+                (c.source ? '<pre class="cell">' + esc(c.source) + '</pre>' : '') +
+                (c.superseded ? '<p>Superseded before execution</p>' : '') +
+                (c.dispatches
+                  ? '<details><summary>New dispatches · ' + esc(c.dispatches.length) + '</summary>' +
+                    code(c.dispatches) + '</details>'
+                  : '') +
+                (c.verification
+                  ? '<p>Verified ' + (c.verification.commit ? 'commit' : 'proposal') +
+                    ' · revision ' + esc(c.verification.revision) + '</p>'
+                  : '') +
+                (c.correction ? '<p>Correction applied · revision ' + esc(c.correction.corrected) + '</p>' : '') +
+                (c.poll
+                  ? '<details><summary>Subscription · ' + esc(c.poll.events ?? 'error') +
+                    ' events · ' + esc(c.poll.bytes ?? 0) + ' bytes</summary>' + code(c.poll) + '</details>'
+                  : '') +
+                reads(c.reads) +
+                (c.observation ? code(c.observation) : '') +
+                (c.receipt
+                  ? '<details><summary>Branch attempt ' +
+                    esc(c.receipt.attempt) +
+                    ' · ' +
+                    esc(c.receipt.outcome) +
+                    ' · revision ' +
+                    esc(c.receipt.base) +
+                    ' → ' +
+                    esc(c.receipt.revision) +
+                    '</summary>' +
+                    code(c.receipt) +
+                    '</details>'
+                  : '') +
+                (c.calls
+                  ? '<details><summary>Called functions · ' +
+                    esc(c.fuel) +
+                    ' fuel</summary>' +
+                    code(c.calls) +
+                    '</details>'
+                  : '') +
+                (live && c.viewer
+                  ? '<a href="' + esc(c.viewer) + '" target="_blank" rel="noreferrer">Open in Eboscope ↗</a>'
+                  : '') +
+                graph(c.graph) +
+                '</article>',
+            )
+            .join('')
+        document.querySelectorAll('details').forEach((d, i) => (d.open = !!opened[i]))
+      }
+      $('list').onclick = (e) => {
+        const b = e.target.closest('button')
+        if (b) {
+          selected = +b.dataset.i
+          prior = null
+          render()
+        }
+      }
+      async function refresh() {
+        try {
+          if (fixed) data = fixed
+          else {
+            const r = await fetch('/snapshot', { headers: { Authorization: 'Bearer ' + token } })
+            if (!r.ok) throw Error('Viewer unavailable')
+            data = await r.json()
+          }
+          render()
+          $('note').textContent = ''
+        } catch (e) {
+          $('note').textContent = e.message
+        } finally {
+          if (live) setTimeout(refresh, 1000)
+        }
+      }
+      if (offline) {
+        $('offline').hidden = false
+        $('mode').textContent = 'LOCAL REPLAY'
+        $('replay').onchange = async (e) => {
+          const file = e.target.files[0]
+          if (!file) return
+          try {
+            // Extract only the JSON literal. Never instantiate an imported document.
+            const text = await file.text()
+            const literal = text.match(/const fixed = (\{[^\n]*\}),\s*\$ = \(id\)/)
+            const snapshot = JSON.parse(literal ? literal[1] : text)
+            if (!Array.isArray(snapshot?.cases) || !snapshot.cases.length ||
+                !snapshot.cases.every((row) => Array.isArray(row.cells))) throw Error()
+            data = snapshot
+            selected = -1
+            prior = null
+            render()
+            $('note').textContent = ''
+          } catch {
+            $('note').textContent = 'Could not read this replay. Choose an exported Ebo Live HTML file or JSON snapshot.'
+          }
+        }
+      } else refresh()
+    </script>
+  </body>
+</html>

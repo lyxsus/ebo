@@ -268,7 +268,9 @@ impl Engine<'_> {
         self.graph_charge(env, node)?;
         if self.graph_fuel.is_some()
             && !super::graph_program::allowed(name)
+            && !(matches!(name, "resourcePage" | "resourceRead") && self.page_reader.is_some())
             && !(name == "emitValue" && self.scope_calls.is_some())
+            && !(name == "matchesRegex" && self.scope_matchers.is_some())
         {
             return Err(self.error(
                 env,
@@ -789,6 +791,13 @@ impl Engine<'_> {
                 .iter()
                 .map(|n| self.eval(env, n))
                 .collect::<Result<Vec<_>>>()?;
+            if name == "matchesRegex" {
+                if let Some(matchers) = &mut self.scope_matchers {
+                    return matchers
+                        .test(&xs)
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
+            }
             return super::portable::apply(name, &xs).map_err(|e| self.error(env, node, "K001", e));
         }
         if super::computation::signature(name).is_some() {

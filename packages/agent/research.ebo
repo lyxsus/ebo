@@ -1,0 +1,40 @@
+# Optional controls for Ebo Live research sessions. Grants are local indices.
+...std::prelude.
+{ emitValue } = std::logic.
+
+pub spawn(goal, resources, turns) = emitValue(
+    (goal: goal, resources: resources, turns: turns),
+    info: (control: "spawn")
+).
+
+pub submit(value) = emitValue(value, info: (control: "submit")).
+
+pub report(summary, value) = emitValue(value, info: (control: "submit", summary: summary)).
+
+# Submissions include all child contributions unless explicit indices are supplied.
+pub compose(value, indices) = emitValue(value, info: (control: "submit", include: indices)).
+
+pub contribute(summary, value, indices) = emitValue(
+    value,
+    info: (control: "submit", summary: summary, include: indices)
+).
+
+pub knowledge(ctx) = ctx::knowledge.
+
+pub artifact(ctx, index) = ctx::artifacts[index].
+
+pub modules(ctx) = [m::name for m in ctx::app::catalog].
+
+members(ctx, path) = {
+    key = if(path == "app", "app.ebo", path).
+    matches = [m::functions for m in ctx::app::catalog if m::name == key].
+    require(
+        count(matches) > 0,
+        first(matches),
+        message: "Unknown module. Use app::modules(ctx) to list names."
+    )
+}.
+
+pub functions(ctx, path) = [f::name for f in members(ctx, path)].
+
+pub inspect(ctx, path, name) = [f for f in members(ctx, path) if f::name == name].

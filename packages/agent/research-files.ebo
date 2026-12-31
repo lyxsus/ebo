@@ -1,0 +1,65 @@
+# Indices are local to this context. The host owns the paged projection.
+...std::prelude.
+{ resourcePage, resourceRead } = std::logic.
+{ arange } = std::nn.
+pub {
+    spawn, submit, report, artifact, knowledge, compose, contribute, modules, functions, inspect
+} = src::"research.ebo".
+files = src::"files.ebo".
+
+pub listFiles(ctx) = if(
+    ctx::paged,
+    [
+        (file: i, pages: ctx::resources[i])
+        for i in arange(count(ctx::resources))
+    ],
+    files::listFiles((files: ctx::resources))
+).
+
+pub page(ctx, file, number) = if(
+    ctx::paged,
+    resourcePage(file, number),
+    files::page((files: ctx::resources), file, number)
+).
+
+# Split each page independently. Even pages without final newlines cannot
+# merge the last line on one page with the first on the next.
+pub lines(ctx, file, numbers) = [
+    line
+    for number in numbers
+    for line in std::text::lines(page(ctx, file, number))
+].
+
+# Select the same one-based range independently on each requested page.
+# Short pages retain their position, even when the range is empty.
+pub pageLines(ctx, file, numbers, start, length) = require(
+    start >= 1 & length > 0,
+    [
+        (
+            page: number,
+            lines: [
+                rows[start - 1 + i]
+                for i in arange(max(0, min(length, count(rows) - start + 1)))
+            ]
+        )
+        for number in numbers
+        for rows in [std::text::lines(page(ctx, file, number))]
+    ],
+    message: "Use a positive line number and length"
+).
+
+# Keep the source coordinates when lines are filtered, reordered or joined.
+pub lineSpans(ctx, file, numbers) = [
+    (file: file, page: number, line: i + 1, text: rows[i])
+    for number in numbers
+    for rows in [std::text::lines(page(ctx, file, number))]
+    for i in arange(count(rows))
+].
+
+pub read(ctx, file, number, start, length) = if(
+    ctx::paged,
+    resourceRead(file, number, start, length),
+    files::read((files: ctx::resources), file, number, start, length)
+).
+
+pub save(state, observation) = files::save(state, observation).

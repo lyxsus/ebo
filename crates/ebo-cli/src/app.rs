@@ -1,4 +1,6 @@
 use ebo_modules::Program;
+#[path = "scope_observer.rs"]
+mod scope_observer;
 
 use crate::system::{
     System,
@@ -36,7 +38,7 @@ pub fn apply(args: Vec<String>) -> Result<bool> {
 
 /// One isolated host request. Keep the process boundary separate from the
 /// language primitive, which can also operate directly on native Ebo values.
-pub fn scope(session: bool) -> Result<bool> {
+pub fn scope(session: bool, observe: Option<std::path::PathBuf>) -> Result<bool> {
     use ebo_runtime::memory;
     use std::io::{self, Read};
     let inherited = memory::inherited();
@@ -64,7 +66,7 @@ pub fn scope(session: bool) -> Result<bool> {
     if session {
         return std::thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
-            .spawn(scope_session)
+            .spawn(move || scope_session(observe))
             .map_err(|e| e.to_string())?
             .join()
             .map_err(|_| "scope session aborted")?;
@@ -96,7 +98,8 @@ fn report_scope(result: Result<Json>) -> Result<bool> {
     crate::write_stdout(&(out + "\n"))
 }
 
-fn scope_session() -> Result<bool> {
+fn scope_session(observe: Option<std::path::PathBuf>) -> Result<bool> {
+    let mut captures = observe.map(scope_observer::Captures::new).transpose()?;
     use std::io::{self, BufRead, Read, Write};
     let mut session = ebo_runtime::program::ScopeSession::default();
     let mut stdin = io::stdin().lock();
@@ -113,7 +116,47 @@ fn scope_session() -> Result<bool> {
         if count > 1_048_577 {
             return Err("scope frame exceeds 1 MiB".into());
         }
-        report_scope(session.request(body.strip_suffix('\n').unwrap_or(&body)))?;
+        // A page response is length-prefixed UTF-8, independent of JSON frame
+        // limits. Only a native, grant-checked lookup can initiate this exchange.
+        let input = std::cell::RefCell::new(&mut stdin);
+        let pages = |file: usize, page: usize| -> Result<String> {
+            let mut out = io::stdout().lock();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"readPage":{"file":file,"number":page}})
+            )
+            .and_then(|_| out.flush())
+            .map_err(|e| e.to_string())?;
+            drop(out);
+            let mut stream = input.borrow_mut();
+            let mut header = String::new();
+            stream
+                .by_ref()
+                .take(16)
+                .read_line(&mut header)
+                .map_err(|e| e.to_string())?;
+            let len = header
+                .strip_suffix('\n')
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| *n <= 16 << 20)
+                .ok_or("invalid research page length")?;
+            let mut bytes = vec![0u8; len];
+            stream.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+            String::from_utf8(bytes).map_err(|_| "invalid page text".into())
+        };
+        let body = body.strip_suffix('\n').unwrap_or(&body);
+        let result = match &mut captures {
+            Some(c)
+                if serde_json::from_str::<Json>(body)
+                    .ok()
+                    .is_some_and(|req| req["op"] == "turn") =>
+            {
+                c.capture(|events| session.request_observed(body, &pages, events))
+            }
+            _ => session.request_with_pages(body, &pages),
+        };
+        report_scope(result)?;
         io::stdout().flush().map_err(|e| e.to_string())?;
     }
 }

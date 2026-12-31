@@ -1,6 +1,6 @@
 //! In-process execution of a canonical, full program CST graph in an isolated
 //! child evaluator. This is data-only transfer, not a sandbox for host effects.
-use super::{Engine, Env, Value, calls::Args};
+use super::{Engine, Env, Value, calls::Args, execution::Execution as Journal};
 use crate::{exact::Atom, syntax_graph::ResourceSyntax, view::Data};
 use ebo_modules::{KindOfBinding, Program, Source};
 use ebo_syntax::Node;
@@ -13,9 +13,47 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) const ITEMS: usize = 16_384;
 pub(super) const TRANSFER_BYTES: usize = 1_048_576;
 const CELLS: usize = 65_536;
+pub(super) type PageReader<'a> = dyn Fn(usize, usize) -> Result<String> + 'a;
 const MAX_FUEL: usize = 100_000;
 pub(super) const DEPTH: usize = 256;
 pub(super) const MAX_BYTES: usize = 65_536;
+
+// A scoped cell can test strings without the unmetered portable regex cache.
+// Charge input even when a pattern has already been compiled. Ownership ends
+// with the cell, including on rejection.
+#[derive(Default)]
+pub(super) struct TextMatchers {
+    compiled: BTreeMap<String, regex::Regex>,
+    bytes: usize,
+}
+
+impl TextMatchers {
+    pub(super) fn test(&mut self, args: &[Value]) -> Result<Value> {
+        let [Value::String(text), Value::String(pattern)] = args else {
+            return Err("matchesRegex expects text and a pattern".into());
+        };
+        if text.len() > MAX_BYTES || pattern.len() > 512 {
+            return Err("scoped match exceeds 64 KiB text or 512 byte pattern".into());
+        }
+        self.bytes += text.len() + pattern.len() + 1;
+        if self.bytes > 1 << 20 {
+            return Err("scoped match byte budget exhausted".into());
+        }
+        if !self.compiled.contains_key(pattern.as_str()) {
+            if self.compiled.len() >= 16 {
+                return Err("scoped match pattern budget exhausted".into());
+            }
+            let matcher = regex::RegexBuilder::new(pattern)
+                .size_limit(512 << 10)
+                .dfa_size_limit(128 << 10)
+                .nest_limit(64)
+                .build()
+                .map_err(|e| e.to_string())?;
+            self.compiled.insert(pattern.to_string(), matcher);
+        }
+        Ok(Value::Bool(self.compiled[pattern.as_str()].is_match(text)))
+    }
+}
 
 // Exact native declaration identities at dispatch, not source spellings.
 // Default deny; no load/observe/host effects, training/scorer, nested eval,
@@ -421,6 +459,8 @@ pub(super) fn invoke(
         values,
         fuel,
         false,
+        None,
+        None,
         |_, _| Err("graph program external imports denied".into()),
     )?;
     check(&run.value, output)?;
@@ -447,6 +487,8 @@ fn execute(
     values: Vec<Value>,
     fuel: usize,
     scoped: bool,
+    pages: Option<&PageReader<'_>>,
+    journal: Option<&Journal>,
     resolve: impl FnMut(&str, &str) -> Result<Source>,
 ) -> Result<Outcome> {
     let program = Program::link(Source::new(file, tree.text()), resolve).map_err(problem)?;
@@ -474,18 +516,25 @@ fn execute(
     child.fusion = false;
     child.graph_fuel = Some(fuel);
     child.loop_limit = fuel;
+    child.page_reader = pages;
     child.scope_calls = scoped.then(Box::default);
+    child.scope_matchers = scoped.then(Box::default);
     let env = Env::default();
-    child.preflight(&env).map_err(problem)?;
-    let target = child.select(name).map_err(problem)?;
-    let site = entry.parse.root();
-    let args = Args {
-        positional: vec![site.clone(); values.len()],
-        named: BTreeMap::new(),
+    let run = |engine: &mut Engine<'_>| {
+        engine.preflight(&env)?;
+        let target = engine.select(name)?;
+        let site = entry.parse.root();
+        let args = Args {
+            positional: vec![site.clone(); values.len()],
+            named: BTreeMap::new(),
+        };
+        engine.invoke(&env, &site, target, &args, Some(values))
     };
-    let answer = child
-        .invoke(&env, &site, target, &args, Some(values))
-        .map_err(problem)?;
+    let answer = match journal {
+        Some(events) => child.observe_execution(events, run),
+        None => run(&mut child),
+    }
+    .map_err(problem)?;
     let mut budget = TransferBudget::new();
     let (value, state, info) = match &answer {
         Value::Emission(e) if scoped => {

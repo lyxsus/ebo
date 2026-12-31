@@ -4,6 +4,9 @@ use super::super::{Fields, json as data_json, session};
 use super::*;
 use serde_json::{Value as Json, json};
 
+#[path = "scoped/research.rs"]
+mod research;
+
 impl Engine<'_> {
     pub(in crate::program) fn count_scope_call(&mut self, id: ebo_modules::BindingId) {
         if let Some(calls) = &mut self.scope_calls {
@@ -248,6 +251,7 @@ fn describe(application: &Application) -> Result<(Value, Value)> {
         unreachable!()
     };
     let summary = Value::Record(fields.clone());
+    fields.insert("catalog".into(), research::catalog(&p)?);
     fields.insert("code".into(), Value::Graph(Rc::new(code)));
     if !modules.is_empty() {
         let texts = serde_json::to_string(modules).map_err(|e| e.to_string())?;
@@ -417,6 +421,16 @@ impl ExecutionContext {
     }
 
     fn advance(&self, code: &Value, input: Option<&Value>) -> Result<(Self, Fields)> {
+        self.advance_with_pages(code, input, None, None)
+    }
+
+    fn advance_with_pages(
+        &self,
+        code: &Value,
+        input: Option<&Value>,
+        pages: Option<&PageReader<'_>>,
+        journal: Option<&Journal>,
+    ) -> Result<(Self, Fields)> {
         if self.step >= 16 {
             return Err("invalid execution budget".into());
         }
@@ -457,6 +471,8 @@ impl ExecutionContext {
             vec![Value::Record(fields)],
             self.scope.fuel,
             true,
+            pages,
+            journal,
             |from, path| self.resolve(from, path),
         )?;
         next.prefix = Some(Rc::new(Frame {
@@ -545,6 +561,46 @@ impl Engine<'_> {
                         ("context", Value::ExecutionContext(c.clone())),
                     ])),
                 }
+            }
+            ("resourceRead", [file, page, start, length]) => {
+                let read = self.page_reader.ok_or("no paged research grant")?;
+                let (start, length) = (integer(start)?, integer(length)?);
+                if !(1..=200).contains(&length) {
+                    return Err("expected 1 to 200 words".into());
+                }
+                let content = read(integer(file)?, integer(page)?)?;
+                let words = content.split_whitespace();
+                let size = words.clone().count();
+                if start > size {
+                    return Err("word offset beyond page".into());
+                }
+                let slice = words.skip(start).take(length).collect::<Vec<_>>();
+                // The offsets are words, but the excerpt is a contiguous
+                // substring. Preserve tabs, paragraph breaks and line endings.
+                let excerpt = match (slice.first(), slice.last()) {
+                    (Some(first), Some(last)) => {
+                        let offset = |word: &str| word.as_ptr().addr() - content.as_ptr().addr();
+                        &content[offset(first)..offset(last) + last.len()]
+                    }
+                    _ => "",
+                };
+                if excerpt.len() > MAX_BYTES {
+                    return Err("excerpt exceeds scoped string limit".into());
+                }
+                Ok(record([
+                    ("page", page.clone()),
+                    ("words", Value::Integer(size as _)),
+                    ("next", Value::Integer((start + slice.len()) as _)),
+                    ("text", Value::String(excerpt.into())),
+                ]))
+            }
+            ("resourcePage", [file, page]) => {
+                let read = self.page_reader.ok_or("no paged research grant")?;
+                let text = read(integer(file)?, integer(page)?)?;
+                if text.len() > MAX_BYTES {
+                    return Err("large page, use resourceRead for a word range".into());
+                }
+                Ok(Value::String(text.into()))
             }
             ("emitValue", [value]) => Ok(Value::Emission(Rc::new(Emission {
                 value: value.clone(),
@@ -636,11 +692,41 @@ pub fn scope_json(body: &str) -> Result<Json> {
 #[derive(Default)]
 pub struct ScopeSession {
     snapshots: Vec<ExecutionContext>,
+    research: Option<research::Research>,
 }
 impl ScopeSession {
     pub fn request(&mut self, body: &str) -> Result<Json> {
+        self.request_with_pages(body, &|_, _| Err("no page provider".into()))
+    }
+
+    /// The host sees only root grant indices validated by the research stack.
+    pub fn request_with_pages(
+        &mut self,
+        body: &str,
+        pages: &dyn Fn(usize, usize) -> Result<String>,
+    ) -> Result<Json> {
+        self.request_observed(body, pages, None)
+    }
+
+    /// Pass a fresh journal per research turn. Invalid source can fail before evaluation.
+    pub fn request_observed(
+        &mut self,
+        body: &str,
+        pages: &dyn Fn(usize, usize) -> Result<String>,
+        journal: Option<&Journal>,
+    ) -> Result<Json> {
         let req = packet(body)?;
-        match text(field(&req, "op")?)? {
+        let op = text(field(&req, "op")?)?;
+        if let Some(tree) = &mut self.research {
+            return tree.request(op, &req, pages, journal);
+        }
+        match op {
+            "research" if self.snapshots.is_empty() => {
+                let tree = research::Research::open(&req)?;
+                let status = tree.status();
+                self.research = Some(tree);
+                Ok(status)
+            }
             "open" => {
                 known(&req, &["op", "app", "modules", "context", "fuel"])?;
                 if !self.snapshots.is_empty() {

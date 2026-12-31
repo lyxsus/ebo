@@ -270,6 +270,26 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:logic/context>
 }.
 
+<urn:ebo:std:logic#resourceRead>: ebo::Function {
+    rdfs::label "resourceRead";
+    rdfs::comment
+        "Read up to 200 words at a zero-based offset in a granted page, even when the full text exceeds the scoped \
+            string limit.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "resourceRead(file, page, start, length) → Record";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
+<urn:ebo:std:logic#resourcePage>: ebo::Function {
+    rdfs::label "resourcePage";
+    rdfs::comment "Read one text page from a granted research resource. File indices start at zero and pages at one.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "resourcePage(file, page) → String";
+    ebo::example <urn:ebo:example:logic/context>
+}.
+
 <urn:ebo:std:logic#emitValue>: ebo::Function {
     rdfs::label "emitValue";
     rdfs::comment "Return explicit state or information with the value of a scoped cell.";

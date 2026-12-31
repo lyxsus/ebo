@@ -1,0 +1,37 @@
+# A read-only projection of files explicitly granted by the host.
+# Local PDF decoding provides text pages. No paths or credentials are exposed.
+...std::prelude.
+{ words, join } = std::text.
+{ arange } = std::nn.
+{ emitValue } = std::logic.
+
+pub listFiles(ctx) = [
+    (file: i, pages: count(ctx::files[i]::pages))
+    for i in arange(count(ctx::files))
+].
+
+pub page(ctx, file, number) = require(
+    file >= 0 & file < count(ctx::files) & number > 0 & number <= count(ctx::files[file]::pages),
+    ctx::files[file]::pages[number - 1],
+    message: "Page outside the granted file"
+).
+
+pub read(ctx, file, number, start, length) = {
+    tokens = words(page(ctx, file, number)).
+    size = count(tokens).
+    n = min(size - start, length).
+    require(
+        start >= 0 & start <= size & length > 0 & length <= 200,
+        (
+            page: number,
+            words: size,
+            next: start + n,
+            text: join([tokens[start + i] for i in arange(n)], " ")
+        ),
+        message: "Use a valid word offset and 1 to 200 words"
+    )
+}.
+
+pub save(state, observation) = emitValue(observation, state: state).
+
+pub submit(result) = emitValue(result, info: (control: "submit")).

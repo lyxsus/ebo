@@ -13,9 +13,9 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
         "executeCode" | "parseProgram" | "invokeScoped" => (1, &[]),
         "reviseProgram" => (2, &[]),
-        "invokeGraph" => (4, &[]),
+        "invokeGraph" | "resourceRead" => (4, &[]),
         "executionContext" | "inspectContext" => (1, &[]),
-        "branch" => (2, &[]),
+        "branch" | "resourcePage" => (2, &[]),
         "evaluate" => (2, &["input"]),
         "emitValue" => (1, &["state", "info"]),
         "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
@@ -274,7 +274,13 @@ impl Engine<'_> {
             .collect::<ebo_modules::Result<Vec<_>>>()?;
         if matches!(
             name,
-            "executionContext" | "evaluate" | "branch" | "inspectContext" | "emitValue"
+            "executionContext"
+                | "evaluate"
+                | "branch"
+                | "inspectContext"
+                | "resourceRead"
+                | "resourcePage"
+                | "emitValue"
         ) {
             let mut named = super::Fields::default();
             for (key, expr) in &args.named {

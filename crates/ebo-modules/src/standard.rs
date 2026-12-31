@@ -199,6 +199,8 @@ const HOMES: &[(&str, &[&str])] = &[
             "branch",
             "inspectContext",
             "emitValue",
+            "resourcePage",
+            "resourceRead",
             "parseSource",
             "proveRule",
             "reflect",
