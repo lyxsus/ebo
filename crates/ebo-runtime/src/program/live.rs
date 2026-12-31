@@ -1,5 +1,6 @@
 //! Reactive declarations are immutable Ebo values. Only a host that opens a
 //! process supplies events. Each owner keeps one checked evaluator and watch.
+use super::execution::{Detail, Execution, Kind as Activity, Phase, Task, Work, WorkUnit};
 use super::{Engine, Env, Fields, Reader, Value, calls::Args, decode, encode};
 use crate::{
     algebra::Key,
@@ -146,7 +147,12 @@ impl Engine<'_> {
         super::collections::local_terms(|| {
             self.invoke(&Env::default(), &site, f.clone(), &args, Some(values))
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            if let Some(context) = &mut self.execution {
+                context.cancelled = super::execution::cancelled(&e);
+            }
+            e.to_string()
+        })
     }
 
     fn transform(&mut self, source: &Source, index: usize, input: Value) -> Result<Value, String> {
@@ -397,6 +403,26 @@ struct Credit {
     acknowledged: Option<u64>,
 }
 
+struct Observation {
+    root: Task,
+    revision: u64,
+    attempt: usize,
+}
+
+impl Observation {
+    fn edit(&mut self, revision: u64) -> Option<Task> {
+        if self.revision != revision {
+            self.revision = revision;
+            self.attempt = 0;
+        }
+        self.attempt = self.attempt.saturating_add(1);
+        let detail = Detail::Reactive { revision, attempt: self.attempt, stage: None };
+        let mut task = self.root.child(Activity::Edit, detail, Work::Unknown)?;
+        task.start(None);
+        Some(task)
+    }
+}
+
 pub struct Process<'p> {
     engine: Engine<'p>,
     definition: Rc<Definition>,
@@ -404,6 +430,7 @@ pub struct Process<'p> {
     sub: Subscription<Record>,
     remaining: usize,
     credit: Option<Credit>,
+    observation: Option<Box<Observation>>,
 }
 
 impl<'p> Process<'p> {
@@ -480,7 +507,32 @@ impl<'p> Process<'p> {
             sub,
             remaining,
             credit,
+            observation: None,
         })
+    }
+
+    /// Observe subsequent edits, including attempts dropped between callbacks.
+    /// An already opened process can have an initial delivery predating this run.
+    pub fn observe(&mut self, journal: &Execution) -> bool {
+        if self.observation.is_some() || self.sub.watch().is_none() {
+            return false;
+        }
+        let Some(mut root) = journal.task(Activity::Reactive, None, None, vec![], Work::Unknown)
+        else { return false };
+        root.start(None);
+        self.observation = Some(Box::new(Observation {
+            root,
+            revision: self.revision(),
+            attempt: 0,
+        }));
+        true
+    }
+
+    /// Finish just the observation interval. The subscription stays usable.
+    pub fn stop_observing(&mut self) {
+        if let Some(observation) = self.observation.take() {
+            observation.root.end(Phase::Completed);
+        }
     }
 
     pub fn revision(&self) -> u64 {
@@ -524,6 +576,16 @@ impl<'p> Process<'p> {
             return Ok(Receipt::Duplicate(id.revision));
         }
         credit.acknowledged = Some(id.revision);
+        if let Some(observation) = &self.observation {
+            let detail = Detail::Reactive {
+                revision: id.revision,
+                attempt: observation.attempt,
+                stage: None,
+            };
+            if let Some(task) = observation.root.child(Activity::Acknowledgement, detail, Work::Unknown) {
+                task.end(Phase::Accepted);
+            }
+        }
         Ok(Receipt::Accepted(id.revision))
     }
 
@@ -534,7 +596,8 @@ impl<'p> Process<'p> {
     /// the current graph and the last accepted record.
     pub fn cancel(&mut self) {
         self.credit = None;
-        self.sub.cancellation().cancel()
+        self.sub.cancellation().cancel();
+        self.observation.take();
     }
 
     /// One ordered edit. Remove first, then insert. No handler sees a partial edit.
@@ -611,7 +674,13 @@ impl<'p> Process<'p> {
         let value = batch
             .map(|b| event(b).map(|v| (b.revision, v)))
             .transpose()?;
+        let observation = self.observation.as_mut().and_then(|owner| {
+            let revision = base.saturating_add(1);
+            let task = owner.edit(revision)?;
+            Some(Box::new(EditObservation { task, revision, attempt: owner.attempt }))
+        });
         Ok(Edit {
+            observation,
             engine: &mut self.engine,
             definition: &self.definition,
             sub: &mut self.sub,
@@ -623,10 +692,30 @@ impl<'p> Process<'p> {
     }
 }
 
+struct EditObservation {
+    task: Task,
+    revision: u64,
+    attempt: usize,
+}
+
+impl EditObservation {
+    fn start(&self, kind: Activity, stage: Option<usize>, work: Work) -> Option<Task> {
+        let detail = Detail::Reactive {
+            revision: self.revision,
+            attempt: self.attempt,
+            stage,
+        };
+        let mut task = self.task.child(kind, detail, work)?;
+        task.start(None);
+        Some(task)
+    }
+}
+
 /// One unpublished graph edit. Drop it between callbacks to abort the entire
 /// attempt. Intermediate values are never visible to another subscriber.
 #[must_use]
 pub struct Edit<'a, 'p> {
+    observation: Option<Box<EditObservation>>,
     engine: &'a mut Engine<'p>,
     definition: &'a Definition,
     sub: &'a mut Subscription<Record>,
@@ -657,33 +746,77 @@ impl Edit<'_, '_> {
 
     pub fn step(mut self) -> Result<Progress<Self>, String> {
         let Some((revision, input)) = self.value.take() else {
+            let publication = self.observation.as_ref()
+                .and_then(|edit| edit.start(Activity::Publication, None, Work::Unknown));
             self.publication.publish();
+            if let Some(task) = publication {
+                task.end(Phase::Published);
+            }
+            if let Some(edit) = self.observation {
+                edit.task.end(Phase::Completed);
+            }
             return Ok(Progress::Complete(None));
         };
         let source = &self.definition.source;
-        if self.index < source.maps.len() {
-            self.value = Some((revision, self.engine.transform(source, self.index, input)?));
-            self.index += 1;
-            return Ok(Progress::Pending(self));
+        let work = |accepted| Work::Exact {
+            unit: WorkUnit::Stages,
+            accepted,
+            total: source.maps.len() + 1,
+        };
+        let stage = self.observation.as_ref()
+            .and_then(|edit| edit.start(Activity::Stage, Some(self.index), work(self.index)));
+        enum Output {
+            Intermediate(Value),
+            Final(Record),
         }
-        let record = self
-            .engine
-            .handle(self.definition, self.sub.state(), revision, input)?;
-        // Only this owner can claim the staged batch or revoke the attempt.
+        let callback = |engine: &mut Engine<'_>| {
+            if self.index < source.maps.len() {
+                engine.transform(source, self.index, input).map(Output::Intermediate)
+            } else {
+                engine.handle(self.definition, self.sub.state(), revision, input).map(Output::Final)
+            }
+        };
+        let (result, cancelled) = match &stage {
+            Some(task) => self.engine.with_execution(task, callback),
+            None => (callback(self.engine), false),
+        };
+        let output = match result {
+            Ok(output) => output,
+            Err(reason) => {
+                let phase = if cancelled { Phase::Cancelled } else { Phase::Failed };
+                if let Some(stage) = stage {
+                    stage.end(phase);
+                }
+                if let Some(edit) = self.observation {
+                    edit.task.end(phase);
+                }
+                return Err(reason);
+            }
+        };
+        if let Some(stage) = stage {
+            stage.finish(Phase::Completed, None, work(self.index + 1));
+        }
+        let record = match output {
+            Output::Intermediate(value) => {
+                self.value = Some((revision, value));
+                self.index += 1;
+                return Ok(Progress::Pending(self));
+            }
+            Output::Final(record) => record,
+        };
+        // Publication and the subscription receipt are separate boundaries.
+        let publication = self.observation.as_ref()
+            .and_then(|edit| edit.start(Activity::Publication, None, Work::Unknown));
         let published = self.publication.publish();
         debug_assert_eq!(revision, published);
-        let attempt = self
-            .sub
-            .try_next()
-            .map_err(|e| e.to_string())?
-            .ok_or("missing live batch")?;
-        let receipt = self
-            .sub
-            .settle(&attempt, record)
-            .map_err(|e| e.to_string())?;
-        if receipt != Receipt::Accepted(published) {
-            return Err("unexpected live receipt".into());
+        if let Some(task) = publication {
+            task.end(Phase::Published);
         }
+        let result = settle(self.sub, record, published);
+        if let Some(edit) = self.observation {
+            edit.task.end(if result.is_ok() { Phase::Accepted } else { Phase::Failed });
+        }
+        result?;
         *self.remaining -= 1;
         Ok(Progress::Complete(Some(self.sub.state().output.clone())))
     }
@@ -696,4 +829,13 @@ impl Edit<'_, '_> {
             }
         }
     }
+}
+
+fn settle(sub: &mut Subscription<Record>, record: Record, published: u64) -> Result<(), String> {
+    let attempt = sub.try_next().map_err(|e| e.to_string())?.ok_or("missing live batch")?;
+    let receipt = sub.settle(&attempt, record).map_err(|e| e.to_string())?;
+    if receipt != Receipt::Accepted(published) {
+        return Err("unexpected live receipt".into());
+    }
+    Ok(())
 }

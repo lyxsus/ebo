@@ -1,4 +1,5 @@
 //! Copies of this program that run beside it and talk in lines.
+use super::cluster::observation::{CoordinatorTrace, PeerTrace, WORKER_FLAG};
 use super::{Result, err, items, record, size, text, word};
 use ebo_runtime::program::Value;
 use std::{
@@ -13,6 +14,7 @@ struct Peer {
     child: Child,
     input: Option<ChildStdin>,
     reader: Option<JoinHandle<()>>,
+    telemetry: Option<(PeerTrace, JoinHandle<()>)>,
     lines: Receiver<Result<Vec<u8>>>,
 }
 
@@ -23,9 +25,10 @@ pub struct Peers(Vec<Option<Peer>>);
 impl Peer {
     /// Its environment is empty. A line with more bytes than the limit is cut
     /// after it, and is the last one.
-    fn start(arguments: &[Value], limit: usize) -> Result<Self> {
+    fn start(arguments: &[Value], limit: usize, trace: Option<PeerTrace>) -> Result<Self> {
         let arguments = arguments.iter().map(word).collect::<Result<Vec<_>>>()?;
-        let mut child = Command::new(std::env::current_exe().map_err(err)?)
+        let mut command = Command::new(std::env::current_exe().map_err(err)?);
+        command
             .args(arguments)
             .env_clear()
             .env(
@@ -34,9 +37,15 @@ impl Peer {
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(err)?;
+            .stderr(Stdio::null());
+        if trace.is_some() {
+            command.env(WORKER_FLAG, "1").stderr(Stdio::piped());
+        }
+        let mut child = command.spawn().map_err(err)?;
+        let telemetry = trace.zip(child.stderr.take()).map(|(trace, pipe)| {
+            let reader = trace.clone();
+            (trace, thread::spawn(move || reader.drain(pipe)))
+        });
         let input = child.stdin.take();
         let output = child.stdout.take().ok_or("a process has no output")?;
         let (send, lines) = mpsc::channel();
@@ -59,6 +68,7 @@ impl Peer {
             child,
             input,
             reader: Some(reader),
+            telemetry,
             lines,
         })
     }
@@ -91,13 +101,22 @@ impl Drop for Peer {
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
+        if let Some((_, reader)) = self.telemetry.take() {
+            let _ = reader.join();
+        }
     }
 }
 
 impl Peers {
     /// The number of a new process.
-    pub fn start(&mut self, arguments: &Value, limit: &Value) -> Result<Value> {
-        let peer = Peer::start(items(arguments)?, size(limit)?)?;
+    pub fn start(
+        &mut self,
+        arguments: &Value,
+        limit: &Value,
+        trace: Option<&CoordinatorTrace>,
+    ) -> Result<Value> {
+        let observation = trace.map(|trace| trace.peer(self.0.len() as u64 + 1));
+        let peer = Peer::start(items(arguments)?, size(limit)?, observation)?;
         self.0.push(Some(peer));
         Ok(Value::Integer(self.0.len() as i64 - 1))
     }
@@ -107,9 +126,21 @@ impl Peers {
         peer.ok_or_else(|| "no such process".into())
     }
 
-    pub fn tell(&mut self, peer: &Value, line: &Value) -> Result<Value> {
+    pub fn tell(
+        &mut self,
+        peer: &Value,
+        line: &Value,
+        trace: Option<&CoordinatorTrace>,
+    ) -> Result<Value> {
         let peer = self.at(peer)?.as_mut().ok_or("the process ended")?;
-        peer.tell(word(line)?)
+        let line = word(line)?;
+        if let (Some(trace), Some((tap, _))) = (trace, &peer.telemetry)
+            && let Ok(cmd) = serde_json::from_str(line)
+            && let Some(key) = trace.request(&cmd)
+        {
+            tap.bind(&cmd, key);
+        }
+        peer.tell(line)
     }
 
     pub fn hear(&mut self, peer: &Value, milliseconds: &Value) -> Result<Value> {

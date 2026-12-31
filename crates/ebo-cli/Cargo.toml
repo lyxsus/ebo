@@ -8,6 +8,8 @@ license-file.workspace = true
 
 [dependencies]
 ebo-host = { path = "../../vendor/ebo-host", version = "=0.1.0" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+getrandom = "0.4"
 ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true

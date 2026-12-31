@@ -80,7 +80,7 @@ fn check_payload(p: &Plan, workers: usize, accepted: bool) -> Result<Run<'_>, St
         if name == "result" {
             reached.store(true, Ordering::Relaxed);
         }
-    });
+    }, None);
     assert_eq!(reached.load(Ordering::Relaxed), accepted);
     result
 }
@@ -163,9 +163,18 @@ fn serial_diagnostic_wins_even_when_a_different_task_fails_first() {
     assert_eq!(p.tasks[0].name, "left");
     assert_eq!(p.tasks[1].name, "right");
     p.tasks.swap(0, 1);
-    let raw = execute(p.tasks(), "local.ebo", source, 1, Policy::Cpu, &|_| {})
-        .err()
-        .unwrap();
+    let raw = execute(
+        p.tasks(),
+        "local.ebo",
+        source,
+        1,
+        Policy::Cpu,
+        &|_| {},
+        BTreeMap::new(),
+        None,
+    )
+    .err()
+    .unwrap();
     assert_eq!(
         raw,
         "local.ebo:2:9 [K002] division requires a nonzero denominator"

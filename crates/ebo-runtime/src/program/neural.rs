@@ -149,16 +149,26 @@ impl Engine<'_> {
             })?;
         self.mapping_remaining.set(left);
         let mut remaining = LIMIT;
-        values
+        let total = values.len();
+        let mut task = self.map_task(self.module_of(env.instance), node, total);
+        let result = values
             .into_iter()
-            .map(|v| {
+            .enumerate()
+            .map(|(index, v)| {
                 let out = self.applied(env, node, f, v)?;
                 if !fits(&out, &mut remaining) {
                     return Err(self.error(env, node, "N001", "map exceeds element budget"));
                 }
+                if let Some(task) = &mut task {
+                    task.mapped(index + 1, total);
+                }
                 Ok(out)
             })
-            .collect()
+            .collect();
+        if let Some(task) = task {
+            task.finish_evaluation(&result);
+        }
+        result
     }
 
     fn training(

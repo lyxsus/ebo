@@ -3,6 +3,10 @@
 //! Compiled code only ever returns an answer that the virtual machine would
 //! return as well. When it meets a failure, or a whole number that needs more
 //! than 64 bits, it says so and the caller runs the virtual machine instead.
+use crate::program::{
+    ExecutionContext,
+    execution::{Execution, Kind, Occurrence, Phase, Task, Work},
+};
 use super::{Function, Input, Ir, Op, Routine, Type, Unary, lower_binding};
 use crate::{
     program::Value,
@@ -159,6 +163,23 @@ impl Compiled {
                 Err(e)
             }
         }
+    }
+
+    /// Observe the native boundary without serializing arguments or faults.
+    pub fn call_observed(&mut self, row: &[Input], journal: &Execution) -> Checked<Outcome> {
+        self.instrument(row, journal.task(Kind::Native, None, None, vec![], Work::Unknown))
+    }
+
+    fn instrument(&mut self, row: &[Input], task: Option<Task>) -> Checked<Outcome> {
+        let Some(mut task) = task else { return self.call(row) };
+        task.start_backend("cranelift");
+        let result = self.call(row);
+        task.end(match &result {
+            Ok(Outcome::Value(_)) => Phase::Completed,
+            Ok(Outcome::Outgrown) => Phase::Fallback,
+            Ok(Outcome::Error(_)) | Err(_) => Phase::Failed,
+        });
+        result
     }
 
     pub fn call(&mut self, row: &[Input]) -> Checked<Outcome> {
@@ -841,6 +862,7 @@ impl Cache {
         id: BindingId,
         arguments: impl Iterator<Item = &'v Value>,
         alone: bool,
+        observation: Option<&ExecutionContext>,
     ) -> Option<Value> {
         let mut row = std::mem::take(&mut self.row);
         row.clear();
@@ -855,7 +877,7 @@ impl Cache {
                 _ => return None,
             });
         }
-        let answer = self.answer(program, id, &row, alone);
+        let answer = self.answer(program, id, &row, alone, observation);
         self.row = row;
         answer
     }
@@ -866,6 +888,7 @@ impl Cache {
         id: BindingId,
         row: &[Input],
         alone: bool,
+        observation: Option<&ExecutionContext>,
     ) -> Option<Value> {
         let types = || row.iter().map(|x| x.ty());
         let full = self.ready >= KEPT;
@@ -910,7 +933,17 @@ impl Cache {
             return None;
         };
         // The virtual machine repeats a failed call and explains it in full.
-        match code.call(row) {
+        let task = observation.and_then(|context| {
+            let binding = program.binding(id);
+            let range = binding.statement.text_range();
+            let site = Occurrence {
+                module: binding.owner,
+                start: range.start().into(),
+                end: range.end().into(),
+            };
+            context.journal.task(Kind::Native, Some(context.parent), Some(site), vec![], Work::Unknown)
+        });
+        match code.instrument(row, task) {
             Ok(Outcome::Value(value)) => {
                 self.native += 1;
                 Some(match value {

@@ -11,11 +11,43 @@ use std::{
 
 impl Engine<'_> {
     pub(super) fn force(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
+        use super::execution::{Kind, Phase, Work};
+
         let key = (instance, id);
         if let Some(entry) = self.cache.get(&key) {
-            self.evidence.include(&entry.evidence, self.strict)?;
-            return Ok(entry.value.clone());
+            // A cache hit is a reuse, even when its producer preceded this
+            // journal. Never start work or duplicate the cache lookup.
+            let task = self.execution.as_ref().and_then(|context| {
+                let binding = self.program.binding(id);
+                let mut task = self.execution_task(Kind::Binding, binding.owner, &binding.statement)?;
+                if let Some(&physical) = context.cached_work.get(&key) {
+                    task.reuse(physical);
+                }
+                Some(task)
+            });
+            let result = self.evidence.include(&entry.evidence, self.strict).map(|()| entry.value.clone());
+            if let Some(task) = task {
+                let phase = if result.is_ok() { Phase::Reused } else { Phase::Failed };
+                task.finish(phase, None, Work::Unknown);
+            }
+            return result;
         }
+        if self.execution.is_some() {
+            let binding = self.program.binding(id);
+            if let Some(task) = self.begin_execution_task(Kind::Binding, binding.owner, &binding.statement) {
+                let physical = task.id();
+                let result = self.execute_started(task, |engine| engine.force_uncached(instance, id));
+                if result.is_ok() && self.cache.contains_key(&key) {
+                    self.execution.as_mut().unwrap().cached_work.insert(key, physical);
+                }
+                return result;
+            }
+        }
+        self.force_uncached(instance, id)
+    }
+
+    fn force_uncached(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
+        let key = (instance, id);
         let b = self.program.binding(id);
         if let Some(start) = self.active.iter().position(|k| k == &key) {
             let mut problem = self.program.error(

@@ -244,6 +244,25 @@ impl Engine<'_> {
         name: &str,
         args: &Args,
     ) -> Result<Value> {
+        if self.execution.is_some()
+            && let Some(task) = self.begin_execution_task(
+                super::execution::Kind::Native,
+                self.module_of(env.instance),
+                node,
+            )
+        {
+            return self.execute_started(task, |engine| engine.native_call_inner(env, node, name, args));
+        }
+        self.native_call_inner(env, node, name, args)
+    }
+
+    fn native_call_inner(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        name: &str,
+        args: &Args,
+    ) -> Result<Value> {
         self.graph_charge(env, node)?;
         if self.graph_fuel.is_some() && !super::graph_program::allowed(name) {
             return Err(self.error(
@@ -284,6 +303,26 @@ impl Engine<'_> {
     // A partial application owns its defining instance and the earlier
     // parameter groups. The final result contract is checked only once.
     pub(super) fn invoke(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        target: Value,
+        args: &Args,
+        ready: Option<Vec<Value>>,
+    ) -> Result<Value> {
+        if self.execution.is_some()
+            && let Some(task) = self.begin_execution_task(
+                super::execution::Kind::Call,
+                self.module_of(env.instance),
+                node,
+            )
+        {
+            return self.execute_started(task, |engine| engine.invoke_inner(env, node, target, args, ready));
+        }
+        self.invoke_inner(env, node, target, args, ready)
+    }
+
+    fn invoke_inner(
         &mut self,
         env: &Env,
         node: &Node,

@@ -1,5 +1,6 @@
 //! Coordinator for an immutable read tree. The event log is sufficient to
 //! reproduce a partial batch. Recovery replays it under a new host grant.
+use crate::program::execution::{Detail, Execution, Kind, Phase, Task, Work, WorkUnit};
 use super::{Command, Deployment, Fragment, Json, Result, Shard, digest, json};
 use crate::{
     execution::{Access, Answer, Reply, Request, Session, Step, revision},
@@ -89,7 +90,90 @@ impl Preview {
     }
 }
 
+/// Only the coordinator observes the exchange. Waiting begins at dispatch,
+/// and completion requires a verified local receipt. No worker clocks or
+/// projected values enter the journal.
+struct Observation {
+    // Drop outstanding waits before closing the root, including on unwind.
+    waiting: BTreeMap<usize, Task>,
+    root: Task,
+    // The most recent loss for each of the protocol's eight possible reads.
+    lost: [Option<usize>; 8],
+    replaying: bool,
+}
+
+impl Observation {
+    fn open(journal: &Execution) -> Option<Box<Self>> {
+        let mut root = journal.task(Kind::Distributed, None, None, vec![], Work::Unknown)?;
+        root.start(None);
+        Some(Box::new(Self {
+            waiting: BTreeMap::new(),
+            root,
+            lost: [None; 8],
+            replaying: false,
+        }))
+    }
+
+    fn dispatch(&mut self, command: &Command, batch: usize, answered: usize) {
+        let mut retry_of = Vec::new();
+        for (bit, lost) in self.lost.iter().enumerate() {
+            if command.mask & (1 << bit) != 0
+                && let Some(id) = lost
+                && !retry_of.contains(id)
+            {
+                retry_of.push(*id);
+            }
+        }
+        let detail = Detail::Shard {
+            round: command.round,
+            site: command.site,
+            attempt: command.attempt,
+            reads: super::bits(batch)
+                .enumerate()
+                .filter_map(|(i, bit)| (command.mask & bit != 0).then_some(i + 1))
+                .collect(),
+            retry_of,
+            replayed: self.replaying,
+        };
+        if let Some(mut task) = self.root.child(Kind::ShardRequest, detail, round_work(batch, answered)) {
+            task.wait_for_reply();
+            self.waiting.insert(command.site, task);
+        }
+    }
+
+    fn record(&mut self, command: &Command, lost: bool, work: Work) {
+        let Some(task) = self.waiting.remove(&command.site) else { return };
+        let phase = if lost {
+            for (bit, prior) in self.lost.iter_mut().enumerate() {
+                if command.mask & (1 << bit) != 0 {
+                    *prior = Some(task.id());
+                }
+            }
+            Phase::Lost
+        } else if self.replaying {
+            Phase::Replayed
+        } else {
+            Phase::Accepted
+        };
+        task.finish(phase, None, work);
+    }
+
+    fn close(mut self, phase: Phase) {
+        self.waiting.clear();
+        self.root.finish(phase, None, Work::Unknown);
+    }
+}
+
+fn round_work(batch: usize, answered: usize) -> Work {
+    Work::Exact {
+        unit: WorkUnit::RoundReads,
+        accepted: answered.count_ones() as usize,
+        total: batch.count_ones() as usize,
+    }
+}
+
 pub struct Coordinator<'a> {
+    observation: Option<Box<Observation>>,
     plan: &'a Deployment,
     view: &'a View,
     session: Session<'a>,
@@ -134,6 +218,7 @@ impl Deployment {
             },
         )?;
         Ok(Coordinator {
+            observation: None,
             plan: self,
             view,
             session,
@@ -149,6 +234,58 @@ impl Deployment {
         })
     }
 
+    /// A fresh journal belongs to one coordinator lifetime.
+    pub fn start_observed<'a>(
+        &'a self,
+        view: &'a View,
+        grant: &Grant,
+        journal: &Execution,
+    ) -> Result<Coordinator<'a>> {
+        let observation = Observation::open(journal);
+        match self.start(view, grant) {
+            Ok(mut job) => {
+                job.observation = observation;
+                Ok(job)
+            }
+            Err(error) => {
+                if let Some(observer) = observation {
+                    observer.close(Phase::Failed);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Revalidate each checkpoint entry under the new grant. Replayed
+    /// receipts count toward the restored round, never as new worker runs.
+    pub fn resume_observed<'a>(
+        &'a self,
+        view: &'a View,
+        grant: &Grant,
+        checkpoint: &Checkpoint,
+        journal: &Execution,
+    ) -> Result<Coordinator<'a>> {
+        let mut job = self.start_observed(view, grant, journal)?;
+        if let Some(observer) = &mut job.observation {
+            observer.replaying = true;
+        }
+        if let Err(error) = self.restore(&mut job, checkpoint) {
+            job.close_observation(Phase::Failed);
+            return Err(error);
+        }
+        if let Some(observer) = &mut job.observation {
+            observer.replaying = false;
+            // A partial checkpoint has real outstanding work. Only its
+            // verified prefix belongs to the historical replay.
+            if let Some(batch) = &job.current {
+                for command in &job.pending {
+                    observer.dispatch(command, batch.batch, job.answered);
+                }
+            }
+        }
+        Ok(job)
+    }
+
     pub fn resume<'a>(
         &'a self,
         view: &'a View,
@@ -156,6 +293,11 @@ impl Deployment {
         checkpoint: &Checkpoint,
     ) -> Result<Coordinator<'a>> {
         let mut next = self.start(view, grant)?;
+        self.restore(&mut next, checkpoint)?;
+        Ok(next)
+    }
+
+    fn restore(&self, next: &mut Coordinator<'_>, checkpoint: &Checkpoint) -> Result<()> {
         let current = next.checkpoint();
         if current.format != checkpoint.format
             || current.deployment != checkpoint.deployment
@@ -170,7 +312,7 @@ impl Deployment {
                 return Err("duplicate event in checkpoint".into());
             }
         }
-        Ok(next)
+        Ok(())
     }
 
     /// Pure in-process preview. No transport or grants escape this call.
@@ -233,7 +375,58 @@ impl Coordinator<'_> {
         })
     }
 
+    /// End this observation interval at a durable checkpoint. Retire
+    /// outstanding waits without labelling them as confirmed cancellations.
+    /// The caller is responsible for ending the worker processes.
+    pub fn pause_observation(&mut self) {
+        if let Some(mut observer) = self.observation.take() {
+            let progress = self.current.as_ref()
+                .map_or(Work::Unknown, |batch| round_work(batch.batch, self.answered));
+            for task in std::mem::take(&mut observer.waiting).into_values() {
+                task.finish(Phase::Paused, None, progress);
+            }
+            observer.close(Phase::Paused);
+        }
+    }
+
+    /// Cancel at the coordinator boundary. Outstanding replies lose their
+    /// authority. A retained checkpoint may be resumed in a separate run.
+    pub fn cancel(&mut self) {
+        if self.done.is_none() {
+            self.pending.clear();
+            self.current = None;
+            self.session.cancel();
+            self.close_observation(Phase::Cancelled);
+        }
+    }
+
+    fn close_observation(&mut self, phase: Phase) {
+        if let Some(observer) = self.observation.take() {
+            observer.close(phase);
+        }
+    }
+
     pub fn dispatch(&mut self) -> Result<Dispatch> {
+        let result = self.dispatch_inner();
+        if self.observation.as_ref().is_some_and(|observer| !observer.replaying) {
+            match &result {
+                Ok(Dispatch::Done(report)) => {
+                    self.close_observation(match report["status"].as_str() {
+                        Some("executed") => Phase::Completed,
+                        Some("fallback") => Phase::Fallback,
+                        Some("residual") => Phase::Residual,
+                        Some("cancelled") => Phase::Cancelled,
+                        _ => Phase::Failed,
+                    });
+                }
+                Err(_) => self.close_observation(Phase::Failed),
+                Ok(Dispatch::Send(_)) => {}
+            }
+        }
+        result
+    }
+
+    fn dispatch_inner(&mut self) -> Result<Dispatch> {
         if let Some((done, _)) = &self.done {
             return Ok(Dispatch::Done(done.clone()));
         }
@@ -280,6 +473,13 @@ impl Coordinator<'_> {
                 });
             }
         }
+        if let Some(observer) = &mut self.observation
+            && !observer.replaying
+        {
+            for command in &self.pending {
+                observer.dispatch(command, req.batch, self.answered);
+            }
+        }
         Ok(Dispatch::Send(self.pending.clone()))
     }
 
@@ -303,13 +503,23 @@ impl Coordinator<'_> {
             if &self.shard(req.site)?.respond(req)? != reply {
                 return Err("worker fragment disagrees with installed projection".into());
             }
+        }
+        if let Some(observer) = &mut self.observation
+            && observer.replaying
+            && let Some(batch) = &self.current
+        {
+            observer.dispatch(req, batch.batch, self.answered);
+        }
+        if let Event::Received { reply } = &event {
             self.answered |= req.mask;
             self.values |= reply.values;
         } else {
             self.down |= 1 << req.site;
         }
         self.cost += site.start + site.read * u64::from(req.mask.count_ones());
-        self.pending.remove(pos);
+        let command = self.pending.remove(pos);
+        let work = self.observation.as_ref().and_then(|_| self.current.as_ref())
+            .map(|batch| round_work(batch.batch, self.answered));
         if let Some(batch) = &self.current
             && self.answered == batch.batch
         {
@@ -320,6 +530,9 @@ impl Coordinator<'_> {
             self.current = None;
             self.answered = 0;
             self.values = 0;
+        }
+        if let (Some(observer), Some(work)) = (&mut self.observation, work) {
+            observer.record(&command, matches!(event, Event::Lost { .. }), work);
         }
         self.checkpoint.events.push(event);
         Ok(true)

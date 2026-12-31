@@ -31,6 +31,7 @@ use std::{
 #[cfg(all(feature = "jit", not(target_family = "wasm")))]
 mod emit;
 mod image;
+mod observation;
 
 /// A place in the source, for the evaluator.
 type At = Rc<(ModuleId, Node)>;
@@ -1751,6 +1752,7 @@ struct Run<'r, 'p> {
     traced: bool,
     /// Whether a debugger follows the calls of this run.
     watched: bool,
+    observe_calls: bool,
     home: Home,
     /// Why the evaluator failed inside this run.
     problem: Option<Problem>,
@@ -1789,6 +1791,8 @@ impl<'r, 'p> Run<'r, 'p> {
             None => (usize::MAX, stack::TRUSTED, 0, 0),
         };
         let watched = host.as_ref().is_some_and(|h| h.watched());
+        let observe_calls = host.as_ref().and_then(|h| h.execution.as_ref())
+            .is_some_and(|c| c.journal.lowered_calls());
         let traced = host.as_ref().is_some_and(|h| h.demand == Demand::Trace);
         let metered = host.as_ref().is_some_and(|h| h.graph_fuel.is_some());
         Self {
@@ -1799,6 +1803,7 @@ impl<'r, 'p> Run<'r, 'p> {
             defining: vec![],
             traced,
             watched,
+            observe_calls,
             home: None,
             problem: None,
             blamed: None,
@@ -2027,7 +2032,12 @@ impl Run<'_, '_> {
         let mut first = None;
         // Most calls return at once, and nothing is left to check then.
         if room == stack::Room::Enough {
-            match self.act(body, &frame) {
+            let reply = if self.observe_calls && let Some(site) = at.as_ref() {
+                self.observed_act(body, &frame, site)
+            } else {
+                self.act(body, &frame)
+            };
+            match reply {
                 Some(Some(Step::Done(v))) if !matches!(v, Value::Pattern(_)) => {
                     self.reuse(frame);
                     let answer = match result(body).filter(|_| checks) {
@@ -2050,6 +2060,7 @@ impl Run<'_, '_> {
         let answer = room.run(|| {
             let mut body = body.clone();
             let mut jumps = 0;
+            let mut tail_site = None;
             let mut earlier = vec![];
             // Functions whose declared result is still to be checked. A chain
             // of calls with one type is checked once, for the last of them.
@@ -2061,6 +2072,9 @@ impl Run<'_, '_> {
             loop {
                 let step = match first.take() {
                     Some(step) => step?,
+                    None if self.observe_calls && tail_site.as_ref().or(at.as_ref()).is_some() => {
+                        self.observed_act(&body, &frame, tail_site.as_ref().or(at.as_ref())?)?
+                    }
                     None => self.act(&body, &frame)?,
                 };
                 let (next, inner) = match step {
@@ -2084,6 +2098,9 @@ impl Run<'_, '_> {
                         return Some(v);
                     }
                     Some(Step::Jump(next, inner, site)) => {
+                        if self.observe_calls {
+                            tail_site = Some(site.clone());
+                        }
                         if self.host.is_some() && !self.replaces(&body, &next) {
                             earlier.push((body.clone(), at.replace(site)));
                             // A problem names no more calls than this.
@@ -2281,6 +2298,18 @@ impl Run<'_, '_> {
     }
 
     fn inline(&mut self, call: &Inline, frame: &Rc<Frame>) -> Option<Value> {
+        if self.observe_calls && !self.traced && !self.watched
+            && let Some(span) = self.observe_call(&call.at)
+        {
+            let result = self.inline_inner(call, frame);
+            let phase = result.is_some().then_some(super::execution::Phase::Completed);
+            self.finish_call(span, phase);
+            return result;
+        }
+        self.inline_inner(call, frame)
+    }
+
+    fn inline_inner(&mut self, call: &Inline, frame: &Rc<Frame>) -> Option<Value> {
         let Inline {
             callee, args, at, ..
         } = call;
@@ -2413,7 +2442,7 @@ impl Run<'_, '_> {
             {
                 return None;
             }
-            let value = jit.call(&self.program, id, arguments, alone)?;
+            let value = jit.call(&self.program, id, arguments, alone, host.execution.as_deref())?;
             match &declared.result {
                 Some(check) if alone => self.enforce(self.owner(body)?, value, check),
                 _ => Some(value),
@@ -3303,47 +3332,80 @@ impl Run<'_, '_> {
                         kept: Cell::new(false),
                     })
                 });
-                for (i, item) in items.iter().enumerate() {
-                    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
-                    if let Some(inner) = &inner {
-                        let root = emit::typed::Root::Loop(1, &[], &call.code);
-                        let more = (call.typed).items(self, root, inner, &items[i..], 0);
-                        if let Some(mut more) = more {
-                            if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
-                                return self.fail(at, "N001", "map exceeds element budget");
+                let mut task = self.host.as_ref()
+                    .and_then(|host| host.map_task(at.0, &at.1, items.len()));
+                let saved = if self.observe_calls && let Some(map) = &task {
+                    self.host.as_mut().and_then(|h| h.execution.as_mut())
+                        .map(|c| std::mem::replace(&mut c.parent, map.id()))
+                } else {
+                    None
+                };
+                let answer = (|| {
+                    for (i, item) in items.iter().enumerate() {
+                        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+                        if let Some(inner) = &inner {
+                            let root = emit::typed::Root::Loop(1, &[], &call.code);
+                            let map = if self.observe_calls { task.as_ref() } else { None };
+                            let more = (call.typed).items(self, root, inner, &items[i..], 0, map);
+                            if let Some(mut more) = more {
+                                if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
+                                    return self.fail(at, "N001", "map exceeds element budget");
+                                }
+                                out.append(&mut more);
+                                if let Some(task) = &mut task {
+                                    task.mapped(out.len(), items.len());
+                                }
+                                break;
                             }
-                            out.append(&mut more);
-                            break;
+                            if let Some(start) = start
+                                && i.is_power_of_two()
+                            {
+                                call.typed.hurry(start.elapsed(), i, items.len());
+                            }
                         }
-                        if let Some(start) = start
-                            && i.is_power_of_two()
-                        {
-                            call.typed.hurry(start.elapsed(), i, items.len());
+                        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+                        let _ = i;
+                        let step = match &target {
+                            Value::Compiled(f)
+                                if f.body.parameters == 1
+                                    && (f.home.is_none() || f.home == self.home) =>
+                            {
+                                let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
+                                self.check(&f.body, &inner, at)?;
+                                Step::Jump(f.body.clone(), inner, at.clone())
+                            }
+                            Value::Compiled(f) if f.arity() != 1 => {
+                                return self.miscounted(f, 1, at);
+                            }
+                            other => self.apply(other.clone(), vec![item.clone()], at)?,
+                        };
+                        let v = self.finish(step)?;
+                        if !super::neural::fits(&v, &mut remaining) {
+                            return self.fail(at, "N001", "map exceeds element budget");
+                        }
+                        out.push(v);
+                        if let Some(task) = &mut task {
+                            task.mapped(out.len(), items.len());
                         }
                     }
-                    #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
-                    let _ = i;
-                    let step = match &target {
-                        Value::Compiled(f)
-                            if f.body.parameters == 1
-                                && (f.home.is_none() || f.home == self.home) =>
-                        {
-                            let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
-                            self.check(&f.body, &inner, at)?;
-                            Step::Jump(f.body.clone(), inner, at.clone())
-                        }
-                        Value::Compiled(f) if f.arity() != 1 => {
-                            return self.miscounted(f, 1, at);
-                        }
-                        other => self.apply(other.clone(), vec![item.clone()], at)?,
-                    };
-                    let v = self.finish(step)?;
-                    if !super::neural::fits(&v, &mut remaining) {
-                        return self.fail(at, "N001", "map exceeds element budget");
-                    }
-                    out.push(v);
+                    Some(Value::List(out.into()))
+                })();
+                if let Some(parent) = saved
+                    && let Some(context) = self.host.as_mut().and_then(|h| h.execution.as_mut())
+                {
+                    context.parent = parent;
                 }
-                Value::List(out.into())
+                if let Some(task) = task {
+                    use super::execution::{Phase, cancelled};
+                    task.end(if answer.is_some() {
+                        Phase::Completed
+                    } else if self.problem.as_ref().is_some_and(cancelled) {
+                        Phase::Cancelled
+                    } else {
+                        Phase::Failed
+                    });
+                }
+                answer?
             }
             Code::Combine(parts, at) => {
                 let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
@@ -3695,7 +3757,7 @@ impl Run<'_, '_> {
             #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             if !self.traced && !self.watched && !self.metered {
                 let root = emit::typed::Root::Loop(*at, rest, &element.code);
-                let more = (element.typed).items(self, root, frame, &items[i..], budget);
+                let more = (element.typed).items(self, root, frame, &items[i..], budget, None);
                 if let Some(mut more) = more {
                     if out.is_empty() {
                         return Some(more);
@@ -4187,6 +4249,7 @@ impl Shipped {
             Some(self.shared.clone()),
             name,
             values,
+            None,
         )
     }
 
@@ -4212,7 +4275,7 @@ impl Shipped {
     /// The evaluator's answer, to compare with.
     #[cfg(test)]
     pub fn reference(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        super::call_within(stack::TRUSTED, self.program(), None, name, values)
+        super::call_within(stack::TRUSTED, self.program(), None, name, values, None)
     }
 }
 

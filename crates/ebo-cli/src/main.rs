@@ -22,6 +22,7 @@ mod model;
 mod modules;
 mod native;
 mod neural;
+mod observe;
 mod output;
 mod net;
 mod packages;
@@ -136,6 +137,30 @@ fn run() -> Result<bool, String> {
     }
 }
 
+/// Keep worker, controller and decoder on the same executable image. Only
+/// resolve the installed sibling. Never search the working directory or PATH.
+fn remote_command(op: &str, args: &[String]) -> Result<bool, String> {
+    if std::env::args().nth(1).as_deref() != Some("app") {
+        return Err("app remote uses the limits in the worker and client grants".into());
+    }
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(format!("ebo-remote{}", std::env::consts::EXE_SUFFIX));
+    let mut command = std::process::Command::new(path);
+    command.arg(op).args(args);
+    let explain = |e: io::Error| format!("cannot launch ebo-remote alongside ebo ({e})");
+    #[cfg(unix)]
+    {
+        // Preserve the command's identity, signals and standard streams.
+        use std::os::unix::process::CommandExt;
+        Err(explain(command.exec()))
+    }
+    #[cfg(not(unix))]
+    {
+        command.status().map(|status| status.success()).map_err(explain)
+    }
+}
+
 fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
     let (group, op) = path.rsplit_once(' ').unwrap_or(("", path));
     let subcommand = |args: Vec<String>| [vec![op.to_owned()], args].concat();
@@ -182,6 +207,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app session", _) => system::session(op, &args),
         ("app ui", _) => ui::run(op, args),
         ("app cluster", _) => system::cluster(&subcommand(args)),
+        ("app remote", _) => remote_command(op, &args),
         ("model", "export" | "inspect") => model::run(subcommand(args)),
         ("model", "generate") => system::model("generate", &args),
         ("model", "quantize") => system::model("quantize", &args),

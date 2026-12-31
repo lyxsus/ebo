@@ -134,3 +134,131 @@ fn local_grant_is_required_for_projection_and_independent_check() {
     assert!(r["result"]["answer"].is_null());
     assert!(r["transport"]["launched"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn cli_worker_events_survive_pause_replay_and_loss_without_changing_results() {
+    use ebo_runtime::program::execution::{
+        Kind, Phase,
+        stream::{Frame, Replay},
+    };
+    let dir = tempdir().unwrap();
+    let grant = example("compiler/workers.json");
+    let ordinary = read(launch(
+        "run",
+        "currentView",
+        &grant,
+        &dir.path().join("plain"),
+        &["--verify"],
+    ));
+    let observed = |op: &str, name: &str, dest: &str, extra: &[&str]| {
+        let path = dir.path().join(name);
+        let mut args = extra.to_vec();
+        args.extend(["--observe", path.to_str().unwrap()]);
+        let out = read(launch(
+            op,
+            "currentView",
+            &grant,
+            &dir.path().join(dest),
+            &args,
+        ));
+        let content = fs::read_to_string(path).unwrap();
+        for marker in [
+            "https://",
+            "projection",
+            "values",
+            "mask",
+            "review/east",
+            "grants",
+            "deployment",
+        ] {
+            assert!(!content.contains(marker));
+        }
+        let frames: Vec<_> = content
+            .split_inclusive('\n')
+            .map(|line| {
+                assert!(line.len() <= 4096);
+                Frame::parse(line.as_bytes()).unwrap()
+            })
+            .collect();
+        let mut replay = Replay::new(frames[0].identity);
+        for frame in frames.iter().rev() {
+            assert!(replay.apply(frame.clone()).unwrap());
+            assert!(!replay.apply(frame.clone()).unwrap());
+        }
+        assert!(!replay.has_gaps());
+        for event in frames.iter().filter(|e| e.kind == Kind::ShardWorker) {
+            let parent = frames.iter().find(|f| Some(f.key) == event.parent).unwrap();
+            assert_eq!(parent.kind, Kind::ShardRequest);
+            assert!(event.producer.worker_id.is_some());
+            assert!(event.producer.worker_epoch > 0);
+        }
+        (out, frames)
+    };
+    let (same, normal) = observed("run", "normal.ndjson", "checked", &["--verify"]);
+    assert_eq!(same, ordinary);
+    for phase in [Phase::Started, Phase::Completed] {
+        assert_eq!(
+            normal
+                .iter()
+                .filter(|e| e.kind == Kind::ShardWorker && e.phase == phase)
+                .count(),
+            3
+        );
+    }
+    let (paused, prefix) = observed("run", "paused.ndjson", "resume", &["--pause-after", "2"]);
+    assert_eq!(paused["result"]["status"], "paused");
+    assert!(
+        prefix
+            .iter()
+            .any(|e| e.kind == Kind::Distributed && e.phase == Phase::Paused)
+    );
+    let (done, later) = observed("resume", "next.ndjson", "resume", &["--verify"]);
+    assert_eq!(done["result"], ordinary["result"]);
+    assert_ne!(prefix[0].identity.run, later[0].identity.run);
+    assert_eq!(
+        later.iter().filter(|e| e.phase == Phase::Replayed).count(),
+        2
+    );
+    assert_eq!(
+        later
+            .iter()
+            .filter(|e| e.kind == Kind::ShardWorker && e.phase == Phase::Completed)
+            .count(),
+        1
+    );
+    let (repeat, replayed) = observed("resume", "again.ndjson", "resume", &["--verify"]);
+    assert_eq!(repeat["transport"]["commands"], 0);
+    assert!(!replayed.iter().any(|e| e.kind == Kind::ShardWorker));
+    let (out, events) = observed(
+        "run",
+        "loss.ndjson",
+        "loss",
+        &[
+            "--drop",
+            "https://example.org/review/east",
+            "--reverse",
+            "--verify",
+        ],
+    );
+    assert_eq!(out["result"], ordinary["result"]);
+    let lost = events.iter().find(|e| e.phase == Phase::Lost).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.phase == Phase::Accepted && e.retry_of.contains(&lost.key))
+    );
+
+    let previous = dir.path().join("normal.ndjson");
+    let original = fs::read(&previous).unwrap();
+    failure(
+        launch(
+            "run",
+            "currentView",
+            &grant,
+            &dir.path().join("collision"),
+            &["--observe", previous.to_str().unwrap()],
+        ),
+        "observation file",
+    );
+    assert_eq!(fs::read(previous).unwrap(), original);
+}

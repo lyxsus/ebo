@@ -650,3 +650,37 @@ fn webgpu_functions_agree() {
     println!("{same} values, {flagged} flagged");
     assert!(same > 1200, "{same} values, {flagged} flagged");
 }
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+#[test]
+fn observed_native_calls_keep_machine_code_and_distinguish_fallback() {
+    use ebo_runtime::program::execution::{Execution, Kind, Phase};
+    let program = link("...std::prelude. pub square(n: Int): Int = n * n.");
+    let function = native::lower(&program, "square").unwrap();
+    let mut compiled = Compiled::new(&function).unwrap();
+    for (n, expected) in [(7, Phase::Completed), (i64::MAX, Phase::Fallback)] {
+        let journal = Execution::new();
+        let row = [Input::Int(n)];
+        let plain = compiled.call(&row).unwrap();
+        assert_eq!(compiled.call_observed(&row, &journal).unwrap(), plain);
+        let batch = journal.read(0, std::time::Duration::ZERO);
+        assert!(batch.closed);
+        assert_eq!(batch.events.last().unwrap().phase, expected);
+        assert_eq!(batch.events.last().unwrap().backend, Some("cranelift"));
+    }
+    let rejected = Execution::new();
+    assert!(compiled.call_observed(&[Input::Bool(true)], &rejected).is_err());
+    assert_eq!(rejected.snapshot().tasks[&0].phase, Phase::Failed);
+    let mut prepared = Prepared::new(&program);
+    prepared.enable_jit();
+    for n in 0..24 {
+        prepared.call("square", vec![Value::Integer(n)]).unwrap();
+    }
+    let journal = Execution::new();
+    let (result, _) = prepared.call_observed("square", vec![Value::Integer(11)], &journal).unwrap();
+    assert!(matches!(result, Value::Integer(121)));
+    assert!(journal.snapshot().tasks.values().any(|task| {
+        task.kind == Kind::Native && task.backend == Some("cranelift")
+            && task.phase == Phase::Completed && task.parent.is_some()
+    }));
+}

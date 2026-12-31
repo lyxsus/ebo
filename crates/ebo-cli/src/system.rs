@@ -518,11 +518,11 @@ impl Host for System {
             }
             "startPeer" => {
                 let arguments = field(&value, "arguments")?;
-                return self.peers.start(arguments, field(&value, "limit")?);
+                return self.peers.start(arguments, field(&value, "limit")?, self.cluster.trace.as_ref());
             }
             "tellPeer" => {
                 let peer = field(&value, "peer")?;
-                return self.peers.tell(peer, field(&value, "text")?);
+                return self.peers.tell(peer, field(&value, "text")?, self.cluster.trace.as_ref());
             }
             "hearPeer" => {
                 let peer = field(&value, "peer")?;
@@ -834,7 +834,37 @@ pub fn session(op: &str, args: &[String]) -> Result<bool> {
 }
 
 pub fn cluster(args: &[String]) -> Result<bool> {
-    command("cluster", "start", args, &[])
+    // This host option must be last, like a shell output redirection. It
+    // does not enter the query program, its grant file or the checkpoint.
+    let mut system = System::default();
+    let (args, writer) = match args {
+        [rest @ .., flag, path] if flag == "--observe" && rest.len() >= 6
+            && matches!(rest[0].as_str(), "run" | "resume") =>
+        {
+            let path = Path::new(path);
+            if path.file_name().is_some_and(|name| {
+                name == "writer.lock" || name.to_string_lossy().starts_with("prefix-")
+            }) {
+                return Err("reserved checkpoint filename".into());
+            }
+            let writer = crate::observe::Writer::open(path)?;
+            system.cluster.output = Some(writer.output.clone());
+            (rest, Some(writer))
+        }
+        [op] if op == "worker" => {
+            if std::env::var_os(cluster::observation::WORKER_FLAG).as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                system.cluster.worker = Some(cluster::observation::WorkerClock::start());
+            }
+            (args, None)
+        }
+        _ => return command("cluster", "start", args, &[]),
+    };
+    let answer = Tool::named("cluster").run("start", vec![texts(args)], &mut system);
+    drop(system);
+    if let Some(writer) = writer { writer.finish(); }
+    Ok(!matches!(answer?, Value::Bool(false)))
 }
 
 pub fn db(args: &[String]) -> Result<bool> {

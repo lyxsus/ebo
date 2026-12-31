@@ -426,8 +426,40 @@ impl<'a> Prepared<'a> {
         self.vm.kernel = Some(kernel);
     }
     pub fn call(&mut self, name: &str, values: Vec<Value>) -> Result<(Value, usize)> {
+        self.call_inner(name, values, None)
+    }
+
+    /// Observe a prepared call while retaining the warmed code cache.
+    pub fn call_observed(
+        &mut self,
+        name: &str,
+        values: Vec<Value>,
+        journal: &super::execution::Execution,
+    ) -> Result<(Value, usize)> {
+        self.call_inner(name, values, Some(journal))
+    }
+
+    fn call_inner(
+        &mut self,
+        name: &str,
+        values: Vec<Value>,
+        journal: Option<&super::execution::Execution>,
+    ) -> Result<(Value, usize)> {
         let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
         let mut engine = Engine::new(self.program, &mut deny);
+        let run = |engine: &mut Engine<'_>| self.evaluate(engine, name, values);
+        match journal {
+            Some(journal) => engine.observe_execution(journal, run),
+            None => run(&mut engine),
+        }
+    }
+
+    fn evaluate(
+        &mut self,
+        engine: &mut Engine<'_>,
+        name: &str,
+        values: Vec<Value>,
+    ) -> Result<(Value, usize)> {
         if self.checked {
             engine.strict = true;
         } else {

@@ -1,6 +1,7 @@
 //! The parts of a placed query for the program of `ebo app cluster`. The plan
 //! and its coordinator are in ebo-runtime. Processes that talk in lines are in
 //! `peers`.
+pub(super) mod observation;
 use super::{Result, encode, err, field, record, size, text, word};
 use crate::{app::decode, host};
 use ebo_runtime::{
@@ -17,6 +18,10 @@ pub struct Cluster {
     /// What the coordinator reads and how far it is.
     job: Option<(&'static Deployment, &'static View, Coordinator<'static>)>,
     shard: Option<Shard>,
+    pub(super) output: Option<crate::observe::Output>,
+    pub(super) worker: Option<observation::WorkerClock>,
+    // The job must drop before the final journal drain.
+    pub(super) trace: Option<observation::CoordinatorTrace>,
 }
 
 fn write(value: &impl Serialize) -> Result<Value> {
@@ -57,6 +62,14 @@ pub fn selected(value: &Value) -> Result<Value> {
 
 impl Cluster {
     pub fn perform(&mut self, primitive: &str, value: &Value) -> Result<Value> {
+        let result = self.perform_inner(primitive, value);
+        if let Some(trace) = &mut self.trace {
+            trace.flush();
+        }
+        result
+    }
+
+    fn perform_inner(&mut self, primitive: &str, value: &Value) -> Result<Value> {
         match primitive {
             "clusterAudit" => return decode(plan(value)?.audit()?),
             "clusterSite" => {
@@ -75,9 +88,15 @@ impl Cluster {
                 };
                 let view: &'static _ = Box::leak(Box::new(view.clone()));
                 let grant = read(field(value, "grant")?)?;
-                let job = match field(value, "checkpoint")? {
-                    Value::Null => plan.start(view, &grant)?,
-                    known => plan.resume(view, &grant, &read(known)?)?,
+                if let Some(output) = self.output.take() {
+                    self.trace = Some(observation::CoordinatorTrace::new(plan.id(), output)?);
+                }
+                let journal = self.trace.as_ref().map(|trace| &trace.journal);
+                let job = match (field(value, "checkpoint")?, journal) {
+                    (Value::Null, None) => plan.start(view, &grant)?,
+                    (known, None) => plan.resume(view, &grant, &read(known)?)?,
+                    (Value::Null, Some(log)) => plan.start_observed(view, &grant, log)?,
+                    (known, Some(log)) => plan.resume_observed(view, &grant, &read(known)?, log)?,
                 };
                 let now = progress(job.checkpoint())?;
                 self.job = Some((plan, view, job));
@@ -91,7 +110,12 @@ impl Cluster {
             }
             "shardAnswer" => {
                 let shard = self.shard.as_ref().ok_or("there is no shard")?;
-                return write(&shard.respond(&parse::<Command>(value)?)?);
+                let request = parse::<Command>(value)?;
+                let run = || write(&shard.respond(&request)?);
+                return match &self.worker {
+                    Some(clock) => clock.answer(&request, run),
+                    None => run(),
+                };
             }
             _ => {}
         }
@@ -110,7 +134,11 @@ impl Cluster {
                 true => progress(job.checkpoint()),
                 false => Ok(Value::Null),
             },
-            "clusterCost" => write(&job.cost()),
+            "clusterCost" => {
+                // A summary with a nonterminal job is an intentional pause.
+                job.pause_observation();
+                write(&job.cost())
+            }
             "clusterReference" => write(&plan.query().reference(view)?),
             _ => Err(format!("unknown primitive {primitive}")),
         }

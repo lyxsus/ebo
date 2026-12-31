@@ -9,7 +9,10 @@ use super::super::{Body, Check, Clause, Closure, Near, Type, outward, result};
 use super::*;
 use crate::{
     exact::{Op, word::Packed},
-    program::computation::{packed, unpacked},
+    program::{
+        computation::{packed, unpacked},
+        execution::{Kind as TaskKind, Phase, Task, Work, WorkUnit},
+    },
     tensor::{Float, Precision},
 };
 use cranelift::prelude::{FloatCC, Variable};
@@ -408,10 +411,27 @@ impl Slot {
         frame: &Rc<Frame>,
         items: &[Value],
         budget: usize,
+        map: Option<&Task>,
     ) -> Option<Vec<Value>> {
         let slot = self.current();
         let unit = slot.ready(run, root, frame)?;
         unit.enter(run, Some(frame))?;
+        // The warmup threshold depends on elapsed time. Only a kernel
+        // actually entered can account for the remaining items. Record
+        // one batch, never individual calls inside generated machine code.
+        let work = |accepted| Work::Exact {
+            unit: WorkUnit::MapItems,
+            accepted,
+            total: items.len(),
+        };
+        let mut kernel = map.and_then(|parent| {
+            parent
+                .journal()
+                .task(TaskKind::Native, Some(parent.id()), None, vec![], work(0))
+        });
+        if let Some(kernel) = &mut kernel {
+            kernel.start_backend("cranelift");
+        }
         unit.parts.limits.budget.set(budget);
         unit.parts.arena.building.borrow_mut().push(Box::default());
         let done = if unit.parts.apart {
@@ -420,7 +440,16 @@ impl Slot {
             unit.some(run, items, &slot.misses)
         };
         let made = unit.parts.arena.building.take().pop();
-        done.and(made).map(|made| *made)
+        let result = done.and(made).map(|made| *made);
+        if let Some(kernel) = kernel {
+            let (phase, count) = if result.is_some() {
+                (Phase::Completed, items.len())
+            } else {
+                (Phase::Fallback, 0)
+            };
+            kernel.finish(phase, Some("cranelift"), work(count));
+        }
+        result
     }
 
     /// Run a function on a state and the number of the step, from step `i` on.
