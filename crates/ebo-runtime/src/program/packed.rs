@@ -109,6 +109,35 @@ impl View<'_> {
             Self::Eight(c) => u64::from_le_bytes(c[i]),
         }
     }
+    // Dispatch once per probe so the binary search reads a fixed-width slice.
+    fn code_range(&self, from: usize, to: usize, low: u64, high: u64) -> (usize, usize) {
+        fn search<T>(cells: &[T], low: u64, high: u64, read: impl Fn(&T) -> u64) -> (usize, usize) {
+            let start = cells.partition_point(|v| read(v) < low);
+            let tail = &cells[start..];
+            if low == high || tail.first().is_none_or(|v| read(v) >= high) {
+                return (start, start);
+            }
+            // Search only the untested part of the last doubling interval.
+            let mut known = 1;
+            let mut reach = 1;
+            while reach < tail.len() && read(&tail[reach]) < high {
+                known = reach + 1;
+                reach *= 2;
+            }
+            let rest = &tail[known..reach.min(tail.len())];
+            (
+                start,
+                start + known + rest.partition_point(|v| read(v) < high),
+            )
+        }
+        let (a, b) = match self {
+            Self::One(c) => search(&c[from..to], low, high, |v| u64::from(*v)),
+            Self::Two(c) => search(&c[from..to], low, high, |v| u16::from_le_bytes(*v).into()),
+            Self::Four(c) => search(&c[from..to], low, high, |v| u32::from_le_bytes(*v).into()),
+            Self::Eight(c) => search(&c[from..to], low, high, |v| u64::from_le_bytes(*v)),
+        };
+        (from + a, from + b)
+    }
     pub fn get(&self, i: usize) -> Option<u64> {
         (i < self.len()).then(|| self.at(i))
     }
@@ -517,16 +546,7 @@ impl Packed {
                 let row = |code: u64| (s.at(code as usize) as usize).clamp(from, to);
                 (row(low), row(high))
             }
-            By::Cells(c) => {
-                let c = c.view();
-                let start = boundary(from, to, |i| c.at(i) < low);
-                let mut reach = 1;
-                while start + reach < to && c.at(start + reach) < high {
-                    reach *= 2;
-                }
-                let end = boundary(start, to.min(start + reach), |i| c.at(i) < high);
-                (start, end)
-            }
+            By::Cells(c) => c.view().code_range(from, to, low, high),
             By::Blocks(c) => {
                 let start = c.lower(from, to, low)?;
                 let end = c.lower(start, to, high)?;
@@ -1124,5 +1144,42 @@ mod tests {
             reduce_groups(&mut cursor, |_, _| false);
         }
         assert_eq!(released.get(), 1);
+    }
+}
+
+#[cfg(test)]
+mod code_range_tests {
+    use super::View;
+    #[test]
+    fn clipped_runs_and_missing_codes() {
+        let data = [1u8, 1, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 8, 9];
+        let two = data.map(|v| u16::from(v).to_le_bytes());
+        let four = data.map(|v| u32::from(v).to_le_bytes());
+        let eight = data.map(|v| u64::from(v).to_le_bytes());
+        for view in [
+            View::One(&data),
+            View::Two(&two),
+            View::Four(&four),
+            View::Eight(&eight),
+        ] {
+            for from in 0..=data.len() {
+                for to in from..=data.len() {
+                    let below = |x| {
+                        from + data[from..to]
+                            .iter()
+                            .take_while(|&&v| u64::from(v) < x)
+                            .count()
+                    };
+                    for low in 0..=10 {
+                        for high in [low, low + 1] {
+                            assert_eq!(
+                                view.code_range(from, to, low, high),
+                                (below(low), below(high))
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
