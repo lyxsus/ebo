@@ -751,11 +751,9 @@ impl<'p> Engine<'p> {
         journal: &execution::Execution,
         run: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        use execution::{Kind, Work};
-        let Some(mut root) = journal.task(Kind::Evaluation, None, None, vec![], Work::Unknown) else {
+        let Some(root) = journal.begin(execution::Kind::Evaluation, None, None) else {
             return run(self);
         };
-        root.start(None);
         let (result, _) = self.with_execution(&root, run);
         root.finish_evaluation(&result);
         result
@@ -787,18 +785,32 @@ impl<'p> Engine<'p> {
         node: &Node,
     ) -> Option<execution::Task> {
         let context = self.execution.as_ref()?;
-        let range = node.text_range();
         context.journal.task(
             kind,
             Some(context.parent),
-            Some(execution::Occurrence {
-                module,
-                start: range.start().into(),
-                end: range.end().into(),
-            }),
+            Some(Self::occurrence(module, node)),
             vec![],
             execution::Work::Unknown,
         )
+    }
+
+    fn begin_execution_task(
+        &self,
+        kind: execution::Kind,
+        module: ModuleId,
+        node: &Node,
+    ) -> Option<execution::Task> {
+        let context = self.execution.as_ref()?;
+        context.journal.begin(kind, Some(context.parent), Some(Self::occurrence(module, node)))
+    }
+
+    fn occurrence(module: ModuleId, node: &Node) -> execution::Occurrence {
+        let range = node.text_range();
+        execution::Occurrence {
+            module,
+            start: range.start().into(),
+            end: range.end().into(),
+        }
     }
 
     fn map_task(
@@ -813,12 +825,11 @@ impl<'p> Engine<'p> {
         Some(task)
     }
 
-    fn execute_task<T>(
+    fn execute_started<T>(
         &mut self,
-        mut task: execution::Task,
+        task: execution::Task,
         work: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
-        task.start(None);
         let current = &mut self.execution.as_mut().unwrap().parent;
         let previous = std::mem::replace(current, task.id());
         let result = work(self);

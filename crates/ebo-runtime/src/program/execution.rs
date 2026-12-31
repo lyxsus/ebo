@@ -173,11 +173,38 @@ struct Shared {
     state: Mutex<State>,
 }
 
+// Store immutable metadata once. Only a subscriber needs owned copies of
+// source ranges, edges and revision details on each lifecycle transition.
+struct Definition {
+    kind: Kind,
+    parent: Option<usize>,
+    occurrence: Option<Occurrence>,
+    dependencies: Vec<usize>,
+    detail: Option<Box<Detail>>,
+}
+
+#[derive(Clone, Copy)]
+struct Transition {
+    task: usize,
+    phase: Phase,
+    shared_work: Option<usize>,
+    worker: Option<usize>,
+    backend: Option<&'static str>,
+    error_code: Option<&'static str>,
+    work: Work,
+}
+
+struct Recorded {
+    event: Transition,
+    elapsed_ns: u128,
+    omitted_tasks: usize,
+}
+
 #[derive(Default)]
 struct State {
-    events: Vec<Event>,
+    events: Vec<Recorded>,
     waiting: usize,
-    tasks: usize,
+    tasks: Vec<Definition>,
     omitted: usize,
     closed: bool,
 }
@@ -247,6 +274,7 @@ impl Execution {
             changed: Condvar::new(),
             state: Mutex::new(State {
                 events: Vec::with_capacity(6),
+                tasks: Vec::with_capacity(2),
                 ..State::default()
             }),
         }))
@@ -263,14 +291,26 @@ impl Execution {
         if !state.closed && cursor >= state.events.len() && !timeout.is_zero() {
             // Register under the producer lock so an append cannot race the wait.
             state.waiting += 1;
-            state = self.0.changed.wait_timeout_while(state, timeout, |state| {
-                !state.closed && cursor >= state.events.len()
-            }).unwrap().0;
+            state = self
+                .0
+                .changed
+                .wait_timeout_while(state, timeout, |state| {
+                    !state.closed && cursor >= state.events.len()
+                })
+                .unwrap()
+                .0;
             state.waiting -= 1;
         }
         Batch {
             identity: self.0.identity,
-            events: state.events.get(cursor..).unwrap_or_default().to_vec(),
+            events: state
+                .events
+                .get(cursor..)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .map(|(offset, record)| state.expand(cursor + offset + 1, record))
+                .collect(),
             closed: state.closed,
         }
     }
@@ -283,59 +323,107 @@ impl Execution {
         dependencies: Vec<usize>,
         work: Work,
     ) -> Option<Task> {
-        self.register(kind, parent, occurrence, dependencies, work, None)
+        let task = Definition {
+            kind,
+            parent,
+            occurrence,
+            dependencies,
+            detail: None,
+        };
+        self.register(task, work, false)
     }
 
-    fn register(
+    /// Local work that requires no scheduling or cache lookup can start at
+    /// admission. Publish both phases with the same local timestamp before
+    /// calling user code. A cursor may still fall between the two events.
+    pub(super) fn begin(
         &self,
         kind: Kind,
         parent: Option<usize>,
         occurrence: Option<Occurrence>,
-        dependencies: Vec<usize>,
-        work: Work,
-        detail: Option<Detail>,
     ) -> Option<Task> {
+        let task = Definition {
+            kind,
+            parent,
+            occurrence,
+            dependencies: vec![],
+            detail: None,
+        };
+        self.register(task, Work::Unknown, true)
+    }
+
+    fn register(&self, task: Definition, work: Work, start: bool) -> Option<Task> {
         let mut state = self.0.state.lock().unwrap();
-        if state.closed || (parent.is_none() && state.tasks != 0) {
+        let id = state.tasks.len();
+        if state.closed || (task.parent.is_none() && id != 0) {
             return None;
         }
-        if state.tasks == MAX_TASKS {
+        if id == MAX_TASKS {
             state.omitted = state.omitted.saturating_add(1);
             return None;
         }
-        let id = state.tasks;
-        state.tasks += 1;
-        let event = Event {
-            sequence: 0,
+        state.tasks.push(task);
+        let mut event = Transition {
             task: id,
-            parent,
-            kind,
             phase: Phase::Discovered,
-            detail: detail.map(Box::new),
-            occurrence,
-            dependencies,
             shared_work: None,
             worker: None,
             backend: None,
             error_code: None,
-            elapsed_ns: 0,
             work,
-            omitted_tasks: 0,
         };
-        self.append(&mut state, event.clone());
+        let elapsed_ns = self.0.epoch.elapsed().as_nanos();
+        if start {
+            state.record(event, elapsed_ns);
+            event.phase = Phase::Started;
+        }
+        self.append_at(&mut state, event, elapsed_ns);
         Some(Task {
             execution: self.clone(),
             event,
         })
     }
 
-    fn append(&self, state: &mut State, mut event: Event) {
-        event.sequence = state.events.len() + 1;
-        event.elapsed_ns = self.0.epoch.elapsed().as_nanos();
-        event.omitted_tasks = state.omitted;
-        state.events.push(event);
+    fn append(&self, state: &mut State, event: Transition) {
+        self.append_at(state, event, self.0.epoch.elapsed().as_nanos());
+    }
+
+    fn append_at(&self, state: &mut State, event: Transition, elapsed_ns: u128) {
+        state.record(event, elapsed_ns);
         if state.waiting != 0 {
             self.0.changed.notify_all();
+        }
+    }
+}
+
+impl State {
+    fn record(&mut self, event: Transition, elapsed_ns: u128) {
+        self.events.push(Recorded {
+            event,
+            elapsed_ns,
+            omitted_tasks: self.omitted,
+        });
+    }
+
+    fn expand(&self, sequence: usize, record: &Recorded) -> Event {
+        let current = record.event;
+        let task = &self.tasks[current.task];
+        Event {
+            sequence,
+            task: current.task,
+            parent: task.parent,
+            kind: task.kind,
+            phase: current.phase,
+            detail: task.detail.clone(),
+            occurrence: task.occurrence,
+            dependencies: task.dependencies.clone(),
+            shared_work: current.shared_work,
+            worker: current.worker,
+            backend: current.backend,
+            error_code: current.error_code,
+            elapsed_ns: record.elapsed_ns,
+            work: current.work,
+            omitted_tasks: record.omitted_tasks,
         }
     }
 }
@@ -348,7 +436,7 @@ impl Default for Execution {
 
 pub(crate) struct Task {
     execution: Execution,
-    event: Event,
+    event: Transition,
 }
 
 impl Task {
@@ -357,13 +445,20 @@ impl Task {
     }
 
     pub(crate) fn child(&self, kind: Kind, detail: Detail, work: Work) -> Option<Task> {
-        self.execution.register(kind, Some(self.id()), None, vec![], work, Some(detail))
+        let task = Definition {
+            kind,
+            parent: Some(self.id()),
+            occurrence: None,
+            dependencies: vec![],
+            detail: Some(Box::new(detail)),
+        };
+        self.execution.register(task, work, false)
     }
 
     fn emit(&mut self, phase: Phase) {
         self.event.phase = phase;
         let mut state = self.execution.0.state.lock().unwrap();
-        self.execution.append(&mut state, self.event.clone());
+        self.execution.append(&mut state, self.event);
     }
 
     pub(crate) fn wait_for_reply(&mut self) {
@@ -382,7 +477,11 @@ impl Task {
     /// Retain the last accepted count on errors. Emit at most seven partial
     /// updates per map, regardless of the number of source elements.
     pub(super) fn mapped(&mut self, accepted: usize, total: usize) {
-        self.event.work = Work::Exact { unit: WorkUnit::MapItems, accepted, total };
+        self.event.work = Work::Exact {
+            unit: WorkUnit::MapItems,
+            accepted,
+            total,
+        };
         if accepted > 0 && accepted < total && accepted.is_multiple_of(total.div_ceil(8)) {
             self.emit(Phase::Running);
         }
@@ -427,16 +526,22 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
+        let mut state = self.execution.0.state.lock().unwrap();
+        let task = &state.tasks[self.event.task];
+        let root = task.parent.is_none();
         self.event.phase = match self.event.phase {
             Phase::Discovered | Phase::Queued => Phase::Skipped,
-            Phase::Started if matches!(self.event.kind, Kind::Reactive | Kind::Distributed | Kind::Edit) => Phase::Cancelled,
+            Phase::Started
+                if matches!(task.kind, Kind::Reactive | Kind::Distributed | Kind::Edit) =>
+            {
+                Phase::Cancelled
+            }
             Phase::Waiting => Phase::Cancelled,
             Phase::Started | Phase::Running => Phase::Failed,
             phase => phase,
         };
-        let mut state = self.execution.0.state.lock().unwrap();
-        self.execution.append(&mut state, self.event.clone());
-        if self.event.parent.is_none() {
+        self.execution.append(&mut state, self.event);
+        if root {
             state.closed = true;
             // The terminal append already woke readers under this same lock.
         }
@@ -462,14 +567,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn immediate_admission_keeps_every_cursor_and_prior_transition() {
+        let journal = Execution::new();
+        let root = journal.begin(Kind::Evaluation, None, None).unwrap();
+        let at = Occurrence {
+            module: 7,
+            start: 12,
+            end: 19,
+        };
+        let child = journal
+            .begin(Kind::Binding, Some(root.id()), Some(at))
+            .unwrap();
+        let live = journal.read(3, Duration::ZERO);
+        assert!(!live.closed);
+        assert_eq!(live.events.len(), 1);
+        assert_eq!(live.events[0].phase, Phase::Started);
+        assert_eq!(live.events[0].sequence, 4);
+        assert_eq!(live.events[0].occurrence, Some(at));
+        child.end(Phase::Completed);
+        root.end(Phase::Completed);
+        let all = journal.read(0, Duration::ZERO);
+        assert_eq!(all.events.len(), 6);
+        assert_eq!(all.events[3], live.events[0]);
+        assert_eq!(all.events[2].phase, Phase::Discovered);
+        assert_eq!(all.events[2].elapsed_ns, all.events[3].elapsed_ns);
+        for cursor in 0..=all.events.len() {
+            let batch = journal.read(cursor, Duration::ZERO);
+            assert!(batch.closed);
+            assert_eq!(batch.events, all.events[cursor..]);
+        }
+        assert!(journal.read(usize::MAX, Duration::ZERO).events.is_empty());
+    }
+
+    #[test]
+    fn shared_metadata_keeps_distinct_work_samples_and_independent_reads() {
+        let journal = Execution::new();
+        let root = journal.begin(Kind::Evaluation, None, None).unwrap();
+        let mut map = journal
+            .task(
+                Kind::NativeMap,
+                Some(root.id()),
+                None,
+                vec![0],
+                Work::Unknown,
+            )
+            .unwrap();
+        map.mapped(0, 8);
+        map.start(Some(5));
+        map.mapped(1, 8);
+        map.mapped(2, 8);
+        map.end(Phase::Failed);
+        root.end(Phase::Failed);
+        let mut copy = journal.read(2, Duration::ZERO);
+        copy.events[0].dependencies.clear();
+        let events = journal.read(2, Duration::ZERO).events;
+        assert_eq!(events[0].work, Work::Unknown);
+        assert_eq!(events[0].worker, None);
+        assert_eq!(events[0].dependencies, [0]);
+        for (index, expected) in [0, 1, 2, 2].into_iter().enumerate() {
+            let event = &events[index + 1];
+            assert_eq!(event.dependencies, [0]);
+            assert_eq!(event.worker, Some(5));
+            assert_eq!(
+                event.work,
+                Work::Exact {
+                    unit: WorkUnit::MapItems,
+                    accepted: expected,
+                    total: 8
+                }
+            );
+        }
+        assert_eq!(events[4].phase, Phase::Failed);
+    }
+
+    #[test]
     fn bounded_journal_retains_terminals_without_a_reader() {
         let journal = Execution::new();
-        let mut root = journal.task(Kind::Evaluation, None, None, vec![], Work::Unknown).unwrap();
+        let mut root = journal
+            .task(Kind::Evaluation, None, None, vec![], Work::Unknown)
+            .unwrap();
         root.start(None);
         for _ in 0..MAX_TASKS + 9 {
-            if let Some(mut child) = journal.task(
-                Kind::Call, Some(root.id()), None, vec![], Work::Unknown,
-            ) {
+            if let Some(mut child) =
+                journal.task(Kind::Call, Some(root.id()), None, vec![], Work::Unknown)
+            {
                 child.start(None);
                 child.finish(Phase::Completed, None, Work::Unknown);
             }

@@ -240,13 +240,13 @@ impl Engine<'_> {
         args: &Args,
     ) -> Result<Value> {
         if self.execution.is_some()
-            && let Some(task) = self.execution_task(
+            && let Some(task) = self.begin_execution_task(
                 super::execution::Kind::Native,
                 self.module_of(env.instance),
                 node,
             )
         {
-            return self.execute_task(task, |engine| engine.native_call_inner(env, node, name, args));
+            return self.execute_started(task, |engine| engine.native_call_inner(env, node, name, args));
         }
         self.native_call_inner(env, node, name, args)
     }
@@ -303,13 +303,13 @@ impl Engine<'_> {
         ready: Option<Vec<Value>>,
     ) -> Result<Value> {
         if self.execution.is_some()
-            && let Some(task) = self.execution_task(
+            && let Some(task) = self.begin_execution_task(
                 super::execution::Kind::Call,
                 self.module_of(env.instance),
                 node,
             )
         {
-            return self.execute_task(task, |engine| engine.invoke_inner(env, node, target, args, ready));
+            return self.execute_started(task, |engine| engine.invoke_inner(env, node, target, args, ready));
         }
         self.invoke_inner(env, node, target, args, ready)
     }
