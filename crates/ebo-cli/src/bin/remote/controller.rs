@@ -220,31 +220,38 @@ impl Controller {
         }
         let ticket = receipt?;
         self.trace.admitted(ticket, self.parent(id));
-        let done = Arc::new(AtomicBool::new(false));
-        let mut subscribed = false;
+        let mut observer = None;
         if self.trace.mode != Mode::Off {
+            // The last of polling and collection to finish owns release.
+            // This also handles a collector that gives up before completion.
+            let done = Arc::new(AtomicBool::new(false));
             let trace = self.trace.clone();
             let channel = peer.channel.clone();
             let complete = done.clone();
             let (tx, rx) = mpsc::sync_channel(1);
-            self.drains.lock().unwrap().push(rx);
             let drain = thread::Builder::new()
                 .name("ebo-remote-observer".into())
                 .spawn(move || {
                     trace.collect(&channel, ticket, dispatched, &complete);
-                    if complete.load(Ordering::Acquire) {
+                    if complete.swap(true, Ordering::AcqRel) {
                         let _ = channel.request(&Request::Release { ticket });
                     }
                     let _ = tx.send(());
                 });
-            subscribed = drain.is_ok();
-            if drain.is_err() {
+            if let Ok(handle) = drain {
+                self.drains.lock().unwrap().push(rx);
+                observer = Some((handle, done));
+            } else {
                 self.trace.incomplete.store(true, Ordering::Relaxed)
             }
         }
         let result = self.poll(peer, ticket);
-        done.store(true, Ordering::Release);
-        if !subscribed {
+        if let Some((handle, done)) = observer
+            && !done.swap(true, Ordering::AcqRel)
+        {
+            // Wake even if the collector has not yet reached park_timeout.
+            handle.thread().unpark();
+        } else {
             let _ = peer.channel.request(&Request::Release { ticket });
         }
         result
@@ -261,7 +268,8 @@ impl Controller {
     fn recover(&self) -> Result<()> {
         // Revoke any outstanding attempt before retry. An old worker boot
         // cannot attest that the earlier process was stopped.
-        for route in self.ledger.pending()? {
+        let (pending, through) = self.ledger.recovery()?;
+        for route in pending {
             // Recovery can revalidate checked values, but it cannot
             // reconstruct the old process's uncollected observation suffix.
             self.trace.incomplete.store(true, Ordering::Relaxed);
@@ -269,6 +277,23 @@ impl Controller {
                 self.ledger.retire(route.id)?;
             }
             self.outcome(route.id, Phase::Lost, Some(Reason::Lost));
+        }
+        // The previous controller may have durably accepted an answer
+        // just before it died. Its observer could then never release the
+        // terminal ticket. Retire only the old checkpoint's attempts.
+        // Cleanup failure leaves the host's normal expiry in effect and
+        // must not invalidate an independently checked receipt.
+        if !through.is_empty() {
+            for peer in &self.peers {
+                let result = peer.channel.request(&Request::Reclaim {
+                    run: self.ledger.identity.run,
+                    boot: peer.boot,
+                    through: through.iter().map(|(&task, &last)| (task, last)).collect(),
+                });
+                if !matches!(result, Ok(Response::Reclaimed { released: 0 })) {
+                    self.trace.incomplete.store(true, Ordering::Relaxed);
+                }
+            }
         }
         Ok(())
     }

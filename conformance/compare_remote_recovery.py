@@ -216,7 +216,33 @@ def network(binary, root, artifact):
             lambda p: p["state"]["phase"] != "running",
         )
         assert done["state"] == {"phase": "complete", "value": 500000}
-        assert done["incomplete"] and 0 < done["last"] <= 4096
+        assert done["incomplete"] and 256 < done["last"] <= 4096
+        events = {"op": "events", "ticket": ticket, "after": 0}
+        default = request(root, endpoint, events, role="observer")["frames"]
+        assert len(default) == 16
+        for bad_limit in (0, 257):
+            rejected = request(
+                root, endpoint, events | {"limit": bad_limit}, role="observer"
+            )
+            assert rejected["reason"] == "invalid"
+        cursor = 0
+        while cursor < done["last"]:
+            page = request(
+                root,
+                endpoint,
+                events | {"after": cursor, "limit": 256},
+                role="observer",
+            )
+            batch = page["frames"]
+            assert page["last"] == done["last"] and page["incomplete"]
+            assert 0 < len(batch) <= 256
+            if not cursor:
+                assert batch[:16] == default and len(batch) > len(default)
+            assert [f["sequence"] for f in batch] == list(
+                range(cursor + 1, cursor + len(batch) + 1)
+            )
+            cursor += len(batch)
+        assert cursor == done["last"]
         snapshot = request(
             root, endpoint, {"op": "snapshot", "ticket": ticket}, role="observer"
         )
@@ -250,6 +276,121 @@ def network(binary, root, artifact):
             print(
                 "Killed evaluator retried on the second host process. One logical receipt accepted."
             )
+
+
+def reclaim(binary, root, artifact):
+    """An abandoned ticket may be released only by its controller and boot."""
+    with server(binary, root, artifact, 1) as (endpoint, worker):
+        hello = request(root, endpoint, {"op": "hello"})
+        original = assignment(hello, [500000])
+        cleanup = {
+            "op": "reclaim",
+            "boot": hello["boot"],
+            "run": original["job"]["id"]["run"],
+            "through": [[1, 1]],
+        }
+
+        def count(expected):
+            assert request(root, endpoint, cleanup) == {
+                "reply": "reclaimed",
+                "released": expected,
+            }
+
+        def finish(ticket, expected):
+            row = wait_for(
+                lambda: status(root, endpoint, ticket),
+                lambda x: x["state"]["phase"] != "running",
+            )
+            assert row["state"] == {"phase": "complete", "value": expected}
+
+        first = request(root, endpoint, original)["ticket"]
+        with freeze(worker, binary):
+            count(0)
+            assert status(root, endpoint, first)["state"]["phase"] == "running"
+        finish(first, 500000)
+        assert (
+            request(root, endpoint, cleanup, role="observer")["reason"]
+            == "unauthorized"
+        )
+        stale = list(hello["boot"])
+        stale[0] ^= 1
+        assert request(root, endpoint, cleanup | {"boot": stale})["reason"] == "stale"
+        for bad in ([], [[1, 0]], [[1, 5]], [[257, 1]], [[1, 1], [1, 2]]):
+            assert (
+                request(root, endpoint, cleanup | {"through": bad})["reason"]
+                == "invalid"
+            )
+
+        retry = json.loads(json.dumps(original))
+        retry["job"]["id"]["attempt"] = 2
+        later = request(root, endpoint, retry)["ticket"]
+        finish(later, 500000)
+        other = request(root, endpoint, assignment(hello, [11]))["ticket"]
+        finish(other, 11)
+        count(1)
+        count(0)
+        assert request(root, endpoint, original)["reason"] == "stale"
+        assert status(root, endpoint, first)["reason"] == "stale"
+        finish(later, 500000)
+        finish(other, 11)
+        for ticket in (later, other):
+            reply = request(root, endpoint, {"op": "release", "ticket": ticket})
+            assert reply["reply"] == "released"
+    print("Reclamation respected authority, boot, run, attempt and live work.")
+
+
+def repeated_restart(binary, root):
+    """Cross the 12-slot limit on a single supervisor without waiting for expiry."""
+    source = root / "restart-many.ebo"
+    size = 8
+    source.write_text(
+        "x0 = 1. " + " ".join(f"x{i} = x{i - 1} + 1." for i in range(1, size))
+    )
+    artifact = program(source, "plan", f"x{size - 1}")
+    with server(binary, root, artifact, 1) as (endpoint, _):
+        boot = request(root, endpoint, {"op": "hello"})["boot"]
+        cfg = configuration(root, artifact, [endpoint], retries=2)
+        for i in range(16):
+            cmd = command(binary, root, cfg, f"restart-{i}", [])
+            folder = cmd[4]
+            with invoke(cmd) as coordinator:
+                # At least one task is durably checked and the next has
+                # been admitted. Its observer can disappear before release.
+                wait_for(
+                    lambda: frames(folder / "events.ndjson"),
+                    lambda rows: sum("assigned" in row for row in rows) >= 2,
+                )
+                assert coordinator.poll() is None
+                coordinator.kill()
+                coordinator.communicate(timeout=10)
+            before = json.loads((folder / "checkpoint").read_bytes()[32:])
+            reused = len(before["accepted"])
+            assert 0 < reused < size
+            assert json.loads(check([binary, "resume", *cmd[2:]]).stdout) == size
+            rows = frames(folder / "events-01.ndjson")
+            receipts = [
+                row
+                for row in rows
+                if row["kind"] == "remote" and row["phase"] in ("accepted", "replayed")
+            ]
+            assert len(receipts) == len({r["key"]["task_id"] for r in receipts}) == size
+            assert sum(r["phase"] == "replayed" for r in receipts) == reused
+            assert not any(r.get("reason") == "capacity" for r in rows)
+            # No old terminal ticket should still be consuming a slot.
+            probe = {
+                "op": "reclaim",
+                "boot": boot,
+                "run": before["identity"]["run"],
+                "through": [[int(t), n] for t, n in before["issued"].items()],
+            }
+            assert request(root, endpoint, probe) == {
+                "reply": "reclaimed",
+                "released": 0,
+            }
+        assert request(root, endpoint, {"op": "hello"})["boot"] == boot
+    print(
+        "16 interrupted runs recovered on one supervisor with 128 unique task receipts."
+    )
 
 
 def restore(binary, root):
@@ -539,6 +680,8 @@ def compare(binary, root):
     reconnect(binary, root, artifact)
     interrupted_history(binary, root)
     restore(binary, root)
+    reclaim(binary, root, artifact)
+    repeated_restart(binary, root)
 
 
 if __name__ == "__main__":

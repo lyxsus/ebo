@@ -20,15 +20,15 @@ use transport::{Acceptor, Role};
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_SLOT_BYTES: usize = 4 << 20;
-const MAX_SLOT_FRAMES: usize = 4096;
+pub(super) const MAX_SLOT_FRAMES: usize = 4096;
 const MAX_HELD: usize = 12;
 const RETAIN: Duration = Duration::from_secs(60);
-const SNAPSHOT_TASKS: usize = 256;
-const SNAPSHOT_BYTES: usize = 1 << 20;
+pub(super) const SNAPSHOT_TASKS: usize = 256;
+pub(super) const SNAPSHOT_BYTES: usize = 1 << 20;
 
 #[derive(Default)]
 struct History {
-    frames: Vec<Frame>,
+    frames: Vec<(Frame, usize)>,
     bytes: usize,
     incomplete: bool,
     snapshot: BTreeMap<ebo_runtime::program::execution::stream::Key, (Frame, usize)>,
@@ -63,7 +63,7 @@ impl History {
             return;
         }
         self.bytes += bytes;
-        self.frames.push(frame);
+        self.frames.push((frame, bytes));
     }
 
     fn snapshot(&self, ticket: Ticket) -> Response {
@@ -81,13 +81,27 @@ impl History {
         }
     }
 
-    fn page(&self, ticket: Ticket, after: usize) -> Response {
+    fn page(&self, ticket: Ticket, after: usize, limit: usize) -> Response {
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return reject(Reason::Invalid);
+        }
         let Some(remaining) = self.frames.get(after..) else {
             return reject(Reason::Invalid);
         };
+        // Each original NDJSON line includes a newline in place of
+        // the array separator. Leave room for the ticket and envelope.
+        let mut available = MAX_MESSAGE / 2;
+        let frames = remaining
+            .iter()
+            .take(limit)
+            .map_while(|(frame, bytes)| {
+                available = available.checked_sub(*bytes)?;
+                Some(frame.clone())
+            })
+            .collect();
         Response::Page {
             ticket,
-            frames: remaining.iter().take(PAGE).cloned().collect(),
+            frames,
             last: self.frames.len(),
             incomplete: self.incomplete,
         }
@@ -253,6 +267,26 @@ struct Jobs {
 }
 
 impl Jobs {
+    /// A controller can disappear after saving its receipt and before the
+    /// observer sends Release. Only discard terminal slots covered by the
+    /// old checkpoint. A tombstone keeps delayed submits from running again.
+    fn reclaim(&mut self, run: [u8; 16], through: &Issued) -> usize {
+        let before = self.held.len();
+        self.held.retain(|id, slot| {
+            if id.run == run
+                && through
+                    .get(&id.task)
+                    .is_some_and(|&last| id.attempt <= last)
+                && slot.state.lock().unwrap().terminal()
+            {
+                self.retired.insert(*id);
+                return false;
+            }
+            true
+        });
+        before - self.held.len()
+    }
+
     fn expire(&mut self) {
         // Reclaim abandoned receipts on the next request. Tombstones live
         // until boot rotation, so an expired id can never run twice.
@@ -384,6 +418,21 @@ impl Host {
                 entry: self.artifact.entry,
             },
             Request::Submit { job } => self.submit(*job),
+            Request::Reclaim { run, boot, through } => {
+                if boot != self.boot {
+                    return reject(Reason::Stale);
+                }
+                let size = through.len();
+                if !(1..=256).contains(&size) {
+                    return reject(Reason::Invalid);
+                }
+                let through: Issued = through.into_iter().collect();
+                if size != through.len() || !valid_issued(&through) {
+                    return reject(Reason::Invalid);
+                }
+                let released = self.jobs.lock().unwrap().reclaim(run, &through);
+                Response::Reclaimed { released }
+            }
             Request::Cancel { id, boot } => {
                 if boot != self.boot || id.check().is_err() {
                     return reject(Reason::Stale);
@@ -431,8 +480,12 @@ impl Host {
                 if matches!(request, Request::Snapshot { .. }) {
                     return slot.history.lock().unwrap().snapshot(ticket);
                 }
-                if let Request::Events { after, .. } = request {
-                    return slot.history.lock().unwrap().page(ticket, after);
+                if let Request::Events { after, limit, .. } = request {
+                    return slot
+                        .history
+                        .lock()
+                        .unwrap()
+                        .page(ticket, after, limit.unwrap_or(PAGE));
                 }
                 let state = slot.state.lock().unwrap().clone();
                 let log = slot.history.lock().unwrap();
@@ -491,4 +544,258 @@ pub fn serve(config: Server) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reclaim_wire_round_trip_preserves_numeric_attempt_limits() {
+        let run = [1; 16];
+        let boot = [2; 16];
+        let through = vec![(1, 1), (2, 4), (256, 3)];
+        let mut data = Vec::new();
+        send(
+            &mut data,
+            &Request::Reclaim {
+                run,
+                boot,
+                through: through.clone(),
+            },
+        )
+        .unwrap();
+        let Request::Reclaim {
+            run: got,
+            boot: epoch,
+            through: limits,
+        } = receive(data.as_slice()).unwrap()
+        else {
+            panic!("wrong request")
+        };
+        assert_eq!((got, epoch, limits), (run, boot, through));
+    }
+
+    #[test]
+    fn reclamation_is_terminal_scoped_and_safe_to_repeat_after_retry() {
+        let run = [4; 16];
+        let mut jobs = Jobs::default();
+        let mut hold = |run, task, attempt, state| {
+            let id = Id { run, task, attempt };
+            let ticket = Ticket {
+                id,
+                worker: Producer::worker(1, 7),
+                boot: [1; 16],
+            };
+            let slot = Slot {
+                ticket,
+                fingerprint: [7; 32],
+                state: Mutex::new(state),
+                history: Mutex::default(),
+                created: Instant::now(),
+                launch_ns: Mutex::new(None),
+                completed: Mutex::new(None),
+            };
+            jobs.held.insert(id, Arc::new(slot));
+            id
+        };
+        let complete = State::Complete { value: Json::Null };
+        let failed = State::Failed {
+            reason: Reason::Cancelled,
+        };
+        let first = hold(run, 1, 1, complete.clone());
+        let stopped = hold(run, 2, 1, failed);
+        let next = hold(run, 1, 2, complete.clone());
+        let live = hold(run, 3, 1, State::Running);
+        let stopping = hold(run, 4, 1, State::Stopping);
+        let other = hold([5; 16], 1, 1, complete.clone());
+        let unlisted = hold(run, 5, 1, complete);
+        let issued = Issued::from([(1, 1), (2, 1), (3, 1), (4, 1)]);
+        assert!(valid_issued(&issued));
+        for bad in [(0, 1), (257, 1), (1, 0), (1, MAX_ATTEMPTS + 1)] {
+            assert!(!valid_issued(&Issued::from([bad])));
+        }
+        assert_eq!(jobs.reclaim(run, &issued), 2);
+        assert_eq!(jobs.reclaim(run, &issued), 0);
+        assert_eq!(jobs.retired, BTreeSet::from([first, stopped]));
+        assert_eq!(jobs.held.len(), 5);
+        for id in [next, live, stopping, other, unlisted] {
+            assert!(jobs.held.contains_key(&id));
+        }
+    }
+
+    #[test]
+    fn event_pages_bound_rows_and_bytes_and_resume_exactly() {
+        let identity = RunIdentity {
+            run: [1; 16],
+            program: [2; 32],
+            input: [3; 32],
+            runtime: [4; 32],
+        };
+        let id = Id {
+            run: identity.run,
+            task: 1,
+            attempt: 1,
+        };
+        let worker = Producer::worker(1, 1);
+        let ticket = Ticket {
+            id,
+            worker,
+            boot: [7; 16],
+        };
+        let key = ticket.id.key().child(worker, 0);
+        let make = |seq| {
+            let mut frame = Frame::new(
+                identity,
+                worker,
+                seq,
+                key,
+                Kind::Evaluation,
+                Phase::Started,
+                0,
+            );
+            frame.parent = Some(ticket.id.key());
+            frame
+        };
+        let history = |count, bytes| {
+            let mut log = History::default();
+            for n in 1..=count {
+                log.append(make(n), bytes);
+            }
+            log
+        };
+        let page = |log: &History, after, limit| {
+            let response = log.page(ticket, after, limit);
+            let mut bytes = Vec::new();
+            send(&mut bytes, &response).unwrap();
+            let Response::Page {
+                frames,
+                last,
+                incomplete,
+                ..
+            } = response
+            else {
+                panic!("page refused")
+            };
+            assert!(!incomplete);
+            assert_eq!(last, log.frames.len());
+            for (i, f) in frames.iter().enumerate() {
+                assert_eq!(*f, make(after + i + 1));
+            }
+            frames.len()
+        };
+        let log = history(MAX_PAGE + 1, make(1).line().unwrap().len());
+        assert_eq!(page(&log, 0, MAX_PAGE), MAX_PAGE);
+        assert_eq!(page(&log, MAX_PAGE, MAX_PAGE), 1);
+        assert_eq!(page(&log, MAX_PAGE + 1, MAX_PAGE), 0);
+        assert_eq!(page(&log, 1, PAGE), PAGE);
+        for (after, limit) in [(0, 0), (0, MAX_PAGE + 1), (MAX_PAGE + 2, PAGE)] {
+            assert!(!matches!(
+                log.page(ticket, after, limit),
+                Response::Page { .. }
+            ));
+        }
+        let large = history(32, MAX_FRAME);
+        let cursor = page(&large, 0, MAX_PAGE);
+        assert_eq!(cursor, MAX_MESSAGE / 2 / MAX_FRAME);
+        assert_eq!(page(&large, cursor, MAX_PAGE), 32 - cursor);
+    }
+}
+
+#[cfg(test)]
+mod saturated_pipe {
+    use super::super::child::Cursor;
+    use super::*;
+
+    #[test]
+    fn skipping_unretainable_rows_preserves_prefix_snapshot_and_last_cursor() {
+        let id = RunIdentity {
+            run: [1; 16],
+            program: [2; 32],
+            input: [3; 32],
+            runtime: [4; 32],
+        };
+        let worker = Producer::worker(2, 1);
+        let ticket = Ticket {
+            worker,
+            boot: [1; 16],
+            id: Id {
+                run: id.run,
+                task: 1,
+                attempt: 1,
+            },
+        };
+        let key = ticket.id.key();
+        let mut all = History::default();
+        let mut pruned = History::default();
+        let mut cursor = Cursor::default();
+        let mut skipped = 0;
+        let mut record = |local, phase| {
+            let mut frame = Frame::new(
+                id,
+                worker,
+                all.through + 1,
+                key.child(worker, local),
+                Kind::Call,
+                phase,
+                0,
+            );
+            frame.parent = Some(key);
+            let line = frame.line().unwrap();
+            all.append(frame.clone(), line.len());
+            if let Some(bytes) = cursor.encode(frame).unwrap() {
+                assert_eq!(line, bytes);
+                pruned.append(Frame::parse(&bytes).unwrap(), bytes.len());
+            } else {
+                skipped += 1;
+            }
+        };
+        for local in 0..MAX_TASKS {
+            record(local, Phase::Discovered);
+            record(local, Phase::Started);
+        }
+        for local in (0..MAX_TASKS).rev() {
+            record(local, Phase::Completed);
+        }
+        assert!(skipped > 6000);
+        assert!(all.incomplete && pruned.incomplete);
+        assert_eq!(all.through, pruned.through);
+        assert_eq!(all.frames, pruned.frames);
+        assert_eq!(
+            serde_json::to_value(all.snapshot(ticket)).unwrap(),
+            serde_json::to_value(pruned.snapshot(ticket)).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_large_early_record_disables_pipe_filtering() {
+        let id = RunIdentity {
+            run: [1; 16],
+            program: [2; 32],
+            input: [3; 32],
+            runtime: [4; 32],
+        };
+        let worker = Producer::worker(2, 1);
+        let key = Key::task(1, 1);
+        let mut cursor = Cursor::default();
+        let mut frame = Frame::new(
+            id,
+            worker,
+            1,
+            key.child(worker, 0),
+            Kind::Call,
+            Phase::Started,
+            0,
+        );
+        frame.parent = Some(key);
+        frame.dependencies = (1..128).map(|local| key.child(worker, local)).collect();
+        assert!(
+            cursor.encode(frame.clone()).unwrap().unwrap().len() > SNAPSHOT_BYTES / SNAPSHOT_TASKS
+        );
+        frame.dependencies.clear();
+        for n in 1..=MAX_SLOT_FRAMES + 2 {
+            frame.key = key.child(worker, 1 + n % (MAX_TASKS - 1));
+            assert!(cursor.encode(frame.clone()).unwrap().is_some());
+        }
+    }
 }

@@ -153,7 +153,11 @@ An observer uses a configuration with `tls` and one `worker` endpoint and a
 ticket returned by the controller's authenticated submit operation. It can
 use `ebo-remote events observer.json ticket.json 0` to read up to 16 frames
 after a cursor and `ebo-remote snapshot observer.json ticket.json` to get
-recent span states. The CLI collector manages its own tickets and releases
+recent span states. The optional wire field `limit` in an events request
+accepts 1 through 256 frames. Each page carries at most 1 MiB of frame
+data. Advance by the number of frames received, since `last` describes
+the entire retained prefix. The built-in collector requests the larger pages
+to reduce TLS handshakes. It manages its own tickets and releases
 receipts when drained. Prefer a redacted copy of its NDJSON stream for durable
 subscribers. Never distribute a run directory or controller credentials.
 
@@ -164,6 +168,17 @@ subscribers. Never distribute a run directory or controller credentials.
 | Budget | 1 to 300,000 ms and 8 MiB to 1 GiB of evaluator allowance. Cooperative checks cannot interrupt every native instruction. Only explicit host policy permits terminating the isolated process after a 250 ms grace period. |
 | Placement | One to eight peers. At most four attempts per binding. Closed plans are at most 256 definitions and 64 levels deep. |
 | Trace | Per worker attempt, up to 4,096 frames or 4 MiB of prefix, plus up to 256 recent span states within 1 MiB. Per collector file, at most 32,768 records or 32 MiB. Queue overflow and missing terminals mean incomplete coverage. Snapshots never advance a missing contiguous cursor. |
+
+The collector uses a 512-frame FIFO. With 256 worker frames pending it
+starts dropping intermediate worker progress updates. At 448 it refuses
+additional worker frames, leaving room for coordinator traffic. Missing
+worker history is reported even when the checked answer succeeds.
+
+Once the supervisor has seen overflow and all snapshot keys are known,
+the child can skip encoding rows that cannot affect either retained set.
+It preserves original sequence numbers, updates for retained spans, root
+outcomes and final transfer markers. An unusually large early row disables
+this shortcut because the byte bound could change which keys fit.
 
 The default mode `off` skips journals and event files. `lifecycle` omits
 intermediate map updates. `progress` includes counters for instrumented work.
@@ -258,6 +273,20 @@ Retries are restricted to the approved deterministic functions. Previously
 verified values are checked again locally. They have `replayed` receipts
 and cause no new dispatch or new accepted count. A cancelled run cannot
 resume. A fresh invocation requires a new directory.
+
+An interrupted controller can leave a worker holding results after its
+observer disappears. During resume, the controller freezes the checkpoint's
+last issued attempt number for each task. After asking pending attempts to
+stop, it sends a controller-only `reclaim` request to each authenticated
+worker. The request names the current worker boot, the run and those attempt
+limits. A worker frees only matching terminal slots, keeping its duplicate
+protection until boot rotation. Active work, later attempts and other runs
+are untouched. Repeat requests are safe. Receipt ownership is still decided
+by the private checkpoint and independent verification.
+
+Reclaiming an orphan or failing to confirm cleanup marks the stream
+incomplete. Normal expiry remains available if the controller never
+reconnects. A restart preserves the four-attempt limit across intervals.
 
 The original event stream and the next 15 intervals have separate files and
 coordinator epochs. To inspect a combined history, join the complete lines in

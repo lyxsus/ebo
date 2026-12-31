@@ -66,7 +66,7 @@ pub fn run() -> Result<()> {
             let ticket=config::load(Path::new(ticket))?;
             let after=cursor.parse().map_err(|_|"invalid cursor")?;
             let channel=transport::Connection::new(config.tls.client()?,&config.worker)?;
-            let response=channel.request(&Request::Events{ticket,after})?;
+            let response=channel.request(&Request::Events{ticket,after,limit:None})?;
             if !matches!(&response,Response::Page{ticket:echo,..} if *echo==ticket) {
                 return Err("events unavailable".into());
             }

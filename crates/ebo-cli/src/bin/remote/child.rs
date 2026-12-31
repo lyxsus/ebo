@@ -25,13 +25,69 @@ pub struct Input {
     pub worker: Producer,
 }
 
-use std::sync::Mutex;
+use super::worker::{MAX_SLOT_FRAMES, SNAPSHOT_BYTES, SNAPSHOT_TASKS};
+use std::{collections::BTreeSet, sync::Mutex};
+
+// An evaluator may produce three or more rows per admitted task. After
+// the supervisor has explicitly seen overflow and filled its *permanent*
+// snapshot slots, writing a new span cannot change either retained set.
+// Track their keys only if the byte limit could not have affected admission.
+pub(super) struct Cursor {
+    sequence: usize,
+    keys: Option<BTreeSet<Key>>,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self {
+            sequence: 0,
+            keys: Some(BTreeSet::new()),
+        }
+    }
+}
+
+impl Cursor {
+    pub(super) fn encode(
+        &mut self,
+        mut frame: Frame,
+    ) -> std::result::Result<Option<Vec<u8>>, &'static str> {
+        self.sequence += 1;
+        frame.sequence = self.sequence;
+        if self.sequence > MAX_SLOT_FRAMES + 1
+            && let Some(keys) = &self.keys
+            && keys.len() == SNAPSHOT_TASKS
+            && frame
+                .key
+                .span
+                .is_some_and(|(_, local)| (1..MAX_TASKS).contains(&local))
+            && !keys.contains(&frame.key)
+        {
+            // Preserve the original sequence on the next retained update.
+            // Always forward the root and the final transfer markers.
+            return Ok(None);
+        }
+        let line = frame.line()?;
+        if let Some(keys) = &mut self.keys
+            && keys.len() < SNAPSHOT_TASKS
+        {
+            if line.len() <= SNAPSHOT_BYTES / SNAPSHOT_TASKS {
+                keys.insert(frame.key);
+            } else {
+                // A large row might displace a key before the snapshot
+                // fills. Fall back to forwarding everything.
+                self.keys = None;
+            }
+        }
+        Ok(Some(line))
+    }
+}
+
 use std::time::Instant;
 
 struct Timeline<'a> {
     input: &'a Input,
     start: Instant,
-    sequence: Mutex<usize>,
+    cursor: Mutex<Cursor>,
 }
 
 impl Timeline<'_> {
@@ -43,13 +99,13 @@ impl Timeline<'_> {
             .unwrap_or(u64::MAX)
     }
 
-    fn push(&self, mut frame: Frame) -> bool {
-        let mut sequence = self.sequence.lock().unwrap();
-        *sequence += 1;
-        frame.sequence = *sequence;
-        frame
-            .line()
-            .is_ok_and(|line| io::stderr().lock().write_all(&line).is_ok())
+    fn push(&self, frame: Frame) -> bool {
+        let mut cursor = self.cursor.lock().unwrap();
+        match cursor.encode(frame) {
+            Ok(Some(line)) => io::stderr().lock().write_all(&line).is_ok(),
+            Ok(None) => true,
+            Err(_) => false,
+        }
     }
 
     fn mark(&self, slot: usize, kind: Kind, phase: Phase, elapsed: u64) {
@@ -202,7 +258,7 @@ pub fn run() -> Result<()> {
     let clock = (input.assignment.mode != Mode::Off).then(|| Timeline {
         input: &input,
         start,
-        sequence: Mutex::new(0),
+        cursor: Mutex::default(),
     });
     let result = if let Some(clock) = clock.as_ref() {
         let offset = clock.now();
