@@ -104,18 +104,17 @@ impl Controller {
     }
 
     fn outcome(&self, id: Id, phase: Phase, reason: Option<Reason>) {
+        self.trace
+            .record_reason(id.key(), Some(self.parent(id)), Kind::Remote, phase, reason);
+    }
+
+    fn parent(&self, id: Id) -> Key {
         let parent = if self.entry == Entry::Plan {
             id.task
         } else {
             0
         };
-        self.trace.record_reason(
-            id.key(),
-            Some(Key::task(parent, 1)),
-            Kind::Remote,
-            phase,
-            reason,
-        );
+        Key::task(parent, 1)
     }
 
     fn issue(&self, peer: &Peer, id: Id, inputs: &[Json]) -> std::result::Result<Ticket, Reason> {
@@ -220,7 +219,7 @@ impl Controller {
             );
         }
         let ticket = receipt?;
-        self.event(id, Phase::Waiting);
+        self.trace.admitted(ticket, self.parent(id));
         let done = Arc::new(AtomicBool::new(false));
         let mut subscribed = false;
         if self.trace.mode != Mode::Off {
@@ -263,6 +262,9 @@ impl Controller {
         // Revoke any outstanding attempt before retry. An old worker boot
         // cannot attest that the earlier process was stopped.
         for route in self.ledger.pending()? {
+            // Recovery can revalidate checked values, but it cannot
+            // reconstruct the old process's uncollected observation suffix.
+            self.trace.incomplete.store(true, Ordering::Relaxed);
             if self.stop(route) == cancellation::Stop::Stopped {
                 self.ledger.retire(route.id)?;
             }

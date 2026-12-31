@@ -91,6 +91,29 @@ impl Trace {
         self.coordinator(frame)
     }
 
+    pub fn admitted(&self, ticket: Ticket, parent: Key) {
+        if self.output.is_none() {
+            return;
+        }
+        let mut frame = Frame::new(
+            self.identity,
+            Producer::COORDINATOR,
+            1,
+            ticket.id.key(),
+            Kind::Remote,
+            Phase::Waiting,
+            self.now(),
+        );
+        frame.parent = Some(parent);
+        frame.assigned = Some(ticket.worker);
+        if ticket.id.attempt > 1 {
+            frame
+                .retry_of
+                .push(Key::task(frame.key.task_id, ticket.id.attempt - 1));
+        }
+        self.coordinator(frame)
+    }
+
     pub fn interval(
         &self,
         key: Key,

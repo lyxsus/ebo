@@ -13,7 +13,8 @@ for arbitrary untrusted programs.
 With Rust, Python 3.11+ and OpenSSL 3 installed, run from the repository root.
 
 ```sh
-cargo build --locked --release -p ebo-cli --bin ebo-remote
+cargo build --locked --release -p ebo-cli --bin ebo --bin ebo-remote
+python3 -m conformance.compare_remote_cli target/release/ebo
 python3 -m conformance.compare_remote target/release/ebo-remote
 ```
 
@@ -22,6 +23,29 @@ verifies independent answers over mutually authenticated TLS on loopback. The
 test uses `walk(12)` returning 42 and a strict diamond returning 1808. Its
 temporary key material must never be deployed. It does not qualify a network
 between separate machines.
+
+## Use the Ebo CLI
+
+Install both executables together in a trusted directory. All public
+`ebo-remote` commands are available as `ebo app remote` followed by the same
+command and arguments. The launcher resolves the sibling executable beside
+`ebo`. This keeps program verification, process supervision and the runtime pin
+identical when using either entry point. Supply limits through the two grants.
+Global Ebo evaluation flags do not apply to this command.
+
+```sh
+ebo app remote --help
+ebo app remote serve worker.json
+# In a second shell
+ebo app remote run client.json args.json run-01
+ebo app remote replay run-01/events.ndjson
+```
+
+A waiting frame carries an `assigned` worker ID and epoch from the supervisor's
+admission ticket. This lets the inspector distinguish an assigned worker from
+a child that has actually started reporting. A recovered outstanding attempt
+marks the stream incomplete even if the new worker later returns a verified
+answer. The previous process may have emitted events that never reached disk.
 
 ## Deploy a single approved entry
 

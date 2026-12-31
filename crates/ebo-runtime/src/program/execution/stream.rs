@@ -157,6 +157,10 @@ pub struct Frame {
     pub version: Version,
     pub identity: RunIdentity,
     pub producer: Producer,
+    /// The coordinator can identify an admitted worker before its first
+    /// event reaches the collector. Admission is not proof of execution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assigned: Option<Producer>,
     pub sequence: usize,
     pub key: Key,
     pub parent: Option<Key>,
@@ -200,6 +204,7 @@ impl Frame {
             version: Version::V1,
             identity,
             producer,
+            assigned: None,
             sequence,
             key,
             kind,
@@ -260,10 +265,29 @@ impl Frame {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
+        if (self.phase == Phase::Accepted
+            && !matches!(
+                self.kind,
+                Kind::Remote | Kind::ShardRequest | Kind::Edit | Kind::Acknowledgement
+            ))
+            || (self.phase == Phase::Replayed
+                && !matches!(self.kind, Kind::Remote | Kind::ShardRequest))
+        {
+            return Err("invalid receipt kind");
+        }
         if self.reason.is_some()
             && !matches!(self.phase, Phase::Lost | Phase::Failed | Phase::Cancelled)
         {
             return Err("unexpected failure reason");
+        }
+        if let Some(worker) = self.assigned
+            && (self.producer.worker_id.is_some()
+                || self.kind != Kind::Remote
+                || self.phase != Phase::Waiting
+                || worker.worker_id.is_none()
+                || worker.worker_epoch == 0)
+        {
+            return Err("invalid remote assignment");
         }
         if self.launch_ns.is_some()
             && (self.kind != Kind::Receipt || self.producer.worker_id.is_some())
@@ -322,7 +346,7 @@ impl Frame {
             (None, None) => {}
             (Some(_), Some((owner, _))) if owner == self.producer && owner.worker_epoch != 0 => {
                 if self.parent.is_none()
-                    || self.phase == Phase::Accepted
+                    || matches!(self.phase, Phase::Accepted | Phase::Replayed)
                     || matches!(self.detail.as_deref(), Some(Detail::Shard { .. }))
                     || !self.retry_of.is_empty()
                     || self
@@ -411,6 +435,9 @@ pub struct Replay {
     records: BTreeMap<(Producer, usize), Frame>,
     cursors: BTreeMap<Producer, usize>,
     latest: BTreeMap<Key, (Producer, usize)>,
+    // Re-delivery and later coordinator epochs may restate one verified
+    // receipt. Two different winning attempts are never the same outcome.
+    winners: BTreeMap<usize, Key>,
     bytes: usize,
 }
 
@@ -421,6 +448,7 @@ impl Replay {
             records: BTreeMap::new(),
             cursors: BTreeMap::new(),
             latest: BTreeMap::new(),
+            winners: BTreeMap::new(),
             bytes: 0,
         }
     }
@@ -470,6 +498,12 @@ impl Replay {
             || (!self.cursors.contains_key(&frame.producer) && self.cursors.len() >= MAX_PRODUCERS)
         {
             return Err("observation retention limit reached");
+        }
+        if frame.kind == Kind::Remote && matches!(frame.phase, Phase::Accepted | Phase::Replayed) {
+            let winner = self.winners.entry(frame.key.task_id).or_insert(frame.key);
+            if *winner != frame.key {
+                return Err("conflicting accepted attempts");
+            }
         }
         self.bytes += size;
         let latest = self.latest.entry(frame.key).or_insert(id);

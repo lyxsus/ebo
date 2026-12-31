@@ -25,6 +25,7 @@ SUBGROUPS = [
     ["app session", "Run a program that waits for replies"],
     ["app ui", "Inspect cards and replay interactions"],
     ["app cluster", "Run a query plan across local workers"],
+    ["app remote", "Run and observe checked work on authorized workers"],
     ["model tensor", "Export and inspect tensor files"],
     ["model neural", "Score frames and review proposals"],
     ["learn skill", "Package and verify a skill"],
@@ -520,6 +521,66 @@ COMMANDS = [
         path: "app cluster worker",
         usage: "",
         about: "Serve one worker. Runs start these themselves",
+        options: []
+    ),
+    (
+        path: "app remote serve",
+        usage: "WORKER_JSON",
+        about: "Serve a pinned remote entry on a trusted worker",
+        options: []
+    ),
+    (
+        path: "app remote run",
+        usage: "CLIENT_JSON ARGS_JSON NEW_DIR",
+        about: "Run a checked function or plan on authorized workers",
+        options: []
+    ),
+    (
+        path: "app remote resume",
+        usage: "CLIENT_JSON ARGS_JSON DIR",
+        about: "Recheck a checkpoint and finish eligible remote work",
+        options: []
+    ),
+    (
+        path: "app remote cancel",
+        usage: "CLIENT_JSON DIR [CONSUMER]",
+        about: "Revoke a consumer and check termination",
+        options: []
+    ),
+    (
+        path: "app remote retain",
+        usage: "CLIENT_JSON DIR",
+        about: "Add an authorized consumer to a running job",
+        options: []
+    ),
+    (
+        path: "app remote result",
+        usage: "CLIENT_JSON DIR CONSUMER",
+        about: "Retrieve a verified result for an active consumer",
+        options: []
+    ),
+    (
+        path: "app remote events",
+        usage: "OBSERVER_JSON TICKET_JSON CURSOR",
+        about: "Read a bounded page of live worker events",
+        options: []
+    ),
+    (
+        path: "app remote snapshot",
+        usage: "OBSERVER_JSON TICKET_JSON",
+        about: "Read the latest retained worker spans",
+        options: []
+    ),
+    (
+        path: "app remote replay",
+        usage: "TRACE_NDJSON",
+        about: "Inspect a recorded execution offline",
+        options: []
+    ),
+    (
+        path: "app remote canonical",
+        usage: "TRACE_NDJSON",
+        about: "Validate and order recorded events offline",
         options: []
     ),
     (

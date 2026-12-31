@@ -63,7 +63,10 @@ def evaluator(worker, binary):
             # and command metadata after checking group and direct parent.
             if os.getpgid(pid) != worker.pid or os.getsid(pid) != worker.pid:
                 continue
-            if int((item / "stat").read_text().rsplit(")", 1)[1].split()[1]) != worker.pid:
+            if (
+                int((item / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                != worker.pid
+            ):
                 continue
             if (item / "exe").resolve() != binary:
                 continue
@@ -91,7 +94,9 @@ def freeze(worker, binary):
 
 @contextlib.contextmanager
 def invoke(cmd):
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
         try:
             yield process
         finally:
@@ -127,23 +132,33 @@ def cancellation(binary, root, artifact):
         assert not any(event["phase"] == "accepted" for event in log)
         phases = [e["phase"] for e in log if e["kind"] == "cancellation"]
         assert phases == ["cancel_requested", "acknowledged", "stopped"], phases
-        print("Persisted cancellation, delayed termination and late resume refusal passed.")
+        print(
+            "Persisted cancellation, delayed termination and late resume refusal passed."
+        )
 
         cmd = command(binary, root, config, "shared", [20000])
         with invoke(cmd) as process:
             with freeze(worker, binary):
-                lease = json.loads(check([binary, "retain", cmd[2], cmd[4]]).stdout)["consumer"]
+                lease = json.loads(check([binary, "retain", cmd[2], cmd[4]]).stdout)[
+                    "consumer"
+                ]
                 assert (
-                    json.loads(check([binary, "cancel", cmd[2], cmd[4]]).stdout)["status"]
+                    json.loads(check([binary, "cancel", cmd[2], cmd[4]]).stdout)[
+                        "status"
+                    ]
                     == "retained"
                 )
                 assert evaluator(worker, binary) is not None
             stdout, stderr = process.communicate(timeout=25)
             assert not stdout and process.returncode and b"consumer cancelled" in stderr
         assert_refused(binary, "result", cmd[2], cmd[4], "owner")
-        assert json.loads(check([binary, "result", cmd[2], cmd[4], lease]).stdout) == 20000
         assert (
-            json.loads(check([binary, "cancel", cmd[2], cmd[4], lease]).stdout)["status"]
+            json.loads(check([binary, "result", cmd[2], cmd[4], lease]).stdout) == 20000
+        )
+        assert (
+            json.loads(check([binary, "cancel", cmd[2], cmd[4], lease]).stdout)[
+                "status"
+            ]
             == "completed"
         )
         print(
@@ -156,7 +171,10 @@ def cancellation(binary, root, artifact):
         with invoke(cmd) as process:
             with freeze(worker, binary):
                 result = json.loads(check([binary, "cancel", cmd[2], cmd[4]]).stdout)
-                assert result["status"] == "unconfirmed" and evaluator(worker, binary) is not None
+                assert (
+                    result["status"] == "unconfirmed"
+                    and evaluator(worker, binary) is not None
+                )
             process.communicate(timeout=20)
             assert process.returncode
             final = wait_for(
@@ -164,7 +182,9 @@ def cancellation(binary, root, artifact):
                 lambda r: r["status"] == "stopped",
             )
             assert final["unconfirmed"] == 0
-        print("An uninterruptible child remained unconfirmed until the host observed termination.")
+        print(
+            "An uninterruptible child remained unconfirmed until the host observed termination."
+        )
 
 
 def network(binary, root, artifact):
@@ -174,7 +194,10 @@ def network(binary, root, artifact):
         ticket = request(root, endpoint, message)["ticket"]
         first = wait_for(
             lambda: request(
-                root, endpoint, {"op": "events", "ticket": ticket, "after": 0}, role="observer"
+                root,
+                endpoint,
+                {"op": "events", "ticket": ticket, "after": 0},
+                role="observer",
             ),
             lambda p: p.get("frames"),
         )
@@ -182,19 +205,28 @@ def network(binary, root, artifact):
         assert any(e["phase"] == "started" for e in first["frames"])
         # Resume from a prefix after dropping the subscriber socket.
         again = request(
-            root, endpoint, {"op": "events", "ticket": ticket, "after": 0}, role="observer"
+            root,
+            endpoint,
+            {"op": "events", "ticket": ticket, "after": 0},
+            role="observer",
         )
         assert first["frames"] == again["frames"][: len(first["frames"])]
         done = wait_for(
-            lambda: status(root, endpoint, ticket), lambda p: p["state"]["phase"] != "running"
+            lambda: status(root, endpoint, ticket),
+            lambda p: p["state"]["phase"] != "running",
         )
         assert done["state"] == {"phase": "complete", "value": 500000}
         assert done["incomplete"] and 0 < done["last"] <= 4096
-        snapshot = request(root, endpoint, {"op": "snapshot", "ticket": ticket}, role="observer")
+        snapshot = request(
+            root, endpoint, {"op": "snapshot", "ticket": ticket}, role="observer"
+        )
         assert snapshot["incomplete"] and len(snapshot["frames"]) <= 256
         assert snapshot["through"] >= done["last"]
         assert any(e["phase"] == "completed" for e in snapshot["frames"])
-        assert request(root, endpoint, {"op": "release", "ticket": ticket})["reply"] == "released"
+        assert (
+            request(root, endpoint, {"op": "release", "ticket": ticket})["reply"]
+            == "released"
+        )
         print(
             "Live before reply, reconnect, bounded retention and explicit incomplete coverage passed."
         )
@@ -279,29 +311,45 @@ def restore(binary, root):
         resumed = frames(folder / "events-01.ndjson")
         assert all(r["identity"] == state["identity"] for r in resumed)
         assert {
-            r["producer"]["worker_epoch"] for r in resumed if r["producer"]["worker_id"] is None
+            r["producer"]["worker_epoch"]
+            for r in resumed
+            if r["producer"]["worker_id"] is None
         } == {1}
         accepted = [r for r in resumed if r["phase"] == "accepted"]
-        replayed = [r for r in resumed if r["phase"] == "replayed" and r["kind"] == "remote"]
-        assert len(replayed) == len(state["accepted"]), (len(replayed), len(state["accepted"]))
+        replayed = [
+            r for r in resumed if r["phase"] == "replayed" and r["kind"] == "remote"
+        ]
+        if state["pending"]:
+            assert any(e["kind"] == "coverage" for e in resumed)
+        assert len(replayed) == len(state["accepted"]), (
+            len(replayed),
+            len(state["accepted"]),
+        )
         assert len(accepted) + len(replayed) == count
         assert len({r["key"]["task_id"] for r in accepted + replayed}) == count
         assert json.loads(check([binary, "resume", *cmd[2:]]).stdout) == count
         final = frames(folder / "events-02.ndjson")
         assert not any(
-            r["producer"]["worker_id"] is not None or r["phase"] == "accepted" for r in final
+            r["producer"]["worker_id"] is not None or r["phase"] == "accepted"
+            for r in final
         )
-        assert sum(r["phase"] == "replayed" and r["kind"] == "remote" for r in final) == count
+        assert (
+            sum(r["phase"] == "replayed" and r["kind"] == "remote" for r in final)
+            == count
+        )
         assert_refused(binary, "result", cmd[2], folder, "unauthorized")
         assert_refused(binary, "cancel", cmd[2], folder, "unauthorized")
         # Reverse interval arrival and duplicate the final segment. Replay
         # has to prefer the coordinator epoch over the old higher sequence.
         chunks = [
-            folder / name for name in ("events.ndjson", "events-01.ndjson", "events-02.ndjson")
+            folder / name
+            for name in ("events.ndjson", "events-01.ndjson", "events-02.ndjson")
         ]
         pieces = [
             b"".join(
-                row for row in part.read_bytes().splitlines(keepends=True) if row.endswith(b"\n")
+                row
+                for row in part.read_bytes().splitlines(keepends=True)
+                if row.endswith(b"\n")
             )
             for part in chunks
         ]
@@ -323,7 +371,10 @@ def restore(binary, root):
             )
             == count
         )
-        assert json.loads(check([binary, "result", cmd[2], folder, "owner"]).stdout) == count
+        assert (
+            json.loads(check([binary, "result", cmd[2], folder, "owner"]).stdout)
+            == count
+        )
         print(
             f"Recovered {len(replayed)} verified receipts, issued {len(accepted)} missing tasks. Second resume dispatched zero."
         )
@@ -346,13 +397,17 @@ def partition(binary, root, artifact):
             out, _ = process.communicate(timeout=20)
             assert process.returncode != 0 and not out
         assert_refused(binary, "resume", *cmd[2:])
-        assert not any(r["phase"] == "accepted" for r in frames(cmd[4] / "events.ndjson"))
+        assert not any(
+            r["phase"] == "accepted" for r in frames(cmd[4] / "events.ndjson")
+        )
     with server(binary, root, artifact, 1) as (new, _):
         # A fresh boot cannot assert that an old process stopped.
         newcfg = document(root / "new.config", configuration(root, artifact, [new]))
         result = json.loads(check([binary, "cancel", newcfg, cmd[4]]).stdout)
         assert result["status"] == "unconfirmed"
-    print("Lost supervisor and stale boot left termination unconfirmed with no accepted receipt.")
+    print(
+        "Lost supervisor and stale boot left termination unconfirmed with no accepted receipt."
+    )
 
 
 @contextlib.contextmanager
@@ -435,7 +490,9 @@ def reconnect(binary, root, artifact):
             out, _ = coordinator.communicate(timeout=25)
             assert not out and coordinator.returncode
         assert_refused(binary, "resume", *cmd[2:])
-        assert not any(e["phase"] == "accepted" for e in frames(cmd[4] / "events.ndjson"))
+        assert not any(
+            e["phase"] == "accepted" for e in frames(cmd[4] / "events.ndjson")
+        )
         print(
             "Delayed TLS partition preserved the cancellation decision. Reconnect confirmed termination."
         )

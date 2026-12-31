@@ -25,7 +25,9 @@ FUNCTION = """...std::prelude.
 pub walk(n) = if(n == 0, 42, walk(n - 1)).
 pub bad(n) = 1 / n.
 """
-DIAMOND = "shared = 42. left = shared + 2. right = shared * shared. result = left + right."
+DIAMOND = (
+    "shared = 42. left = shared + 2. right = shared * shared. result = left + right."
+)
 
 
 def document(path, value):
@@ -125,7 +127,7 @@ def program(path, entry, target):
 
 
 @contextlib.contextmanager
-def server(binary, root, artifact, number, **options):
+def server(binary, root, artifact, number, *, launcher=None, **options):
     role = f"worker{number}"
     config = {
         "listen": "127.0.0.1:0",
@@ -142,7 +144,9 @@ def server(binary, root, artifact, number, **options):
     }
     path = document(root / f"{role}.json", config)
     with subprocess.Popen(
-        [binary, "serve", path],
+        [launcher, "app", "remote", "serve", path]
+        if launcher
+        else [binary, "serve", path],
         # Isolate the supervisor and its own evaluators for controlled
         # Linux signal tests, including systems without /proc/.../children.
         start_new_session=True,
@@ -286,11 +290,36 @@ def run(binary, root, config, name, args):
         assert marker not in raw, marker
     events = [json.loads(line) for line in raw.splitlines()]
     assert events and len({bytes(e["identity"]["run"]) for e in events}) == 1
+    routes = {e["key"]["task_id"]: e["assigned"] for e in events if "assigned" in e}
+    assert routes and all(
+        e["kind"] == "remote"
+        and e["phase"] == "waiting"
+        and e["producer"]["worker_id"] is None
+        for e in events
+        if "assigned" in e
+    )
+    assert all(
+        e["producer"] == routes[e["key"]["task_id"]]
+        for e in events
+        if e["producer"]["worker_id"] is not None
+    )
     replay = json.loads(check([binary, "replay", path]).stdout)
     assert replay["tasks"] and not replay["incomplete"], "missing lifecycle event"
     reverse = root / f"{name}.reverse"
     reverse.write_bytes(b"".join(reversed(raw.splitlines(keepends=True))) + raw)
     assert json.loads(check([binary, "replay", reverse]).stdout) == replay
+    accepted = next(
+        row for row in events if row["kind"] == "remote" and row["phase"] == "accepted"
+    )
+    other = dict(
+        accepted,
+        key=dict(accepted["key"], attempt_id=2),
+        sequence=max(e["sequence"] for e in events) + 1,
+    )
+    forged = root / f"{name}.conflicting"
+    forged.write_bytes(raw + json.dumps(other).encode() + b"\n")
+    assert_refused(binary, "replay", forged)
+    assert_refused(binary, "canonical", forged)
     return result, events
 
 
@@ -298,8 +327,12 @@ def permissions(binary, root, endpoint):
     hello = request(root, endpoint, {"op": "hello"})
     assert hello["reply"] == "hello" and hello["max_message"] == LIMIT
     for identity_name in [None, "stranger"]:
-        assert_closed(lambda: request(root, endpoint, {"op": "hello"}, role=identity_name))
-    assert_closed(lambda: request(root, endpoint, {"op": "hello"}, version="ebo/remote/999"))
+        assert_closed(
+            lambda: request(root, endpoint, {"op": "hello"}, role=identity_name)
+        )
+    assert_closed(
+        lambda: request(root, endpoint, {"op": "hello"}, version="ebo/remote/999")
+    )
     submit = assignment(hello, [12])
     assert request(root, endpoint, submit, role="observer")["reason"] == "unauthorized"
     first = request(root, endpoint, submit)
@@ -313,7 +346,10 @@ def permissions(binary, root, endpoint):
         {"op": "cancel", "boot": hello["boot"], "id": ticket["id"]},
         {"op": "release", "ticket": ticket},
     ]:
-        assert request(root, endpoint, message, role="observer")["reason"] == "unauthorized"
+        assert (
+            request(root, endpoint, message, role="observer")["reason"]
+            == "unauthorized"
+        )
     state = wait_for(
         lambda: status(root, endpoint, ticket),
         lambda r: r["state"]["phase"] != "running",
@@ -331,7 +367,9 @@ def permissions(binary, root, endpoint):
     first = json.loads(check([binary, "events", config, ticket_file, "0"]).stdout)
     assert first["frames"] and first["frames"][0]["sequence"] == 1
     n = len(first["frames"])
-    second = json.loads(check([binary, "events", config, ticket_file, str(n - 1)]).stdout)
+    second = json.loads(
+        check([binary, "events", config, ticket_file, str(n - 1)]).stdout
+    )
     assert second["frames"][0] == first["frames"][-1]
     snapshot = json.loads(check([binary, "snapshot", config, ticket_file]).stdout)
     assert snapshot["ticket"] == ticket and snapshot["through"] == state["last"]
@@ -349,7 +387,10 @@ def permissions(binary, root, endpoint):
     forged = json.loads(json.dumps(ticket))
     forged["worker"]["worker_epoch"] += 1
     assert status(root, endpoint, forged)["reason"] == "stale"
-    assert request(root, endpoint, {"op": "release", "ticket": ticket})["reply"] == "released"
+    assert (
+        request(root, endpoint, {"op": "release", "ticket": ticket})["reply"]
+        == "released"
+    )
     assert request(root, endpoint, submit)["reason"] == "stale"
     denied = assignment(hello, [0])
     denied["job"]["budget"] = {**DEFAULT, "bytes": DEFAULT["bytes"] + 1}
@@ -363,12 +404,16 @@ def permissions(binary, root, endpoint):
     assert request(root, endpoint, stale)["reason"] == "stale"
     revoked = assignment(hello, [42])
     assert request(
-        root, endpoint, {"op": "cancel", "id": revoked["job"]["id"], "boot": hello["boot"]}
+        root,
+        endpoint,
+        {"op": "cancel", "id": revoked["job"]["id"], "boot": hello["boot"]},
     )["stopped"]
     assert request(root, endpoint, revoked)["reason"] == "stale"
     denied = assignment(hello, [1.25])
     assert request(root, endpoint, denied)["reason"] == "invalid"
-    print("TLS, roles, grants, identity, epoch, duplicate submit and cursor replay passed.")
+    print(
+        "TLS, roles, grants, identity, epoch, duplicate submit and cursor replay passed."
+    )
 
 
 def timing(binary, root):
@@ -379,7 +424,11 @@ def timing(binary, root):
     with server(binary, root, artifact, 1) as (endpoint, _):
         for mode in ("lifecycle", "progress", "diagnostic"):
             answer, events = run(
-                binary, root, configuration(root, artifact, [endpoint], mode), "map-" + mode, [data]
+                binary,
+                root,
+                configuration(root, artifact, [endpoint], mode),
+                "map-" + mode,
+                [data],
             )
             assert answer == [2 * n for n in data]
             maps = [e for e in events if e["kind"] == "native_map"]
@@ -392,7 +441,9 @@ def timing(binary, root):
             assert maps[-1]["phase"] == "completed"
             assert sum(e["phase"] == "accepted" for e in events) == 1
             partial = [e["work"]["accepted"] for e in maps if e["phase"] == "running"]
-            assert partial == ([] if mode == "lifecycle" else [8, 16, 24, 32, 40, 48, 56])
+            assert partial == (
+                [] if mode == "lifecycle" else [8, 16, 24, 32, 40, 48, 56]
+            )
             measured = {
                 "admission",
                 "receipt",
@@ -408,7 +459,11 @@ def timing(binary, root):
             window = worker[0]["alignment"]
             assert window["lower_ns"] <= window["upper_ns"]
             assert all(e["alignment"] == window for e in worker)
-            assert all("alignment" not in e for e in events if e["producer"]["worker_id"] is None)
+            assert all(
+                "alignment" not in e
+                for e in events
+                if e["producer"]["worker_id"] is None
+            )
             for stage in stages:
                 spans = [e for e in events if e["kind"] == stage]
                 assert [e["phase"] for e in spans] == ["started", "completed"]
@@ -416,8 +471,15 @@ def timing(binary, root):
                 if stage == "receipt":
                     assert spans[-1]["launch_ns"] >= 0
             assert all(
-                e["work"]["certainty"] == "unknown" for e in events if e["kind"] == "evaluation"
+                e["work"]["certainty"] == "unknown"
+                for e in events
+                if e["kind"] == "evaluation"
             )
+            forged = root / "forged-route.ndjson"
+            forged.write_text(
+                json.dumps(dict(worker[0], assigned=worker[0]["producer"])) + "\n"
+            )
+            assert_refused(binary, "replay", forged)
             invalid = dict(worker[0], alignment={"lower_ns": 700, "upper_ns": 1})
             altered = root / "wrong-window.ndjson"
             altered.write_text(json.dumps(invalid) + "\n")
@@ -442,7 +504,10 @@ def compare(binary, root):
             results.append(result)
             if mode != "off":
                 assert sum(e["phase"] == "accepted" for e in events) == 1
-                assert any(e["kind"] == "call" and e["producer"]["worker_id"] == 1 for e in events)
+                assert any(
+                    e["kind"] == "call" and e["producer"]["worker_id"] == 1
+                    for e in events
+                )
                 assert all(e["work"]["certainty"] == "unknown" for e in events)
         assert results == [42] * 4
         for mutate in [
@@ -453,8 +518,12 @@ def compare(binary, root):
         ]:
             config = configuration(root, artifact, [endpoint]) | mutate
             c = document(root / "refused.json", config)
-            assert_refused(binary, "run", c, root / "off.args", root / secrets.token_hex(8))
-        print("All four modes matched 42. Wrong pin, observer, budget and entry refused.")
+            assert_refused(
+                binary, "run", c, root / "off.args", root / secrets.token_hex(8)
+            )
+        print(
+            "All four modes matched 42. Wrong pin, observer, budget and entry refused."
+        )
     with server(binary, root, artifact, 1, diagnostic=False) as (endpoint, _):
         job = assignment(request(root, endpoint, {"op": "hello"}), [5])
         job["job"]["mode"] = "diagnostic"
@@ -482,9 +551,13 @@ def compare(binary, root):
         assert {e["producer"]["worker_id"] for e in frames} == {None, 1, 2}
         accepted = [f["key"]["task_id"] for f in frames if f["phase"] == "accepted"]
         assert len(set(accepted)) == len(accepted) == 4
-        final = next(e for e in frames if e["kind"] == "scheduled" and e["key"]["task_id"] == 4)
+        final = next(
+            e for e in frames if e["kind"] == "scheduled" and e["key"]["task_id"] == 4
+        )
         assert [d["task_id"] for d in final["dependencies"]] == [2, 3]
-        print("Two local TLS workers matched the diamond reference 1808 with four accepted tasks.")
+        print(
+            "Two local TLS workers matched the diamond reference 1808 with four accepted tasks."
+        )
 
 
 if __name__ == "__main__":
