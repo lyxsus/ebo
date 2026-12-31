@@ -550,3 +550,29 @@ ebo:: = <urn:ebo:doc:>.
     ebo::signature "moduleRevision(module) → String";
     ebo::example <urn:ebo:example:programs/calibrate>
 }.
+
+<urn:ebo:std:rdf#iri>: ebo::Function {
+    rdfs::label "iri";
+    rdfs::comment "Construct an IRI from an absolute IRI string.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "iri(text) → IRI"
+}.
+
+<urn:ebo:std:rdf#literal>: ebo::Function {
+    rdfs::label "literal";
+    rdfs::comment "Preserve the lexical form of a literal with exactly one datatype IRI or language tag.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "literal(text, datatype: iri | language: tag) → Term"
+}.
+
+<urn:ebo:std:rdf#quoted>: ebo::Function {
+    rdfs::label "quoted";
+    rdfs::comment
+        "Construct a quoted RDF triple with an IRI or blank subject and an IRI predicate. Nesting is limited to 32 \
+            levels.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "quoted(subject, predicate, object) → Term"
+}.

@@ -174,6 +174,7 @@ Import a name with `{ name } = std::module.`
 - `emptyMap() → Map` Start a persistent RDF-keyed map.
 - `entries(map) → List` Return all entries of a map in RDF key order, or the fields of a record by name.
 - `first(value) → member` Read the first member currently present.
+- `fromEntries(rows) → Record` Build a record from key and value pairs with unique string keys.
 - `get(map, key) → Record` Look up one key of a map or one field of a record as Some or None.
 - `graphDelta(before, after) → Record` Compare two default graphs and keep both snapshots.
 - `groupByKey(items, field) → List` Group records by a scalar field and retain input order within groups.
@@ -188,6 +189,7 @@ Import a name with `{ name } = std::module.`
 - `put(map, key, value) → Map` Replace one key in a new version.
 - `remember(function) → function` Keep each answer and return it when the same arguments come again.
 - `reverseDelta(delta) → Record` Exchange base and destination and recompute the changes.
+- `revise(record, updates) → Record` Return a copy with existing fields replaced.
 - `rowRecords(rows) → List` Expose each answer as fields and a witness count in key order.
 - `rowTensors(rows) → Record` Turn answers into one vector per column: values of numeric columns, else positions in a list of terms.
 - `sortOrder(keys) → List` Return a stable sorting permutation for integer or string keys.
@@ -286,6 +288,7 @@ Import a name with `{ name } = std::module.`
 
 ### std::http
 
+- `cacheResponse(requestId, responseSha256, accepted) → String` Decide whether to cache the last granted HTTP reply.
 - `httpRequest(method, url, headers, body) → record` Send one request and return status, headers and body, the body as Bytes.
 
 ### std::incremental
@@ -494,8 +497,10 @@ Import a name with `{ name } = std::module.`
 - `identity(value) → IRI` Read the logical module IRI or a unique resource key.
 - `instantiate(module) → module` Create a fresh instance, including fresh blank-node identities for evaluated graph literals.
 - `intersectAll(cases) → Rows` Keep keys present in every result.
+- `iri(text) → IRI` Construct an IRI from an absolute IRI string.
 - `isomorphic(left, right) → Bool` Compare datasets up to one consistent renaming of blank nodes.
 - `known(path) → List` Read the distinct materialized endpoints.
+- `literal(text, datatype: iri | language: tag) → Term` Preserve the lexical form of a literal with exactly one datatype IRI or language tag.
 - `load(path) → Graph` Read a graph or dataset from a project file.
 - `location(module) → String` Read the source location for diagnostics.
 - `match(view, pattern) → Rows` Match a pattern against a snapshot.
@@ -507,6 +512,7 @@ Import a name with `{ name } = std::module.`
 - `otherwise(path, fallback) → value` Use a default only for established absence.
 - `project(input, …columns) → Pattern or Rows` Keep only the named columns of a pattern or result.
 - `properties(value) → List` Return declared field IRIs for a class or typed view.
+- `quoted(subject, predicate, object) → Term` Construct a quoted RDF triple with an IRI or blank subject and an IRI predicate.
 - `remove(view, facts) → Snapshot` Return a revision with the requested assertions removed.
 - `reportGraph(report) → Graph` Convert a validation report into RDF.
 - `sameInstance(left, right) → Bool` Test whether two module references share an instance.
@@ -664,3 +670,8 @@ Import a name with `{ name } = std::module.`
 
 - `parseXml(text) → Record` Read a UTF-8 element into name, attributes and ordered children.
 - `toXml(element) → String` Serialize the XML element tree with escaped text and attributes.
+
+### std::zlib
+
+- `compress(bytes) → Bytes` Wrap a byte buffer in a zlib stream with a checksum.
+- `decompress(bytes[, maxBytes]) → Bytes` Decode one complete zlib stream and verify its checksum.

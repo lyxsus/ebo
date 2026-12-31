@@ -289,3 +289,22 @@ ebo:: = <urn:ebo:doc:>.
     ebo::signature "position(rows, key) → Int";
     ebo::example <urn:ebo:example:roster>
 }.
+
+<urn:ebo:std:collections#fromEntries>: ebo::Function {
+    rdfs::label "fromEntries";
+    rdfs::comment
+        "Build a record from key and value pairs with unique string keys. Each row must contain exactly key and value.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "fromEntries(rows) → Record"
+}.
+
+<urn:ebo:std:collections#revise>: ebo::Function {
+    rdfs::label "revise";
+    rdfs::comment
+        "Return a copy with existing fields replaced. Unknown fields and revisions of or into refinement receipts \
+            fail.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "revise(record, updates) → Record"
+}.
