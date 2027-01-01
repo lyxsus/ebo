@@ -129,6 +129,43 @@ sine = sin(x).
 cosine = cos(x).
 nearOne = toList(sine * sine + cosine * cosine).`,
     ),
+    revision: make(
+      'Revise a price list',
+      `...std::prelude.
+{ fromEntries, revise } = std::collections.
+prices = fromEntries([(key: "tea", value: 3), (key: "coffee", value: 5)]).
+sale = revise(prices, (coffee: 4)).
+totals = [prices::tea + prices::coffee, sale::tea + sale::coffee].`,
+    ),
+    terms: make(
+      'Quote a label in its original language',
+      `...std::prelude.
+{ iri, literal, quoted, termComponents } = std::rdf.
+city = iri("urn:city:rome").
+label = literal("Roma", language: "it").
+claim = quoted(city, iri("urn:label"), label).
+parts = termComponents(termComponents(claim)::object).
+tag = parts::language.`,
+    ),
+    zlib: make(
+      'Check a compressed message',
+      `...std::prelude.
+{ fromHex, toHex, byteLength } = std::binary.
+{ compress, decompress } = std::zlib.
+message = fromHex("414243").
+packet = compress(message).
+decoded = toHex(decompress(packet, byteLength(message))).
+same = decompress(packet) == message.`,
+    ),
+    cache: make(
+      'Check the cache without a request',
+      `...std::prelude.
+{ cacheResponse } = std::http.
+{ sha256 } = std::encoding.
+{ fromHex } = std::binary.
+body = fromHex("4f4b").
+decision = cacheResponse("sample", sha256(body), true).`,
+    ),
     bytes: make(
       'Pack and reshape bytes',
       `a = fromHex("00010203").

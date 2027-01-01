@@ -16,6 +16,11 @@ graphOnly = selectGraph(raw).
 tree = syntax(people).
 api = exports(people).
 inside = api::find().`,
+  'logic/context.ebo': `
+# The playground grants no research files. Both attempted reads return errors.
+page = evaluate(root, "std::logic::resourcePage(0, 1)").
+words = evaluate(root, "std::logic::resourceRead(0, 1, 0, 10)").
+denied = [!page::ok, !words::ok].`,
   'paths/open.ebo': `
 reported = known(bo::employer).
 settled = complete(bo::employer).`,

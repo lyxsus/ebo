@@ -556,7 +556,8 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Construct an IRI from an absolute IRI string.";
     dcterms::isPartOf <urn:ebo:std:rdf>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
-    ebo::signature "iri(text) → IRI"
+    ebo::signature "iri(text) → IRI";
+    ebo::example <urn:ebo:example:terms>
 }.
 
 <urn:ebo:std:rdf#literal>: ebo::Function {
@@ -564,7 +565,8 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Preserve the lexical form of a literal with exactly one datatype IRI or language tag.";
     dcterms::isPartOf <urn:ebo:std:rdf>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
-    ebo::signature "literal(text, datatype: iri | language: tag) → Term"
+    ebo::signature "literal(text, datatype: iri | language: tag) → Term";
+    ebo::example <urn:ebo:example:terms>
 }.
 
 <urn:ebo:std:rdf#quoted>: ebo::Function {
@@ -574,5 +576,6 @@ ebo:: = <urn:ebo:doc:>.
             levels.";
     dcterms::isPartOf <urn:ebo:std:rdf>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
-    ebo::signature "quoted(subject, predicate, object) → Term"
+    ebo::signature "quoted(subject, predicate, object) → Term";
+    ebo::example <urn:ebo:example:terms>
 }.

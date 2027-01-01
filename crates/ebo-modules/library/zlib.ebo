@@ -15,7 +15,8 @@ ebo:: = <urn:ebo:doc:>.
             versions.";
     dcterms::isPartOf <urn:ebo:std:zlib>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
-    ebo::signature "compress(bytes) → Bytes"
+    ebo::signature "compress(bytes) → Bytes";
+    ebo::example <urn:ebo:example:zlib>
 }.
 
 <urn:ebo:std:zlib#decompress>: ebo::Function {
@@ -25,5 +26,6 @@ ebo:: = <urn:ebo:doc:>.
             trailing bytes. The optional nonnegative output limit is inclusive. Ebo memory limits also apply.";
     dcterms::isPartOf <urn:ebo:std:zlib>;
     dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
-    ebo::signature "decompress(bytes[, maxBytes]) → Bytes"
+    ebo::signature "decompress(bytes[, maxBytes]) → Bytes";
+    ebo::example <urn:ebo:example:zlib>
 }.

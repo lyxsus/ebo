@@ -46,6 +46,9 @@ export function sample(path) {
     return { path, mode: 'session', select: 'result', source: files[path] }
   if (['training/session.ebo', 'training/resident.ebo'].includes(path))
     return { path, mode: 'session', select: 'answer', source: files[path] }
+  // Both four-bit programs use the same packed weights and a fresh KV cache.
+  if (path === 'transformers/qwen3-cached-4bit.ebo')
+    return { mode: 'program', host: 'qwen3-affine', path, source: files[path], select: 'logits' }
   const decoder = path.match(
     /^transformers\/((?:gpt2|qwen3)(?:-(?:cached|int8|affine))?)\.ebo$/,
   )?.[1]
@@ -74,10 +77,16 @@ export function sample(path) {
 export const examples = Object.keys(files)
   .filter((p) => p.endsWith('.ebo') && !p.startsWith('https:'))
   .map(sample)
+// Support files for lessons outside examples/. Keep their relative imports intact.
+for (const path of ['docs/semantic.ebo', 'docs/semantic-rules.ebo', 'integration/scoped/pricing.ebo'])
+  files[path] = read('../' + path)
+
 const ns = ':: = <https://example.org/review/>.\n'
 const context = ns + 'ctx = snapshot(load("../review.ttl"), infer: subclass).\n'
 const before = (path, token) => files[path].split(token)[0]
 const pageDir = {
+  semantic: 'docs',
+  'scoped-execution': 'integration/scoped',
   modules: 'queries',
   execution: 'compiler',
   distributed: 'compiler',
@@ -93,6 +102,17 @@ export function snippet(page, src) {
     host = 'none',
     prefix = '',
     suffix = ''
+  if (page === 'console')
+    suffix = '\nresult = line(console((args: [], interactive: false))::state, "Hello").'
+  if (page === 'remote' && src.includes('pub walk(')) suffix = '\nresult = walk(3).'
+  if (page === 'live-steering') {
+    // Give the quoted query a local example with no live execution privileges.
+    prefix =
+      '...std::prelude.\n' +
+      'ctx = (execution: (runs: [(name: "demo", phase: "done", provenance: [0, 1])])).\n' +
+      'result = '
+    suffix = '.'
+  }
   if (src.startsWith('::') && src.includes('load("./review.ttl")')) path = 'example.ebo'
   if (src.startsWith('onTopic(t)')) {
     prefix = context
@@ -161,7 +181,14 @@ export function snippet(page, src) {
     if (src.includes('rules = src::rules'))
       path = 'logic/example.ebo'
   }
-  return { path, mode, host, source: prefix + src + suffix, setup: !!(prefix || suffix) }
+  return {
+    path,
+    mode,
+    host,
+    ...(page === 'semantic' ? { select: 'result' } : {}),
+    source: prefix + src + suffix,
+    setup: !!(prefix || suffix),
+  }
 }
 
 const controller = JSON.parse(read('../crates/ebo-cli/tests/fixtures/e183/demo.json'))

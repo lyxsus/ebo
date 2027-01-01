@@ -28,7 +28,7 @@ The [24-event example](playground.html#skill) ends in `[0, 3]`. Open **Structure
 
 | Check | What you learn |
 | --- | --- |
-| Package | The six files have the expected contents and agree with the manifest. The archive is 9,319 bytes. |
+| Package | The six files have the expected contents and agree with the manifest. The archive is 9,353 bytes. |
 | Transition table | Each of 4 × 4 × 4 state and event combinations has a recorded outcome. |
 | Tagged inputs | Giving every position a different label exposes swaps that equal values can hide. |
 | Actual replay | The original program, entry and selected plan agree at every step of your input. |

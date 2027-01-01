@@ -296,7 +296,8 @@ ebo:: = <urn:ebo:doc:>.
         "Build a record from key and value pairs with unique string keys. Each row must contain exactly key and value.";
     dcterms::isPartOf <urn:ebo:std:collections>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
-    ebo::signature "fromEntries(rows) → Record"
+    ebo::signature "fromEntries(rows) → Record";
+    ebo::example <urn:ebo:example:revision>
 }.
 
 <urn:ebo:std:collections#revise>: ebo::Function {
@@ -306,5 +307,6 @@ ebo:: = <urn:ebo:doc:>.
             fail.";
     dcterms::isPartOf <urn:ebo:std:collections>;
     dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
-    ebo::signature "revise(record, updates) → Record"
+    ebo::signature "revise(record, updates) → Record";
+    ebo::example <urn:ebo:example:revision>
 }.

@@ -27,5 +27,6 @@ ebo:: = <urn:ebo:doc:>.
             pending reply evaluates the Boolean check. A failed check leaves the original response uncached.";
     dcterms::isPartOf <urn:ebo:std:http>;
     dcterms::subject <urn:ebo:topic:text-and-portable-data>;
-    ebo::signature "cacheResponse(requestId, responseSha256, accepted) → String"
+    ebo::signature "cacheResponse(requestId, responseSha256, accepted) → String";
+    ebo::example <urn:ebo:example:cache>
 }.

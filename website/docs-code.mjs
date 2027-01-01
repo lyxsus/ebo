@@ -1,6 +1,11 @@
 import { snippet, demos } from './catalog.mjs'
 import { highlight } from './language.mjs'
 
+const withSetup = new Set([
+  'adapters', 'training', 'higher', 'affine',
+  'console', 'remote', 'live-steering', 'semantic', 'scoped-execution',
+])
+
 export function codeBlock(page, lang = '', text, lessons, legacy) {
   const [syntax, mode = 'program', host = 'none', select = ''] = lang.split(/\s+/)
   const download = syntax === 'ebo-file' ? demos[text.trim()] : null
@@ -28,7 +33,7 @@ export function codeBlock(page, lang = '', text, lessons, legacy) {
       }
     : !isProgram || native
       ? null
-      : legacy || ['adapters', 'training', 'higher', 'affine'].includes(page)
+      : legacy || withSetup.has(page)
         ? snippet(page, text)
         : { path: 'lesson.ebo', mode, host, select, source: text }
   if (program && page === 'order' && !text.startsWith('::')) {

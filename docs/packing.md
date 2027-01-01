@@ -57,7 +57,7 @@ d=crates/ebo-cli/tests/fixtures/e183
 out=$(mktemp -d target/ebo-discovery.XXXXXX)
 p="$out/skill.ebob"
 plan="$out/plan.json"
-pin=448a1e93c6439a40762c633486543c8474150dd543cbf2fce1412111ce0fd14e
+pin=9cd5bd8b3d5728bdf511e31630173024cf7b218dfb02a9c944f2f06dfa91dffc
 target/debug/ebo learn skill pack "$d/skill.json" "$p"
 target/debug/ebo learn skill discover "$p" --expect "$pin" --bank "$d/bank.json" --uses 8 --bytes 544 --output "$plan"
 target/debug/ebo learn skill verify-plan "$p" --expect "$pin" --bank "$d/bank.json" --plan "$plan"

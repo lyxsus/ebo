@@ -46,9 +46,12 @@ export function facts() {
       (_, id, kind, body) => {
         const block = { id, kind, file }
         for (const line of body.split(';\n')) {
-          const m = line.match(/^ {4}(\w+)::(\w+) (?:("(?:[^"\\]|\\.)*"|\d+)|<urn:ebo:([^>]+)>)$/)
+          // ebo fmt can put an object on the next line and wrap quoted text.
+          const m = line.match(
+            /^ {4}\w+::(\w+)(?: |\n {8})(?:("(?:[^"\\\n]|\\(?:.|\n[ \t]*))*"|\d+)|<urn:ebo:([^>]+)>)$/,
+          )
           if (!m) throw Error(file + ' · unrecognized fact · ' + line)
-          block[m[2]] = m[3] ? JSON.parse(m[3]) : m[4]
+          block[m[1]] = m[2] ? JSON.parse(m[2].replace(/\\\n[ \t]*/g, '')) : m[3]
         }
         blocks.push(block)
         return ''
@@ -59,6 +62,30 @@ export function facts() {
   }
   return blocks
 }
+
+// Count positional arguments only. A bracketed suffix can either describe
+// named options (evaluate) or an additional positional overload (decompress).
+function documentedArities(form, sig) {
+  const match = form.match(/\(([^()[\]]*)(?:\[, ([\w, ]+)\])?\)$/)
+  if (!match) throw Error('Check signature ' + form)
+  if (sig.arities.includes('…')) return ['…']
+  const [, required, optional] = match
+  let count = 0
+  for (const arg of required.split(', ')) {
+    if (!arg || arg.startsWith('…')) continue
+    if (arg.includes(': ')) {
+      for (const choice of arg.split(' | ')) {
+        if (!sig.options.includes(choice.split(': ')[0])) throw Error('Check option ' + choice)
+      }
+    } else count++
+  }
+  if (!optional) return [count]
+  const names = optional.split(', ')
+  if (names.every((key) => sig.options.includes(key))) return [count]
+  if (names.length === 1 && !sig.options.length) return [count, count + 1]
+  throw Error('Check options ' + form)
+}
+
 export function builtins() {
   const entries = {},
     signaturesByName = signatures(),
@@ -88,12 +115,7 @@ export function builtins() {
     const arities = detail
       .split(' → ')[0]
       .split(' / ')
-      .map((form) => {
-        const args = form.match(/\((.*?)\)/)[1]
-        return sig.arities.includes('…')
-          ? '…'
-          : args.split(', ').filter((a) => a.length && !a.startsWith('…')).length
-      })
+      .flatMap((form) => documentedArities(form, sig))
     if (arities.sort().join() !== sig.arities.sort().join())
       throw Error('Check arities ' + name + '. Expected ' + sig.arities.join(' or ') + '.')
     const demo =

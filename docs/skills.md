@@ -19,7 +19,7 @@ cargo build --locked -p ebo-cli --bins
 d=crates/ebo-cli/tests/fixtures/e183
 out=$(mktemp -d target/ebo-skills.XXXXXX)
 p="$out/skill.ebob"
-pin=448a1e93c6439a40762c633486543c8474150dd543cbf2fce1412111ce0fd14e
+pin=9cd5bd8b3d5728bdf511e31630173024cf7b218dfb02a9c944f2f06dfa91dffc
 target/debug/ebo learn skill pack "$d/skill.json" "$p"
 target/debug/ebo learn skill inspect "$p"
 target/debug/ebo learn skill verify "$p" --expect "$pin"
@@ -30,7 +30,7 @@ target/debug/ebo learn skill pack "$out/restored/skill.json" "$out/copy.ebob"
 cmp "$out/copy.ebob" "$p"
 ```
 
-The 9,319-byte package contains six files. The bank and demo input are
+The 9,353-byte package contains six files. The bank and demo input are
 external. The [demo](../crates/ebo-cli/tests/fixtures/e183/demo.json)
 starts in state `[0,0]`, runs 24 events and ends in `[0,3]`. All 24 state
 and payload pairs match the recorded E183 demo. The output comparison

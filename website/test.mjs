@@ -223,6 +223,7 @@ for (const [key, sample] of Object.entries(demos)) {
     bad++
   } else {
     assert(!r.trap && !r.error, key + ': ' + (r.trap || r.error))
+    if (key === 'logic/context.ebo') assert.deepEqual(r.json.values.denied, [true, true])
     good++
   }
 }
@@ -478,6 +479,9 @@ const q4 = demos['transformers/qwen3-affine.ebo']
 const logits = (await execute(q4)).json.values.logits
 assert.deepEqual(logits.shape, [1, 4])
 assert.equal(logits.preview.indexOf(Math.max(...logits.preview)), 3)
+const cachedQ4 = await execute(demos['transformers/qwen3-cached-4bit.ebo'])
+assert.equal(cachedQ4.cached, true)
+assert.deepEqual(cachedQ4.json.values.logits, logits)
 const path = 'transformers/qwen3-affine.json'
 const packed = JSON.parse(files[path])
 packed.weights['model.embed_tokens.weight'].values[0] = 0.5

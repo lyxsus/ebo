@@ -3,7 +3,7 @@
 use ebo_skill::{Bank, CheckedPlan, Input, Package, pack};
 use serde_json::{Value, json};
 
-const PIN: &str = "448a1e93c6439a40762c633486543c8474150dd543cbf2fce1412111ce0fd14e";
+const PIN: &str = "9cd5bd8b3d5728bdf511e31630173024cf7b218dfb02a9c944f2f06dfa91dffc";
 
 macro_rules! fixture {
     ($file:literal) => {
