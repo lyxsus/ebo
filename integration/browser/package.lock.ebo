@@ -1,0 +1,7 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+pb3a3ee2d891b95bd386efb49d1c4b25a06ac0ad28d1960337b0d4b83eacd03f5: Package { name "ebo-browser"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "local:../../packages/browser"; revision ""; manifest "a83c1867e6ecb508f4d6728fbafeea44160fad65b213b7b464a688b7116512b5" }.
+project: Package { name "browser-demo"; version "0.1.0"; edition "2027"; entry "demo.ebo"; source "workspace"; revision ""; manifest "7e9a2629d40f77ff4cae24d558981070020b9784b08fe9ae09ef3075093200fa" }.
+binding0: Binding { owner project; alias "browser"; requirement "^0.1"; target pb3a3ee2d891b95bd386efb49d1c4b25a06ac0ad28d1960337b0d4b83eacd03f5 }.
+resource0: Resource { location "pb3a3ee2d891b95bd386efb49d1c4b25a06ac0ad28d1960337b0d4b83eacd03f5/lib.ebo"; sha256 "7d3b7c8eb3eac3110d925d779e22c8f02d292a3cf62032365d4efcb9c9055407" }.
+link0: Link { origin "project/demo.ebo"; request "packages::browser"; destination "pb3a3ee2d891b95bd386efb49d1c4b25a06ac0ad28d1960337b0d4b83eacd03f5/lib.ebo"; components "0" }.

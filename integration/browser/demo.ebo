@@ -1,0 +1,44 @@
+# A single consumer for both engines. No paths, scripts or browser flags.
+...std::prelude.
+{
+    session, viewport, navigate, browse, waitFor, query, fill, click, text, attribute, screenshot, screenshotOf, Result
+} = packages::browser.
+
+pub request(input) = {
+    card = navigate(
+        "https://demo.invalid/card",
+        [
+            waitFor("#name", 500),
+            query(".item"),
+            fill("#name", "Ebo"),
+            click("#save"),
+            text("#title"),
+            attribute("#card", "data-state"),
+            screenshot(),
+            screenshotOf("#card")
+        ]
+    ).
+    pages = [card for i in std::nn::arange(input::pages)].
+    plan = session(input::engine, viewport(input::width, input::height), 10000, pages).
+    browse("demo", plan, "card")
+}.
+
+saved(page) = {
+    values = page::values.
+    (
+        count: count(values[1]),
+        title: values[4],
+        state: values[5],
+        viewport: values[6],
+        card: values[7]
+    )
+}.
+
+pub resume(stage, reply) = {
+    r: Result = reply::value.
+    if(
+        r::ok,
+        (...r::{ok, engine, version}, pages: [saved(page) for page in r::pages]),
+        r
+    )
+}.

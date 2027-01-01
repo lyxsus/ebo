@@ -119,6 +119,12 @@ serve(s) = {
             grant = get(s::run::o::grants, grantOf(kind, key)).
             if {
                 grant::tag == "None" => fail("resource grant mismatch");
+                kind == "Browser" => ask(
+                    "browser",
+                    (session: part(s::request, "session"), target: grant::value),
+                    s,
+                    acquired
+                );
                 batched(s::request) => readBatch(s, grant::value);
                 !lines => acquire(s::request, grant::value, s, acquired, failed);
                 s::opened => nextLine(s, null());
@@ -162,6 +168,7 @@ checked(s, row) = {
             | !same(part(row, "ordinal"), s::ordinal) | !same(part(row, "digest"), digestOf(part(row, "value"))) =>
             fail("receipt mismatch");
         jsonKind(eof) != "boolean" => fail("missing stream marker");
+        s::request::kind == "Browser" => checkedBrowser(s, row);
         boundPage(s::request) => ask(
             "parseUrl",
             part(row::value, "effectiveUrl"),
@@ -169,6 +176,25 @@ checked(s, row) = {
             checkedPage
         );
         else => observed(s, part(row, "value"), eof)
+    }
+}.
+
+# A failed session can contain a prefix of completed pages. Even with a
+# recomputed value digest, a recording must match the requested engine and
+# each page URL, with one result per action.
+checkedBrowser(s, row) = {
+    plan = s::request::session.
+    value = row::value.
+    n = count(value::pages).
+    differs(i) = value::pages[i]::url != plan::pages[i]::url
+        | count(value::pages[i]::values) != count(plan::pages[i]::actions).
+    if {
+        value::engine != plan::engine => fail("browser engine mismatch");
+        n > count(plan::pages) | value::ok & n != count(plan::pages) =>
+            fail("browser page count mismatch");
+        count([i for i in std::nn::arange(n) if differs(i)]) > 0 =>
+            fail("browser page mismatch");
+        else => observed(s, value, row::eof)
     }
 }.
 

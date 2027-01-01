@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Card editor</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 20px;
+    background: #faf6ed;
+    color: #143747;
+    font: bold 14px/20px "DejaVu Sans", sans-serif;
+  }
+  #card {
+    position: relative;
+    width: 280px;
+    height: 160px;
+    padding: 20px;
+    color: #fff;
+    background: #143747;
+  }
+  #status {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    width: 28px;
+    height: 28px;
+    background: #ff916f;
+  }
+  [data-state="saved"] #status { background: #79edbe; }
+  small { font-size: 11px; letter-spacing: 2px; }
+  h1 { margin: 8px 0 14px; font-size: 40px; line-height: 50px; }
+  .item {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 4px 10px;
+    color: #b9e4ec;
+    background: #23566a;
+    font-size: 12px;
+  }
+  label { display: block; margin: 16px 0 6px; }
+  input, button {
+    height: 40px;
+    font: inherit;
+  }
+  input {
+    width: 184px;
+    padding: 0 12px;
+    color: #143747;
+    background: white;
+    border: 1px solid #94a9ae;
+  }
+  button {
+    width: 88px;
+    margin-left: 8px;
+    color: #143747;
+    background: #79edbe;
+    border: none;
+  }
+</style>
+<section id="card" data-state="draft">
+  <small>FIELD NOTES</small>
+  <span id="status"></span>
+  <h1 id="title">Draft</h1>
+  <span class="item">DOM</span><span class="item">PNG</span>
+</section>
+<label for="name">Card title</label>
+<input id="name"><button id="save" type="button">Save</button>
+<script>
+  const nameField = document.querySelector("#name");
+  const save = document.querySelector("#save");
+  save.addEventListener("click", () => {
+    document.querySelector("#title").textContent = nameField.value;
+    document.querySelector("#card").setAttribute("data-state", "saved");
+    nameField.blur();
+    save.blur();
+  });
+</script>
+</html>

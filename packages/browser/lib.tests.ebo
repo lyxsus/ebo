@@ -1,0 +1,52 @@
+...std::prelude.
+{ sha256 } = std::encoding.
+{ fromBase64 } = std::binary.
+{
+    attribute, blood, chromium, browse, click, fallback, fill, html, navigate, png, query, screenshot, screenshotOf, session, text, viewport, waitFor
+} = src::lib.
+
+url = "https://demo.invalid/card".
+size = viewport(400, 320).
+
+plan(actions) = session(blood, size, 5000, [navigate(url, actions)]).
+
+failure(code) = (
+    ok: false,
+    error: code,
+    engine: blood,
+    version: "",
+    capabilities: [],
+    pages: []
+).
+
+pub test_request() = {
+    steps = [
+        waitFor("h1", 200),
+        query("p"),
+        text("h1"),
+        html("article"),
+        attribute("a", "href"),
+        screenshot(),
+        screenshotOf("article")
+    ].
+    req = browse("report", plan(steps), 42).
+    req::kind == "Browser" & req::key == "report" & req::state == 42 & req::session::pages[0]::actions == steps
+}.
+
+pub test_read_only_fallback() = {
+    p = plan([text("h1"), screenshot()]).
+    retry = fallback(p, failure("Unavailable")).
+    retry::tag == "Some" & retry::value == session(chromium, size, 5000, p::pages) & p::engine == blood
+        & fallback(retry::value, failure("Unavailable"))::tag == "None" & fallback(p, failure("Timeout"))::tag == "None"
+}.
+
+pub test_do_not_repeat_actions() = {
+    blocked(action) = fallback(plan([text("h1"), action]), failure("Unsupported"))::tag == "None".
+    blocked(click("button")) & blocked(fill("input", "test")) & blocked((op: "unknown"))
+}.
+
+pub test_decode() = {
+    data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".
+    bytes = fromBase64(data).
+    png((width: 1, height: 1, base64: data, sha256: sha256(bytes))) == bytes
+}.

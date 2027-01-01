@@ -1,0 +1,3 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+project: Package { name "ebo-browser"; version "0.1.0"; edition "2027"; entry "lib.ebo"; source "workspace"; revision ""; manifest "a83c1867e6ecb508f4d6728fbafeea44160fad65b213b7b464a688b7116512b5" }.

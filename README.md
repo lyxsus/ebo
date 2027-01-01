@@ -127,6 +127,7 @@ allowed, and can record and replay it.
 - **Look back.** [Evaluate past revisions in parallel](website/guides/execution.md#watch-a-bounded-rdf-history-in-parallel) and [reuse compiled code across them](website/guides/execution.md#reuse-bytecode-across-snapshots).
 - **Use an OpenAPI contract.** [Plan authenticated reads, paginated queries and guarded writes](packages/openapi/README.md), validate responses and [compare a live read with RDF](integration/openapi/README.md).
 - **Serve.** Run an [HTTP server written in Ebo](docs/http-server.md) or a [local warehouse application](website/guides/execution.md#serve-a-local-inventory-application).
+- **Inspect a rendered page.** [Read the DOM, fill a field and capture PNGs](packages/browser/README.md) with a granted Blood or Chromium session.
 - **Reach outside.** [Query DBpedia](https://lyxsus.github.io/ebo/dbpedia.html), [read files and pages through grants](website/guides/execution.md#read-a-catalog-through-typed-providers) and [replay a feed offline](website/guides/execution.md#replay-a-feed-without-credentials).
 - **Show and update.** [Inspect views and approve actions](docs/interactive.md), [keep keyed results current](website/guides/live.md#maintain-keyed-computations), [store local state](website/guides/live.md#local-transactional-inventory) and [stream ordered records](website/guides/execution.md#ordered-streams-and-explicit-replies).
 

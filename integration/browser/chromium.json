@@ -1,0 +1,10 @@
+{
+  "engine": "chromium",
+  "documents": [
+    {
+      "url": "https://demo.invalid/card",
+      "file": "card.html",
+      "sha256": "d890921093fff58095a317eb30bee59cdac58190e1060a0b3116a1d5840c5406"
+    }
+  ]
+}

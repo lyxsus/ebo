@@ -1,0 +1,9 @@
+:: = <ebo:project/>.
+project: Package {
+    name "browser-demo";
+    version "0.1.0";
+    edition "2027";
+    entry "demo.ebo";
+    dependencies [browser]
+}.
+browser: Dependency { source "../../packages/browser"; version "^0.1" }.

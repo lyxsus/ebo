@@ -1,5 +1,7 @@
 //! What the operating system does for the commands written in Ebo. Each
 //! primitive does one thing and decides nothing.
+#[cfg(unix)]
+mod browser;
 mod cluster;
 pub mod graphs;
 mod journal;
@@ -373,6 +375,10 @@ fn run_self(value: &Value) -> Result<Value> {
 impl Host for System {
     fn perform(&mut self, primitive: &str, value: Value) -> Result<Value> {
         match primitive {
+            #[cfg(unix)]
+            "browser" => return browser::run(&value),
+            #[cfg(not(unix))]
+            "browser" => return Err("browser pipes require Unix".into()),
             "tableBatch" => {
                 if matches!(field(&value, "first")?, Value::Bool(true)) {
                     self.table_stream = Some(Box::new(table_stream::Stream::open(&value)?));

@@ -1,0 +1,83 @@
+# One Browser grant covers a bounded session. A page starts with a navigation
+# in a fresh context. Its actions run in order against the same document.
+...std::prelude.
+{ fromBase64 } = std::binary.
+{ sha256 } = std::encoding.
+
+pub blood = "blood".
+pub chromium = "chromium".
+
+pub Viewport = (width: Int, height: Int).
+pub Action = (op: String).
+pub Page = (url: String, actions: List).
+pub Session = (engine: String, viewport: Viewport, timeoutMs: Int, pages: List).
+pub Result = (
+    ok: Bool,
+    engine: String,
+    version: String,
+    error: String,
+    capabilities: List,
+    pages: List
+).
+pub Screenshot = (width: Int, height: Int, base64: String, sha256: String).
+
+pub viewport(width: Int, height: Int): Viewport = (width: width, height: height).
+
+pub navigate(url: String, actions: List): Page = (url: url, actions: actions).
+
+pub session(engine: String, size: Viewport, timeoutMs: Int, pages: List): Session = (
+    engine: engine,
+    viewport: size,
+    timeoutMs: timeoutMs,
+    pages: pages
+).
+
+# The host alone selects the executable and the permitted document bytes.
+pub browse(key: String, plan: Session, state) = (
+    tag: "Request",
+    kind: "Browser",
+    key: key,
+    session: plan,
+    state: state
+).
+
+pub query(selector: String): Action = (op: "query", selector: selector).
+
+pub text(selector: String): Action = (op: "text", selector: selector).
+
+pub html(selector: String): Action = (op: "html", selector: selector).
+
+pub attribute(selector: String, name: String): Action = (op: "attribute", selector: selector, name: name).
+
+pub waitFor(selector: String, timeoutMs: Int): Action = (op: "wait", selector: selector, timeoutMs: timeoutMs).
+
+pub click(selector: String): Action = (op: "click", selector: selector).
+
+pub fill(selector: String, value: String): Action = (op: "fill", selector: selector, value: value).
+
+pub screenshot(): Action = (op: "screenshot").
+
+pub screenshotOf(selector: String): Action = (op: "element", selector: selector).
+
+pub supports(result: Result, action: Action): Bool = action::op in result::capabilities.
+
+pub png(image: Screenshot): Bytes = {
+    bytes = fromBase64(image::base64).
+    require(sha256(bytes) == image::sha256, bytes, message: "screenshot digest mismatch")
+}.
+
+# Fallback is an explicit choice by the caller and needs its own matching
+# Chromium grant. Treat unknown actions as writes. Never retry a timeout.
+pub fallback(plan: Session, result: Result) = {
+    reads = ["query", "text", "html", "attribute", "wait", "screenshot", "element"].
+    safe = count([a for page in plan::pages for a in page::actions if !(a::op in reads)]) == 0.
+    if(
+        plan::engine == blood & result::engine == blood & !result::ok & result::error in ["Unavailable", "Unsupported"]
+            & safe,
+        (
+            tag: "Some",
+            value: session(chromium, plan::viewport, plan::timeoutMs, plan::pages)
+        ),
+        (tag: "None")
+    )
+}.
